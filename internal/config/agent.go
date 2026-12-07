@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -41,24 +42,28 @@ type ReviewFilter struct {
 }
 
 type Agent struct {
-	Name            string
-	AgentMDPath     string
-	Model           string        `json:"model"`
-	Cron            string        `json:"cron"`
-	Worktree        bool          `json:"worktree"`
-	ReadOnly        bool          `json:"readOnly"`
-	Output          string        `json:"output"`
-	Input           string        `json:"input"`
-	TaskFilter      TaskFilter    `json:"-"`
-	ReviewFilter    *ReviewFilter `json:"reviewFilter"`
-	PRTriggerLabel  string        `json:"prTriggerLabel"`
-	AutoPR          bool          `json:"autoPR"`
-	PRCreateLabels  []string      `json:"prCreateLabels"`
-	ResolveThreads  bool          `json:"resolveThreads"`
-	AllowedTools    []string      `json:"allowedTools"`
-	DisallowedTools []string      `json:"disallowedTools"`
-	Memory          *Subagent     `json:"memory"`
-	OnFinish        *Subagent     `json:"onFinish"`
+	Name           string
+	AgentMDPath    string
+	Model          string        `json:"model"`
+	Cron           string        `json:"cron"`
+	Worktree       bool          `json:"worktree"`
+	ReadOnly       bool          `json:"readOnly"`
+	Output         string        `json:"output"`
+	Input          string        `json:"input"`
+	TaskFilter     TaskFilter    `json:"-"`
+	ReviewFilter   *ReviewFilter `json:"reviewFilter"`
+	PRTriggerLabel string        `json:"prTriggerLabel"`
+	AutoPR         bool          `json:"autoPR"`
+	PRCreateLabels []string      `json:"prCreateLabels"`
+	ResolveThreads bool          `json:"resolveThreads"`
+	// Approve lets an input: review agent approve the pull requests it finds ready to merge.
+	Approve         bool      `json:"approve"`
+	AllowedTools    []string  `json:"allowedTools"`
+	DisallowedTools []string  `json:"disallowedTools"`
+	Memory          *Subagent `json:"memory"`
+	OnFinish        *Subagent `json:"onFinish"`
+	// Identity names an entry of vteam.config.json's identities; empty means the user's own gh/glab login and git credentials.
+	Identity string `json:"identity"`
 }
 
 const (
@@ -98,10 +103,12 @@ var agentRules = []rule{
 	{key: "autoPR", check: func(c *checker, p []string, v any) { c.boolean(p, v) }},
 	{key: "prCreateLabels", check: func(c *checker, p []string, v any) { c.strings(p, v) }},
 	{key: "resolveThreads", check: func(c *checker, p []string, v any) { c.boolean(p, v) }},
+	{key: "approve", check: func(c *checker, p []string, v any) { c.boolean(p, v) }},
 	{key: "allowedTools", check: func(c *checker, p []string, v any) { c.strings(p, v) }},
 	{key: "disallowedTools", check: func(c *checker, p []string, v any) { c.strings(p, v) }},
 	{key: "memory", check: func(c *checker, p []string, v any) { c.object(p, v, true, memoryRules) }},
 	{key: "onFinish", check: func(c *checker, p []string, v any) { c.object(p, v, true, subagentRules) }},
+	{key: "identity", check: func(c *checker, p []string, v any) { c.str(p, v, 1) }},
 }
 
 func filterValueOK(v any) bool {
@@ -169,6 +176,9 @@ func (a *Agent) refinements() []string {
 	}
 	if a.ReviewFilter != nil && a.Input != InputReview {
 		errs = append(errs, `reviewFilter requires input: "review"`)
+	}
+	if a.Approve && a.Input != InputReview {
+		errs = append(errs, `approve requires input: "review"`)
 	}
 	if a.ReadOnly && !a.Worktree {
 		errs = append(errs, "readOnly: true requires worktree: true")
@@ -243,7 +253,19 @@ func AgentsDir(cwd string) string {
 	return filepath.Join(cwd, "vteam", "agents")
 }
 
+var agentNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+func ValidAgentName(name string) error {
+	if !agentNamePattern.MatchString(name) || strings.Contains(name, "..") {
+		return fmt.Errorf("invalid agent name %q: use lowercase letters, digits, '.', '_' or '-' (max 64 characters, starting with a letter or digit)", name)
+	}
+	return nil
+}
+
 func ResolveAgent(name, cwd string) (*Agent, error) {
+	if err := ValidAgentName(name); err != nil {
+		return nil, err
+	}
 	dir := filepath.Join(AgentsDir(cwd), name)
 	agentMD := filepath.Join(dir, "AGENT.md")
 	if !fileExists(agentMD) {

@@ -231,8 +231,13 @@ func runAgent(ctx context.Context, dir, name string, opts run.Options) error {
 		logger.WriteFile(err.Error() + "\n")
 		return err
 	}
+	deps, err := run.NewDeps(dir, p.Dir(), cfg, logger, agent)
+	if err != nil {
+		logger.WriteFile(err.Error() + "\n")
+		return err
+	}
 	opts.LogPath = runLog.Path
-	return run.Run(ctx, run.NewDeps(dir, p.Dir(), cfg, logger), agent, opts)
+	return run.Run(ctx, deps, agent, opts)
 }
 
 // stopKeepingWorktreeOnSignal cancels ctx with run.ErrStopKeepWorktree on runstate.StopKeepWorktreeSignal.

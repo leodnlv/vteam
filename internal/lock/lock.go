@@ -57,6 +57,14 @@ func readInfo(lockDir string) (Info, error) {
 	return info, err
 }
 
+func writeInfo(lockDir string, data []byte) error {
+	tmp := filepath.Join(lockDir, "info.json.tmp")
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(lockDir, "info.json"))
+}
+
 // ReadLive returns the lock's info when its holder is still alive.
 func ReadLive(lockDir string) (Info, bool) {
 	info, err := readInfo(lockDir)
@@ -68,11 +76,11 @@ func ReadLive(lockDir string) (Info, bool) {
 
 func isStale(lockDir string) bool {
 	info, err := readInfo(lockDir)
-	if errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		stat, statErr := os.Stat(lockDir)
 		return statErr != nil || time.Since(stat.ModTime()) > StaleAfter
 	}
-	return err != nil || !IsProcessAlive(info.PID)
+	return !IsProcessAlive(info.PID)
 }
 
 // removeStale moves the lock aside before checking it again, so two waiters cannot both delete one lock and a lock re-created in between is never deleted.
@@ -96,7 +104,7 @@ func Acquire(ctx context.Context, resource, agent string, timeout time.Duration)
 		err := os.Mkdir(dir, 0o755)
 		if err == nil {
 			info, _ := json.Marshal(Info{PID: os.Getpid(), Timestamp: time.Now().UnixMilli(), Agent: agent})
-			if err := os.WriteFile(filepath.Join(dir, "info.json"), info, 0o644); err != nil {
+			if err := writeInfo(dir, info); err != nil {
 				_ = os.RemoveAll(dir)
 				return nil, err
 			}
@@ -118,7 +126,7 @@ func Acquire(ctx context.Context, resource, agent string, timeout time.Duration)
 	return nil, fmt.Errorf("timeout acquiring lock on %s", resource)
 }
 
-// BreakStale removes the lock when its holder is dead, or when it has no info and is older than StaleAfter.
+// BreakStale removes the lock when its holder is dead, or when it has no readable info and is older than StaleAfter.
 func BreakStale(resource string) bool {
 	dir := Dir(resource)
 	if _, err := os.Stat(dir); err != nil || !isStale(dir) {

@@ -368,6 +368,13 @@ func TestParseReviewContent(t *testing.T) {
 	}
 }
 
+func TestParseReviewApproval(t *testing.T) {
+	out, err := Parse(`{"status":"completed","summary":"s","content":{"type":"review","body":{"comments":[],"approve":true}}}`)
+	if err != nil || !out.Content.Review.Approve {
+		t.Errorf("out %+v err %v", out.Content, err)
+	}
+}
+
 func TestParseRejectsBadReviews(t *testing.T) {
 	cases := map[string]string{
 		`{}`:              "content.body.comments: required",
@@ -376,7 +383,9 @@ func TestParseRejectsBadReviews(t *testing.T) {
 		`{"comments":[{"path":"a","line":1.5,"body":"b"}]}`: "content.body.comments[0].line",
 		`{"comments":[{"path":"","line":1,"body":"b"}]}`:    "content.body.comments[0].path",
 		`{"comments":[{"path":"a","line":1,"body":""}]}`:    "content.body.comments[0].body",
-		`"text"`: "content.body: expected object",
+		`"text"`:                          "content.body: expected object",
+		`{"comments":[],"approve":"yes"}`: "content.body.approve: expected boolean",
+		`{"comments":[],"approve":null}`:  "content.body.approve: must not be null",
 	}
 	for body, want := range cases {
 		doc := `{"status":"completed","summary":"s","content":{"type":"review","body":` + body + `}}`

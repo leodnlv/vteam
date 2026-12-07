@@ -1,16 +1,16 @@
 {
   "$schema": "../../agent.schema.json",
+  "identity": "vteam-reviewer",
   "model": "opus",
   "cron": "*/30 * * * *",
   "input": "review",
+  "approve": true,
   "worktree": true,
   "readOnly": true,
   "reviewFilter": {
     "authors": [],
     "drafts": false,
-    "skipLabels": [
-      "no-bot-review"
-    ]
+    "skipLabels": ["no-bot-review"]
   },
   "allowedTools": [
     "Read",

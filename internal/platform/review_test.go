@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -24,6 +25,17 @@ func TestGitHubOpenPRs(t *testing.T) {
 	}
 	if args := strings.Join(r.Args()[0], " "); !strings.Contains(args, "--state open") {
 		t.Errorf("args = %s", args)
+	}
+}
+
+func TestGitHubOpenPRsNamesAppBotsByLogin(t *testing.T) {
+	r := responder(map[string]string{"gh pr list": `[{"number":4,"author":{"login":"app/acme-vteam","is_bot":true}},{"number":5,"author":{"login":"amy"}}]`})
+	prs, err := (&GitHub{Exec: r}).OpenPRs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prs[0].Author != "acme-vteam[bot]" || prs[1].Author != "amy" {
+		t.Errorf("authors = %q, %q", prs[0].Author, prs[1].Author)
 	}
 }
 
@@ -168,5 +180,76 @@ func TestGitLabPostReviewFailsWhenTheNoteFails(t *testing.T) {
 	review := model.CodeReview{Body: "sum", Comments: []model.InlineComment{{Path: "a.go", Line: 3, Body: "x"}}}
 	if _, err := (&GitLab{Exec: r}).PostReview(ctx, 7, model.DiffRefs{}, review); err == nil || len(r.Calls()) != 1 {
 		t.Errorf("err %v calls %v", err, r.Args())
+	}
+}
+
+func TestGitHubPostReviewApproves(t *testing.T) {
+	r := responder(nil)
+	if _, err := (&GitHub{Exec: r}).PostReview(ctx, 4, model.DiffRefs{Head: "abc"}, model.CodeReview{Body: "ok", Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(r.Calls()[0].Stdin), &body); err != nil || body["event"] != "APPROVE" || body["commit_id"] != "abc" {
+		t.Errorf("body %v err %v", body, err)
+	}
+}
+
+func TestGitHubWithdrawApprovalDismissesOnlyItsOwnApprovals(t *testing.T) {
+	r := responder(map[string]string{"gh api --paginate repos/{owner}/{repo}/pulls/4/reviews": `[
+		{"id":1,"state":"APPROVED","body":"mine"},
+		{"id":2,"state":"COMMENTED","body":"mine"},
+		{"id":3,"state":"APPROVED","body":"someone else"},
+		{"id":4,"state":"DISMISSED","body":"mine"}]`})
+	err := (&GitHub{Exec: r}).WithdrawApproval(ctx, 4, "not anymore", func(body string) bool { return body == "mine" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := r.Args()
+	if len(args) != 2 || strings.Join(args[1][1:], " ") != "api -X PUT repos/{owner}/{repo}/pulls/4/reviews/1/dismissals -f message=not anymore -f event=DISMISS" {
+		t.Errorf("calls = %v", args)
+	}
+}
+
+func TestGitLabPostReviewApprovesFirst(t *testing.T) {
+	r := responder(map[string]string{"glab api projects/:id/merge_requests/7/approvals": `{"user_has_approved":false}`})
+	if _, err := (&GitLab{Exec: r}).PostReview(ctx, 7, model.DiffRefs{Head: "h"}, model.CodeReview{Body: "ok", Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	args := r.Args()
+	if len(args) != 3 || strings.Join(args[1][1:], " ") != "api -X POST projects/:id/merge_requests/7/approve -f sha=h" ||
+		strings.Join(args[2][1:], " ") != "api projects/:id/merge_requests/7/notes -f body=ok" {
+		t.Errorf("calls = %v", args)
+	}
+}
+
+func TestGitLabPostReviewKeepsAnExistingApproval(t *testing.T) {
+	r := responder(map[string]string{"glab api projects/:id/merge_requests/7/approvals": `{"user_has_approved":true}`})
+	if _, err := (&GitLab{Exec: r}).PostReview(ctx, 7, model.DiffRefs{Head: "h"}, model.CodeReview{Body: "ok", Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	if args := r.Args(); len(args) != 2 || strings.Contains(strings.Join(args[1], " "), "/approve") {
+		t.Errorf("calls = %v", args)
+	}
+}
+
+func TestGitLabPostReviewPostsNothingWhenTheApprovalFails(t *testing.T) {
+	r := responder(map[string]string{"glab api projects/:id/merge_requests/7/approvals": `{"user_has_approved":false}`},
+		"glab api -X POST projects/:id/merge_requests/7/approve")
+	if _, err := (&GitLab{Exec: r}).PostReview(ctx, 7, model.DiffRefs{Head: "h"}, model.CodeReview{Body: "ok", Approve: true}); err == nil || len(r.Calls()) != 2 {
+		t.Errorf("err %v calls %v", err, r.Args())
+	}
+}
+
+func TestGitLabWithdrawApproval(t *testing.T) {
+	for _, approved := range []bool{true, false} {
+		r := responder(map[string]string{"glab api projects/:id/merge_requests/7/approvals": fmt.Sprintf(`{"user_has_approved":%t}`, approved)})
+		if err := (&GitLab{Exec: r}).WithdrawApproval(ctx, 7, "msg", nil); err != nil {
+			t.Fatal(err)
+		}
+		args := r.Args()
+		unapproved := len(args) == 2 && strings.Join(args[1][1:], " ") == "api -X POST projects/:id/merge_requests/7/unapprove"
+		if unapproved != approved || (!approved && len(args) != 1) {
+			t.Errorf("approved %t: calls = %v", approved, args)
+		}
 	}
 }

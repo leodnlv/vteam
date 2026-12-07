@@ -150,3 +150,39 @@ func TestAutoReturnsTheDetectionError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestReadOrigin(t *testing.T) {
+	cases := []struct {
+		name, origin, ssh string
+		want              Origin
+		err               string
+	}{
+		{name: "scp-like", origin: "git@github.com:o/r.git", ssh: "hostname github.com\n",
+			want: Origin{URL: "git@github.com:o/r.git", Host: "github.com", Path: "o/r"}},
+		{name: "ssh alias", origin: "github-work:o/r.git", ssh: "user git\nhostname github.com\n",
+			want: Origin{URL: "github-work:o/r.git", Host: "github.com", Path: "o/r"}},
+		{name: "ssh url with port", origin: "ssh://git@ghe.acme.io:2222/o/r.git", ssh: "hostname ghe.acme.io\n",
+			want: Origin{URL: "ssh://git@ghe.acme.io:2222/o/r.git", Host: "ghe.acme.io", Path: "o/r"}},
+		{name: "https without suffix", origin: "https://github.com/o/r/",
+			want: Origin{URL: "https://github.com/o/r/", Host: "github.com", Path: "o/r"}},
+		{name: "local path", origin: "/srv/git/r.git", err: "has no host"},
+		{name: "no origin", err: "read the origin remote"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := ReadOrigin(t.Context(), remotes(c.origin, c.ssh), "/repo")
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("err = %v, want it to contain %q", err, c.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != c.want {
+				t.Errorf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}

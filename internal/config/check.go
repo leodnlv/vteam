@@ -134,6 +134,20 @@ type rule struct {
 	requiredType string
 }
 
+// exactlyOne reports an object that has none or several of keys.
+func (c *checker) exactlyOne(path []string, v any, keys ...string) {
+	obj := v.(map[string]any)
+	n := 0
+	for _, k := range keys {
+		if _, ok := obj[k]; ok {
+			n++
+		}
+	}
+	if n != 1 {
+		c.add(path, "Invalid input: expected exactly one of %s", strings.Join(keys, ", "))
+	}
+}
+
 // object checks the keys of v in rule order. Unknown keys are reported last when strict.
 func (c *checker) object(path []string, v any, strict bool, rules []rule) bool {
 	if !c.expect(path, v, "object") {

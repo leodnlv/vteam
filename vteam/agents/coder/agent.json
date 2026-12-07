@@ -1,5 +1,6 @@
 {
   "$schema": "../../agent.schema.json",
+  "identity": "vteam-coder",
   "model": "sonnet",
   "cron": "*/5 * * * *",
   "worktree": true,

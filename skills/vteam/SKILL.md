@@ -95,10 +95,17 @@ vteam/
 | `tasks.workspace`  | Optional. aven workspace, passed as `--workspace` to every `aven` call                  |
 | `mergeEnsurer.cron` | Optional. Default cron pattern for `vteam ensure-merge` once its cron is enabled     |
 | `mergeEnsurer.label` | Default `"vteam:changes-requested"`. PR label a human adds to approve review feedback; the ensurer reopens the task and removes it |
+| `identities` | Optional. Named accounts agents act as instead of the user: `{ "bot": { "github": { "appId": 123456, "privateKey": "~/.config/vteam/bot.pem" } } }` (a GitHub App; `privateKey` is a path, `~` and project-relative allowed), or `{ "bot": { "gitlab": { "tokenFile": "~/.config/vteam/bot.token" } } }` (a GitLab access token; `tokenFile` is a path like `privateKey`). Strict keys; exactly one of `github`/`gitlab` |
+
+### Bot identity (GitHub App or GitLab access token)
+
+An agent with `"identity": "<name>"` runs every `gh` call with the app's installation token (`GH_TOKEN`), pushes (and `ls-remote`s) over HTTPS with the token in an `http.extraheader` passed through `GIT_CONFIG_*` env vars (credential helpers off, origin rewritten with `url.<https>.insteadOf`, so SSH origins work), and authors vteam's commits as `<slug>[bot]` with its noreply email. Fetches and worktree creation use the user's own credentials. The token lives only in those subprocesses' environment: never in args, logs, or the `claude` process. Tokens are minted lazily for the origin repository (installation found with `GET /repos/{owner}/{repo}/installation`) and renewed 5 minutes before they expire. Each run checks the identity after taking its lock and logs `acting as <slug>[bot]`; a broken setup fails before a task is claimed. The user creates the app in the GitHub UI (webhook off; Contents, Pull requests, Issues read/write; Workflows if agents touch `.github/workflows/`), downloads a private key, and installs it on the repository. Use it for agents that open PRs (coder, test-writer) so the user can approve them; point the reviewer's `reviewFilter.authors` at `<slug>[bot]`.
+
+On GitLab the identity is an access token used as is (GitLab "Applications" are OAuth clients that act as whoever authorizes them, so they give no bot): a project or group access token (Settings → Access tokens; creates a bot user named after the token; role Developer; scopes `api` + `write_repository`) or a service account's token. `glab` gets `GITLAB_TOKEN`, pushes use the same HTTPS header trick with user `oauth2`, commits are authored with the token user's name and commit email. Each run checks `GET /user`, the token's scopes (`api` required) and access to the project, and logs `acting as <username>`, with a reminder in the last 14 days before the token expires: tokens are rotated by hand. Point the reviewer's `reviewFilter.authors` at the bot's username (e.g. `project_12_bot_<hash>`). For the reviewer to approve them (`approve: true`), it must not run as the same bot.
 
 ## Agent configuration (agent.json)
 
-Agents are defined by a directory `vteam/agents/<name>/` containing `AGENT.md`. All markdown files are pure prompts: `AGENT.md` is the agent's system prompt. Orchestrator behavior lives in `agent.json` next to it (optional; missing = all defaults). Add custom agents by creating a new directory with an `AGENT.md` — no config changes needed.
+Agents are defined by a directory `vteam/agents/<name>/` containing `AGENT.md`. All markdown files are pure prompts: `AGENT.md` is the agent's system prompt. Orchestrator behavior lives in `agent.json` next to it (optional; missing = all defaults). Add custom agents by creating a new directory with an `AGENT.md` — no config changes needed. Names must match `^[a-z0-9][a-z0-9._-]{0,63}$` (no `..`), or the agent fails to load with `invalid agent name`.
 
 ### agent.json fields
 
@@ -119,6 +126,7 @@ All fields are optional.
   "reviewFilter": {                          // requires input: "review" — which open PRs to review
     "authors": ["amy"], "drafts": false, "skipLabels": ["no-bot-review"] // authors empty/omitted = anyone
   },
+  "approve": true,                           // requires input: "review" — may approve PRs it finds ready to merge
   "autoPR": true,                            // create a PR after pushing
   "prTriggerLabel": "vteam:changes-requested", // label to discover PRs needing work
   "prCreateLabels": ["vteam"],               // labels applied to created PRs
@@ -126,7 +134,8 @@ All fields are optional.
   "allowedTools": ["Read", "Grep"],          // Claude Code tools the agent may use; when set, also its whole built-in toolset (--tools)
   "disallowedTools": [],                     // Claude Code tools the agent may NOT use
   "memory": { "model": "haiku" },            // curation agent: model, allowedTools, disallowedTools, maxLines (requires MEMORY.md)
-  "onFinish": { "model": "haiku", "allowedTools": ["mcp__slack__send_message"] } // hook: same keys (requires ON_FINISH.md)
+  "onFinish": { "model": "haiku", "allowedTools": ["mcp__slack__send_message"] }, // hook: same keys (requires ON_FINISH.md)
+  "identity": "bot"                          // act as an identity from vteam.config.json's identities (GitHub App or GitLab token) instead of the user's gh/glab login
 }
 ```
 
@@ -143,12 +152,14 @@ This lists every field, not a valid combination. The comments are illustrative �
 - `input: "pr"` requires `worktree: true`
 - `input: "review"` requires `worktree: true` and `readOnly: true`
 - `reviewFilter` requires `input: "review"`
+- `approve` requires `input: "review"`
 - `readOnly: true` requires `worktree: true`
 - `readOnly: true` is incompatible with `autoPR: true`
 - `resolveThreads: true` requires `input: "task"` and `worktree: true`
 - `output: "task"` is incompatible with `autoPR: true`
 - `output: "task"` is incompatible with `readOnly: true`
 - `taskFilter` requires `input: "task"`
+- `identity` must name an entry of `vteam.config.json`'s `identities`; this is checked when the run starts, not at load
 
 ### Common agent archetypes
 
@@ -204,7 +215,7 @@ The orchestrator then:
 - Returns the task to `todo` and increments `retry-count` metadata if the agent produced no changes
 - Returns the task to `todo` without incrementing on any other ending (crash, error, readOnly or non-worktree agent)
 - Appends an aven note to the task (`<agent>: <status>`, `summary`, `Blocker: …`, `PR: …`) whenever the agent returned output; a failed note write is non-fatal
-- For `input: "review"` agents: posts the review as one comment-only review (never approve/request changes). Inline comments go on their diff line (`🤖 **vteam <agent>:** …`; the prompt lists each file's commentable ranges); a comment off the diff moves to the nearest diff line of its file with `**Line N:**`, and only one on a file outside the PR goes into the review body; there is no summary, the body is one line (`reviewed <sha>: N comments`); interactive submits are rejected until every comment is on a commentable line; the body ends with a hidden marker `<!-- vteam-review agent=<agent> sha=<head> -->`, which is how later runs skip PRs already reviewed at their head (GitHub/GitLab is the only record). GitHub: one `POST /pulls/<n>/reviews`, retried with all comments in the body if rejected. GitLab: a note plus one diff discussion per comment; rejected ones are posted as a separate comment. Blocked/failed runs post nothing, so the PR is picked again. PR picking: open PRs filtered by `reviewFilter` (authors, drafts, skipLabels; forks skipped), oldest first
+- For `input: "review"` agents: posts the review as one comment-only review (never requests changes). With `approve: true` the review content has a required `approve` verdict; when true and the status is `completed`, the review approves the head (GitHub: `event: APPROVE`; GitLab: `POST /approve` with `sha` first, skipped if `user_has_approved`, then the note), the body says `, approved`, and the marker gets ` approved`. A re-review that does not approve withdraws the agent's earlier approval (GitHub: dismisses its `APPROVED` reviews carrying its marker; GitLab: `POST /unapprove`). A rejected approval (e.g. approving one's own PR, which both platforms forbid, so the reviewer needs a different identity than the coder) falls back to a comment review. Inline comments go on their diff line (`🤖 **vteam <agent>:** …`; the prompt lists each file's commentable ranges); a comment off the diff moves to the nearest diff line of its file with `**Line N:**`, and only one on a file outside the PR goes into the review body; there is no summary, the body is one line (`reviewed <sha>: N comments`); interactive submits are rejected until every comment is on a commentable line; the body ends with a hidden marker `<!-- vteam-review agent=<agent> sha=<head> -->`, which is how later runs skip PRs already reviewed at their head (GitHub/GitLab is the only record). GitHub: one `POST /pulls/<n>/reviews`, retried with all comments in the body if rejected. GitLab: a note plus one diff discussion per comment; rejected ones are posted as a separate comment. Blocked/failed runs post nothing, so the PR is picked again. PR picking: open PRs filtered by `reviewFilter` (authors, drafts, skipLabels; forks skipped), oldest first
 - Passes `content` through to the ON_FINISH hook
 
 ## Task lifecycle

@@ -189,5 +189,190 @@
       }
     },
     "ok": false
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": {
+        "bot": {
+          "github": {
+            "appId": 123,
+            "privateKey": "~/.config/vteam/bot.pem"
+          }
+        }
+      }
+    },
+    "ok": true,
+    "expected": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p",
+        "label": "vteam"
+      },
+      "mergeEnsurer": {
+        "label": "vteam:changes-requested"
+      },
+      "identities": {
+        "bot": {
+          "github": {
+            "appId": 123,
+            "privateKey": "~/.config/vteam/bot.pem"
+          }
+        }
+      }
+    }
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": {
+        "lab": {
+          "gitlab": {
+            "tokenFile": "~/.config/vteam/lab.token"
+          }
+        }
+      }
+    },
+    "ok": true,
+    "expected": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p",
+        "label": "vteam"
+      },
+      "mergeEnsurer": {
+        "label": "vteam:changes-requested"
+      },
+      "identities": {
+        "lab": {
+          "gitlab": {
+            "tokenFile": "~/.config/vteam/lab.token"
+          }
+        }
+      }
+    }
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": {
+        "lab": {
+          "gitlab": {
+            "tokenFile": "t",
+            "tokenEnv": "T"
+          }
+        }
+      }
+    },
+    "ok": false
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": {
+        "lab": {
+          "gitlab": {
+            "tokenFile": ""
+          }
+        }
+      }
+    },
+    "ok": false
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": {
+        "bot": {
+          "github": {
+            "appId": 123
+          }
+        }
+      }
+    },
+    "ok": false
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": {
+        "bot": {
+          "github": {
+            "appId": 0,
+            "privateKey": "k.pem"
+          }
+        }
+      }
+    },
+    "ok": false
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": {
+        "bot": {
+          "github": {
+            "appId": 1,
+            "privateKey": "k.pem",
+            "installationId": 2
+          }
+        }
+      }
+    },
+    "ok": false
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": {
+        "bot": {}
+      }
+    },
+    "ok": false
+  },
+  {
+    "input": {
+      "baseBranch": "main",
+      "tasks": {
+        "maxRetries": 3,
+        "project": "p"
+      },
+      "identities": []
+    },
+    "ok": false
   }
 ]

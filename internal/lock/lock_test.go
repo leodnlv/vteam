@@ -196,3 +196,24 @@ func TestIsProcessAlive(t *testing.T) {
 		t.Error("dead pid reported alive")
 	}
 }
+
+func TestIsStaleUnparsableInfoUsesMtime(t *testing.T) {
+	dir := Dir(filepath.Join(t.TempDir(), "res"))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	infoPath := filepath.Join(dir, "info.json")
+	if err := os.WriteFile(infoPath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if isStale(dir) {
+		t.Fatal("fresh lock with empty info.json must not be stale")
+	}
+	old := time.Now().Add(-2 * StaleAfter)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if !isStale(dir) {
+		t.Fatal("old lock with empty info.json should be stale")
+	}
+}

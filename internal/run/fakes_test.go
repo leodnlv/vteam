@@ -234,9 +234,11 @@ type fakePlatform struct {
 	bodies      map[int][]string
 	diff        model.PRDiff
 	reviewErrs  []error
+	diffErrs    map[int]error
 	rejectLines []int
 	reviews     []postedReview
 	bodyLookups []int
+	withdrawn   []int
 }
 
 type postedReview struct {
@@ -250,7 +252,10 @@ func (f *fakePlatform) ReviewBodies(_ context.Context, number int) ([]string, er
 	f.bodyLookups = append(f.bodyLookups, number)
 	return f.bodies[number], nil
 }
-func (f *fakePlatform) PRDiff(context.Context, model.OpenPR) (model.PRDiff, error) {
+func (f *fakePlatform) PRDiff(_ context.Context, pr model.OpenPR) (model.PRDiff, error) {
+	if err := f.diffErrs[pr.Number]; err != nil {
+		return model.PRDiff{}, err
+	}
 	return f.diff, nil
 }
 
@@ -271,6 +276,16 @@ func (f *fakePlatform) PostReview(_ context.Context, number int, refs model.Diff
 		}
 	}
 	return failed, nil
+}
+
+func (f *fakePlatform) WithdrawApproval(_ context.Context, number int, _ string, mine func(string) bool) error {
+	for _, body := range f.bodies[number] {
+		if mine(body) {
+			f.withdrawn = append(f.withdrawn, number)
+			return nil
+		}
+	}
+	return nil
 }
 
 func (f *fakePlatform) FindReviewablePR(context.Context, []string) (*model.ReviewablePR, error) {

@@ -16,6 +16,7 @@ import (
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/execx"
 	"github.com/leodnlv/vteam/internal/git"
+	"github.com/leodnlv/vteam/internal/identity"
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/memory"
@@ -59,6 +60,8 @@ type Deps struct {
 	Workmux  workmux.Client
 	// Notifier is optional; nil means no notifications.
 	Notifier notify.Notifier
+	// Identity is who the agent acts as in git and on the platform; nil means the user.
+	Identity Identity
 	// Bin is the vteam executable an interactive session runs to submit.
 	Bin string
 	// InTmux means vteam runs inside tmux, so an interactive window opens in the user's session and gets focus.
@@ -70,11 +73,29 @@ type Deps struct {
 	LockTimeout time.Duration
 }
 
-func NewDeps(cwd, state string, cfg *config.Config, logger *log.Logger) Deps {
+// Identity is an account other than the user's that the agent's git and platform commands run as.
+type Identity interface {
+	// Login names the account. It is called before any work, so it also reports a broken setup early.
+	Login(ctx context.Context) (string, error)
+}
+
+// NewDeps wires the real dependencies. An agent with an identity gets git and the platform client running as it.
+func NewDeps(cwd, state string, cfg *config.Config, logger *log.Logger, agent *config.Agent) (Deps, error) {
 	var notifier notify.Notifier
 	if cfg.NotificationsEnabled() {
 		notifier = notify.New(execx.OS{})
 	}
+	var runner execx.Runner = execx.OS{}
+	var id Identity
+	if agent.Identity != "" {
+		account, err := newAccount(cfg, agent, cwd)
+		if err != nil {
+			return Deps{}, err
+		}
+		runner, id = identity.Runner{Inner: runner, Account: account}, account
+	}
+	gitClient := git.New(logger)
+	gitClient.Exec = runner
 	return Deps{
 		Cwd:         cwd,
 		State:       state,
@@ -82,17 +103,41 @@ func NewDeps(cwd, state string, cfg *config.Config, logger *log.Logger) Deps {
 		Log:         logger,
 		Tasks:       tasks.NewAven(cfg.Tasks),
 		Claude:      claude.New(logger),
-		Git:         git.New(logger),
-		Platform:    platform.New(cfg.Platform, cwd),
+		Git:         gitClient,
+		Platform:    platform.NewWith(cfg.Platform, runner, cwd),
 		Workmux:     workmux.New(),
 		Notifier:    notifier,
+		Identity:    id,
 		Bin:         executable(),
 		InTmux:      os.Getenv("TMUX") != "",
 		Now:         time.Now,
 		PID:         os.Getpid(),
 		Host:        tasks.Hostname(),
 		LockTimeout: 30 * time.Second,
+	}, nil
+}
+
+func newAccount(cfg *config.Config, agent *config.Agent, cwd string) (identity.Account, error) {
+	id, ok := cfg.Identities[agent.Identity]
+	if !ok {
+		return nil, fmt.Errorf("agent %s: identity %q is not in vteam.config.json's identities", agent.Name, agent.Identity)
 	}
+	var account identity.Account
+	var err error
+	switch {
+	case id.GitHub != nil && cfg.Platform == model.GitLab:
+		return nil, fmt.Errorf("agent %s: identity %q is a GitHub App, but the platform is gitlab", agent.Name, agent.Identity)
+	case id.GitLab != nil && cfg.Platform == model.GitHub:
+		return nil, fmt.Errorf("agent %s: identity %q is a GitLab token, but the platform is github", agent.Name, agent.Identity)
+	case id.GitHub != nil:
+		account, err = identity.NewGitHubApp(*id.GitHub, cwd, execx.OS{})
+	default:
+		account, err = identity.NewGitLabToken(*id.GitLab, cwd, execx.OS{})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("agent %s: identity %q: %w", agent.Name, agent.Identity, err)
+	}
+	return account, nil
 }
 
 // ErrFailed means the run failed and the failure was already reported in the run output.
@@ -261,6 +306,9 @@ func (r *runner) execute() (*lock.Lock, error) {
 		return nil, err
 	}
 	r.Log.Step("lock acquired")
+	if err := r.logIdentity(); err != nil {
+		return agentLock, err
+	}
 
 	if done, err := r.pickWork(); done || err != nil {
 		return agentLock, err
@@ -294,6 +342,18 @@ func (r *runner) execute() (*lock.Lock, error) {
 	// A stop from here on would cut a push off from its PR and task update, so the output is applied in full.
 	r.ctx = context.WithoutCancel(r.stopCtx)
 	return agentLock, r.applyOutput(out)
+}
+
+func (r *runner) logIdentity() error {
+	if r.Identity == nil {
+		return nil
+	}
+	login, err := r.Identity.Login(r.ctx)
+	if err != nil {
+		return fmt.Errorf("identity %q: %w", r.agent.Identity, err)
+	}
+	r.Log.Step("acting as " + login)
+	return nil
 }
 
 // pickWork claims a task or finds a PR to work on. done is true when there is nothing to do.

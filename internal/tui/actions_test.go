@@ -363,6 +363,9 @@ func TestDescribeCron(t *testing.T) {
 		"15 */4 * * *": "every 4 hours at :15",
 		"30 9 * * *":   "at 09:30 every day",
 		"0 9 * * 1-5":  "at 09:00 on weekdays",
+		"0 9 * * 6":    "",
+		"0 9 * * 0,6":  "",
+		"0 9 * * sat":  "",
 		"0 0 1 * *":    "",
 	} {
 		if got := describeCron(expr); got != want {

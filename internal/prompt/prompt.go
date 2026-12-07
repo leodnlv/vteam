@@ -94,7 +94,7 @@ func Build(in Input) (Parts, error) {
 		sections = append(sections, outputInstruction(in.Agent, replyable))
 	}
 	schema := output.Schema(output.SchemaOptions{
-		TaskContent: in.Agent.Output == config.OutputTask, ReviewContent: reviewing, Memory: in.Agent.Memory != nil,
+		TaskContent: in.Agent.Output == config.OutputTask, ReviewContent: reviewing, Approve: reviewing && in.Agent.Approve, Memory: in.Agent.Memory != nil,
 		ThreadReplies: replyable,
 	})
 	return Parts{SystemPrompt: system, UserPrompt: strings.Join(sections, "\n\n"), OutputSchema: schema}, nil

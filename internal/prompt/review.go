@@ -97,14 +97,20 @@ func commentableLines(patch string) string {
 	return strings.Join(lines, "\n")
 }
 
-const reviewContentInstruction = `  "content": {
+func reviewContentInstruction(agent *config.Agent) string {
+	approve := ""
+	if agent.Approve {
+		approve = ",\n      \"approve\": true|false"
+	}
+	return `  "content": {
     "type": "review",
     "body": {
       "comments": [
         { "path": "path/in/repo.go", "line": 42, "body": "the problem, why it matters, and the fix, in markdown" }
-      ]
+      ]` + approve + `
     }
   }`
+}
 
 func reviewFields(agent *config.Agent) (field, hint string) {
 	if agent.Memory != nil {
@@ -114,9 +120,17 @@ func reviewFields(agent *config.Agent) (field, hint string) {
 	return field, hint
 }
 
-const reviewNotes = `- Put your review in "content" with status "completed". Every finding that concerns code is an entry in "comments", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in "comments" is lost. "comments" may be empty when there is nothing to flag.
-- Use "blocked" or "failed" (with "blockerReason") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.
+const reviewNotesCommon = `- Put your review in "content" with status "completed". Every finding that concerns code is an entry in "comments", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in "comments" is lost. "comments" may be empty when there is nothing to flag.
+- Use "blocked" or "failed" (with "blockerReason") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.`
+
+func reviewNotes(agent *config.Agent) string {
+	if agent.Approve {
+		return reviewNotesCommon + `
+- Set "approve" to true only when the pull request is ready to merge as it is: nothing in "comments" has to be fixed first. The review then approves the head commit; with status "partial" it never does. Otherwise set it to false and the review is posted as a comment. If you approved an earlier head, a review with "approve": false withdraws that approval. It never requests changes.`
+	}
+	return reviewNotesCommon + `
 - The review is posted as a comment. It never approves or requests changes.`
+}
 
 func reviewOutputInstruction(agent *config.Agent) string {
 	memoryField, memoryHint := reviewFields(agent)
@@ -127,11 +141,11 @@ Return your review as a JSON object as the LAST thing you produce. Do NOT post i
 {
   "status": "completed|partial|blocked|failed",
   "summary": "one line on what you reviewed and what you found",
-` + reviewContentInstruction + `,
+` + reviewContentInstruction(agent) + `,
   "blockerReason": "only if status is blocked or failed"` + memoryField + `
 }
 
-` + reviewNotes + memoryHint
+` + reviewNotes(agent) + memoryHint
 }
 
 func interactiveReviewOutputInstruction(agent *config.Agent, submitCommand string) string {
@@ -153,9 +167,9 @@ If the command reports an error, fix the JSON (or the problem it names) and run 
 {
   "status": "completed|partial|blocked|failed",
   "summary": "one line on what you reviewed and what you found",
-` + reviewContentInstruction + `,
+` + reviewContentInstruction(agent) + `,
   "blockerReason": "only if status is blocked or failed"` + memoryField + `
 }
 
-` + reviewNotes + memoryHint
+` + reviewNotes(agent) + memoryHint
 }

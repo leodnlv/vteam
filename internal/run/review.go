@@ -1,6 +1,7 @@
 package run
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,41 +20,72 @@ func (r *runner) pickPRToReview() (*model.CodeReviewContext, error) {
 		return nil, err
 	}
 	candidates := review.Candidates(open, r.agent.ReviewFilter)
+	var failures []error
+	skip := func(pr model.OpenPR, err error) error {
+		if ctxErr := r.ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		r.Log.Warn(fmt.Sprintf("skipping PR #%d: %v", pr.Number, err))
+		failures = append(failures, fmt.Errorf("PR #%d: %w", pr.Number, err))
+		return nil
+	}
 	for _, pr := range candidates {
-		bodies, err := r.Platform.ReviewBodies(r.ctx, pr.Number)
-		if err != nil {
+		if err := r.ctx.Err(); err != nil {
 			return nil, err
 		}
-		reviewed := review.ReviewedSHAs(bodies, r.agent.Name)
-		if slices.Contains(reviewed, strings.ToLower(pr.HeadSHA)) {
+		bodies, err := r.Platform.ReviewBodies(r.ctx, pr.Number)
+		if err != nil {
+			if stop := skip(pr, err); stop != nil {
+				return nil, stop
+			}
+			continue
+		}
+		reviewed := review.Reviewed(bodies, r.agent.Name)
+		head := strings.ToLower(pr.HeadSHA)
+		if slices.ContainsFunc(reviewed, func(rec review.Record) bool { return rec.SHA == head }) {
 			continue
 		}
 		diff, err := r.Platform.PRDiff(r.ctx, pr)
 		if err != nil {
-			return nil, err
+			if stop := skip(pr, err); stop != nil {
+				return nil, stop
+			}
+			continue
 		}
 		threads, err := r.Platform.OpenReviewThreads(r.ctx, pr.Number)
 		if err != nil {
-			return nil, err
+			if stop := skip(pr, err); stop != nil {
+				return nil, stop
+			}
+			continue
 		}
 		cr := &model.CodeReviewContext{PR: pr, Refs: diff.Refs, Patch: diff.Patch, Threads: threads}
 		picked := fmt.Sprintf("picked PR #%d by %s: %s", pr.Number, pr.Author, pr.Title)
 		if n := len(reviewed); n > 0 {
-			cr.PreviousSHA = reviewed[n-1]
+			cr.PreviousSHA, cr.PreviousApproved = reviewed[n-1].SHA, reviewed[n-1].Approved
 			picked += ", re-review since " + short(cr.PreviousSHA)
+			if cr.PreviousApproved {
+				picked += " (approved)"
+			}
 		}
 		r.Log.Step(picked)
 		r.Log.Field("PR", pr.URL)
 		r.Log.Field("head", short(diff.Refs.Head))
 		return cr, nil
 	}
+	if len(failures) > 0 {
+		return nil, fmt.Errorf("no pull request could be prepared for review: %w", errors.Join(failures...))
+	}
 	r.Log.Step(fmt.Sprintf("no pull requests to review (%d open, %d match the filter, all reviewed at their head)", len(open), len(candidates)))
 	return nil, nil
 }
 
-// postReview posts the agent's review as one comment-only review. A comment on a line outside the diff moves to the
-// nearest diff line of its file; only comments on files outside the diff go into the review body. If the platform rejects
-// the review with its inline comments, it is posted again with all of them in the summary. Nothing is posted for a blocked or failed run, so the PR is picked again next run.
+// postReview posts the agent's review. It approves the head only when the agent has approve: true, its verdict is
+// approve, and it completed the review; otherwise it is a comment. A comment on a line outside the diff moves to the
+// nearest diff line of its file; only comments on files outside the diff go into the review body. If the platform
+// rejects the review, it is posted again with every comment in the body, then without the approval. A review that does
+// not approve withdraws the approval of the agent's previous review. Nothing is posted for a blocked or failed run, so
+// the PR is picked again next run.
 func (r *runner) postReview(out model.AgentOutput) error {
 	cr := r.codeReview
 	number := cr.PR.Number
@@ -68,12 +100,12 @@ func (r *runner) postReview(out model.AgentOutput) error {
 	body := out.Content.Review
 	diff := review.ParseDiff(cr.Patch)
 	var inline []model.InlineComment
-	var anchored, folded []model.ReviewLineComment
+	var anchored, outside []model.ReviewLineComment
 	moved := 0
 	for _, c := range body.Comments {
 		ic, exact, ok := diff.Place(c)
 		if !ok {
-			folded = append(folded, c)
+			outside = append(outside, c)
 			continue
 		}
 		text := c.Body
@@ -85,24 +117,63 @@ func (r *runner) postReview(out model.AgentOutput) error {
 		inline = append(inline, ic)
 		anchored = append(anchored, c)
 	}
+	approve := r.agent.Approve && body.Approve && out.Status == model.OutputCompleted
+	if r.agent.Approve && body.Approve && !approve {
+		r.Log.Warn("the agent approved a partial review, posting it as a comment")
+	}
 
-	post := model.CodeReview{Body: review.Body(r.agent.Name, cr.Refs.Head, len(inline), folded), Comments: inline}
-	failed, err := r.Platform.PostReview(r.ctx, number, cr.Refs, post)
-	if err != nil && len(inline) > 0 {
-		r.Log.Warn(fmt.Sprintf("the review with %d inline comments was rejected (%s), posting it with every comment in the review body", len(inline), err))
-		folded, anchored, inline, failed = append(folded, anchored...), nil, nil, nil
-		post = model.CodeReview{Body: review.Body(r.agent.Name, cr.Refs.Head, 0, folded)}
-		_, err = r.Platform.PostReview(r.ctx, number, cr.Refs, post)
+	type attempt struct{ approve, fold bool }
+	attempts := []attempt{{approve, false}}
+	if len(inline) > 0 {
+		attempts = append(attempts, attempt{approve, true})
+	}
+	if approve {
+		attempts = append(attempts, attempt{false, false})
+		if len(inline) > 0 {
+			attempts = append(attempts, attempt{false, true})
+		}
+	}
+	var (
+		failed []int
+		err    error
+		used   attempt
+		folded []model.ReviewLineComment
+	)
+	for i, a := range attempts {
+		used, folded = a, outside
+		post := model.CodeReview{Approve: a.approve, Comments: inline}
+		if a.fold {
+			folded, post.Comments = append(append([]model.ReviewLineComment(nil), outside...), anchored...), nil
+		}
+		post.Body = review.Body(r.agent.Name, cr.Refs.Head, len(post.Comments), folded, a.approve)
+		failed, err = r.Platform.PostReview(r.ctx, number, cr.Refs, post)
+		if err == nil || i == len(attempts)-1 {
+			break
+		}
+		next := attempts[i+1]
+		retry := "posting it with every comment in the review body"
+		if a.approve && !next.approve {
+			retry = "posting it without the approval"
+		}
+		r.Log.Warn(fmt.Sprintf("the review was rejected (%s), %s", err, retry))
 	}
 	if err != nil {
 		return fmt.Errorf("post the review on PR #%d: %w", number, err)
 	}
-	r.Log.OK(fmt.Sprintf("posted review on PR #%d (%d inline comments)", number, len(inline)-len(failed)))
-	if moved > 0 {
+	if used.fold {
+		anchored, failed = nil, nil
+	}
+	posted := len(anchored) - len(failed)
+	if used.approve {
+		r.Log.OK(fmt.Sprintf("approved PR #%d (%d inline comments)", number, posted))
+	} else {
+		r.Log.OK(fmt.Sprintf("posted review on PR #%d (%d inline comments)", number, posted))
+	}
+	if moved > 0 && !used.fold {
 		r.Log.Step(fmt.Sprintf("%d comments were on lines outside the diff, placed on the nearest diff line", moved))
 	}
-	if len(folded) > 0 {
-		r.Log.Warn(fmt.Sprintf("%d comments were on files outside the diff, moved into the review body", len(folded)))
+	if len(outside) > 0 {
+		r.Log.Warn(fmt.Sprintf("%d comments were on files outside the diff, moved into the review body", len(outside)))
 	}
 	if len(failed) > 0 {
 		lost := make([]model.ReviewLineComment, len(failed))
@@ -116,8 +187,28 @@ func (r *runner) postReview(out model.AgentOutput) error {
 			r.Log.Step("posted them as a comment")
 		}
 	}
-	r.notify("vteam "+r.agent.Name+": PR reviewed", fmt.Sprintf("#%d %s", number, cr.PR.Title), cr.PR.URL)
+	if cr.PreviousApproved && !used.approve {
+		r.withdrawApproval()
+	}
+	title := "vteam " + r.agent.Name + ": PR reviewed"
+	if used.approve {
+		title = "vteam " + r.agent.Name + ": PR approved"
+	}
+	r.notify(title, fmt.Sprintf("#%d %s", number, cr.PR.Title), cr.PR.URL)
 	return nil
+}
+
+// withdrawApproval takes back the approval of the agent's previous review, which a review that does not approve the
+// new head contradicts. A failure is only logged: the review itself went up.
+func (r *runner) withdrawApproval() {
+	cr := r.codeReview
+	message := fmt.Sprintf("🤖 vteam %s: the review of %s does not approve it", r.agent.Name, short(cr.Refs.Head))
+	mine := func(body string) bool { return review.IsMarkedBy(body, r.agent.Name) }
+	if err := r.Platform.WithdrawApproval(r.ctx, cr.PR.Number, message, mine); err != nil {
+		r.Log.Warn(fmt.Sprintf("failed to withdraw the approval of %s: %s", short(cr.PreviousSHA), err))
+		return
+	}
+	r.Log.Step("withdrew the approval of " + short(cr.PreviousSHA))
 }
 
 // removeEmptyParents deletes the empty directories from path's parent up to and including root. A branch name with

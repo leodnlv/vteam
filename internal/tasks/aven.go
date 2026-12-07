@@ -118,7 +118,7 @@ func (a *Aven) Create(ctx context.Context, body model.TaskContentBody, foundBy s
 	if err := a.createLabels(ctx, all); err != nil {
 		return "", err
 	}
-	args := []string{"add", body.Title,
+	args := []string{"add",
 		"--project", a.Config.Project,
 		"--status", "inbox",
 		"--priority", priorityBySeverity[body.Severity],
@@ -126,7 +126,7 @@ func (a *Aven) Create(ctx context.Context, body model.TaskContentBody, foundBy s
 	for _, l := range all {
 		args = append(args, "--label", l)
 	}
-	args = append(args, "--metadata", model.MetaFoundBy+"="+foundBy, "--description-stdin")
+	args = append(args, "--metadata", model.MetaFoundBy+"="+foundBy, "--description-stdin", "--", body.Title)
 	out, err := a.aven(ctx, FormatDescription(body), args...)
 	if err != nil {
 		return "", err

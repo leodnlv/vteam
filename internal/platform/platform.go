@@ -39,17 +39,26 @@ type Platform interface {
 	ReviewBodies(ctx context.Context, number int) ([]string, error)
 	// PRDiff returns the PR's diff as the platform shows it and the commits a review comment is anchored to.
 	PRDiff(ctx context.Context, pr model.OpenPR) (model.PRDiff, error)
-	// PostReview posts a comment-only review. An error means nothing was posted; failed are the indexes of inline
-	// comments the platform rejected after the review text went up.
+	// PostReview posts a review, which approves refs.Head when review.Approve is set and is a comment otherwise. An
+	// error means no review text was posted; failed are the indexes of inline comments the platform rejected after it
+	// went up.
 	PostReview(ctx context.Context, number int, refs model.DiffRefs, review model.CodeReview) (failed []int, err error)
+	// WithdrawApproval takes back the account's approval of the PR. On GitHub it dismisses the approving reviews whose
+	// body mine accepts, with message; GitLab has one approval per user and ignores both.
+	WithdrawApproval(ctx context.Context, number int, message string, mine func(body string) bool) error
 }
 
 // New returns the client for p, or one that detects the platform from the origin remote when p is empty.
 func New(p model.Platform, dir string) Platform {
+	return NewWith(p, execx.OS{}, dir)
+}
+
+// NewWith is New with the runner gh, glab, and git run through.
+func NewWith(p model.Platform, r execx.Runner, dir string) Platform {
 	if p == "" {
-		return &auto{exec: execx.OS{}, dir: dir}
+		return &auto{exec: r, dir: dir}
 	}
-	return forPlatform(p, execx.OS{}, dir)
+	return forPlatform(p, r, dir)
 }
 
 func forPlatform(p model.Platform, r execx.Runner, dir string) Platform {

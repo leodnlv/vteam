@@ -8,6 +8,8 @@ type SchemaOptions struct {
 	TaskContent bool
 	// ReviewContent offers only the code review content and leaves out the commit fields, for input: review agents.
 	ReviewContent bool
+	// Approve adds the required approve verdict to the review content, for review agents with approve: true.
+	Approve       bool
 	Memory        bool
 	ThreadReplies bool
 }
@@ -53,18 +55,24 @@ func Schema(o SchemaOptions) string {
 	}
 
 	if o.ReviewContent {
+		body := map[string]any{
+			"comments": map[string]any{
+				"type": "array",
+				"items": strictObject(map[string]any{
+					"path": stringSchema(1),
+					"line": map[string]any{"type": "integer", "minimum": 1},
+					"body": stringSchema(1),
+				}, "path", "line", "body"),
+			},
+		}
+		required := []string{"comments"}
+		if o.Approve {
+			body["approve"] = map[string]any{"type": "boolean"}
+			required = append(required, "approve")
+		}
 		content = strictObject(map[string]any{
 			"type": map[string]any{"type": "string", "enum": []string{"review"}},
-			"body": strictObject(map[string]any{
-				"comments": map[string]any{
-					"type": "array",
-					"items": strictObject(map[string]any{
-						"path": stringSchema(1),
-						"line": map[string]any{"type": "integer", "minimum": 1},
-						"body": stringSchema(1),
-					}, "path", "line", "body"),
-				},
-			}, "comments"),
+			"body": strictObject(body, required...),
 		}, "type", "body")
 	}
 

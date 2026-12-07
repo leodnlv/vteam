@@ -47,11 +47,15 @@ func setupReview(t *testing.T, extra obj) *harness {
 }
 
 func reviewOutput(status string, comments ...model.ReviewLineComment) string {
+	return reviewVerdict(status, false, comments...)
+}
+
+func reviewVerdict(status string, approve bool, comments ...model.ReviewLineComment) string {
 	if comments == nil {
 		comments = []model.ReviewLineComment{}
 	}
 	return jsonText(obj{"status": status, "summary": "Reviewed the feature.", "content": obj{"type": "review",
-		"body": obj{"comments": comments}}})
+		"body": obj{"comments": comments, "approve": approve}}})
 }
 
 func TestCodeReview(t *testing.T) {
@@ -90,7 +94,7 @@ func TestCodeReview(t *testing.T) {
 		if diff := cmp.Diff(want, posted.Review.Comments); diff != "" {
 			t.Error(diff)
 		}
-		requireContains(t, posted.Review.Body, "reviewed `a1a1a1a`: 3 comments", "`other.go:9`: Outside the diff.", review.Marker("test-agent", "a1a1a1a1a1"))
+		requireContains(t, posted.Review.Body, "reviewed `a1a1a1a`: 3 comments", "`other.go:9`: Outside the diff.", review.Marker("test-agent", "a1a1a1a1a1", false))
 
 		if len(h.git.pushes) != 0 || len(h.tasks.Updates()) != 0 {
 			t.Errorf("pushes %v, task updates %v", h.git.pushes, h.tasks.Updates())
@@ -107,8 +111,8 @@ func TestCodeReview(t *testing.T) {
 	t.Run("skips PRs already reviewed at their head and re-reviews one that moved", func(t *testing.T) {
 		h := setupReview(t, nil)
 		h.platform.bodies = map[int][]string{
-			1: {"done " + review.Marker("test-agent", "a1a1a1a1a1")},
-			3: {review.Marker("other-agent", "0b0b0b0b0b"), review.Marker("test-agent", "0b0b0b0b0b")},
+			1: {"done " + review.Marker("test-agent", "a1a1a1a1a1", false)},
+			3: {review.Marker("other-agent", "0b0b0b0b0b", false), review.Marker("test-agent", "0b0b0b0b0b", false)},
 		}
 		h.platform.diff.Refs.Head = "b2b2b2b2b2"
 		h.claude.thenText(reviewOutput("completed"))
@@ -120,9 +124,32 @@ func TestCodeReview(t *testing.T) {
 		}
 	})
 
+	t.Run("skips a PR whose diff cannot be fetched and reviews the next one", func(t *testing.T) {
+		h := setupReview(t, nil)
+		h.platform.diffErrs = map[int]error{1: errors.New("HTTP 406: diff exceeded the maximum number of lines")}
+		h.claude.thenText(reviewOutput("completed"))
+		h.mustRun()
+		requireContains(t, h.prompt(0).UserPrompt, "Number: #3")
+		requireContains(t, h.out.String(), "skipping PR #1")
+		if len(h.platform.reviews) != 1 || h.platform.reviews[0].Number != 3 {
+			t.Errorf("reviews = %+v", h.platform.reviews)
+		}
+	})
+
+	t.Run("fails when every candidate fails to prepare", func(t *testing.T) {
+		h := setupReview(t, nil)
+		h.platform.diffErrs = map[int]error{1: errors.New("too big"), 3: errors.New("too big")}
+		if err := h.run("test-agent", ""); err == nil {
+			t.Fatal("expected an error")
+		}
+		if len(h.claude.Calls()) != 0 {
+			t.Error("agent ran")
+		}
+	})
+
 	t.Run("does nothing when every matching PR is reviewed", func(t *testing.T) {
 		h := setupReview(t, obj{"reviewFilter": obj{"authors": []string{"amy"}}})
-		h.platform.bodies = map[int][]string{1: {review.Marker("test-agent", "a1a1a1a1a1")}}
+		h.platform.bodies = map[int][]string{1: {review.Marker("test-agent", "a1a1a1a1a1", false)}}
 		h.mustRun()
 		if len(h.claude.Calls()) != 0 {
 			t.Error("agent ran")
@@ -177,6 +204,85 @@ func TestCodeReview(t *testing.T) {
 	})
 }
 
+func TestCodeReviewApproval(t *testing.T) {
+	t.Run("approves when the agent may and its verdict is approve", func(t *testing.T) {
+		h := setupReview(t, obj{"approve": true})
+		h.claude.thenText(reviewVerdict("completed", true, model.ReviewLineComment{Path: "app.go", Line: 2, Body: "Nit."}))
+		h.mustRun()
+		requireContains(t, h.prompt(0).UserPrompt, `"approve": true|false`, "withdraws that approval")
+		requireContains(t, h.prompt(0).JSONSchema, `"approve"`)
+		if len(h.platform.reviews) != 1 || !h.platform.reviews[0].Review.Approve {
+			t.Fatalf("reviews = %+v", h.platform.reviews)
+		}
+		requireContains(t, h.platform.reviews[0].Review.Body, "1 comment, approved", review.Marker("test-agent", "a1a1a1a1a1", true))
+		requireContains(t, h.out.String(), "approved PR #1 (1 inline comments)")
+		if diff := cmp.Diff([]notification{{"vteam test-agent: PR approved", "#1 Feature amy", "https://github.com/org/repo/pull/amy"}}, h.notifier.sent); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("ignores the verdict of an agent without approve", func(t *testing.T) {
+		h := setupReview(t, nil)
+		h.claude.thenText(reviewVerdict("completed", true))
+		h.mustRun()
+		requireNotContains(t, h.prompt(0).UserPrompt, `"approve"`)
+		requireContains(t, h.prompt(0).UserPrompt, "It never approves or requests changes.")
+		requireNotContains(t, h.prompt(0).JSONSchema, `"approve"`)
+		if len(h.platform.reviews) != 1 || h.platform.reviews[0].Review.Approve {
+			t.Fatalf("reviews = %+v", h.platform.reviews)
+		}
+	})
+
+	t.Run("does not approve a partial review", func(t *testing.T) {
+		h := setupReview(t, obj{"approve": true})
+		h.claude.thenText(reviewVerdict("partial", true))
+		h.mustRun()
+		if len(h.platform.reviews) != 1 || h.platform.reviews[0].Review.Approve {
+			t.Fatalf("reviews = %+v", h.platform.reviews)
+		}
+		requireContains(t, h.out.String(), "the agent approved a partial review, posting it as a comment")
+	})
+
+	t.Run("posts without the approval when the platform rejects it", func(t *testing.T) {
+		h := setupReview(t, obj{"approve": true})
+		own := errors.New("HTTP 422: Can not approve your own pull request")
+		h.platform.reviewErrs = []error{own, own}
+		h.claude.thenText(reviewVerdict("completed", true, model.ReviewLineComment{Path: "app.go", Line: 2, Body: "Nit."}))
+		h.mustRun()
+		if len(h.platform.reviews) != 1 {
+			t.Fatalf("reviews = %+v", h.platform.reviews)
+		}
+		posted := h.platform.reviews[0].Review
+		if posted.Approve || len(posted.Comments) != 1 {
+			t.Errorf("posted %+v", posted)
+		}
+		requireContains(t, posted.Body, review.Marker("test-agent", "a1a1a1a1a1", false))
+		requireContains(t, h.out.String(), "posting it with every comment in the review body", "posting it without the approval",
+			"posted review on PR #1 (1 inline comments)")
+	})
+
+	t.Run("withdraws the previous approval when a re-review does not approve", func(t *testing.T) {
+		h := setupReview(t, obj{"approve": true})
+		h.platform.bodies = map[int][]string{1: {review.Body("test-agent", "0a0a0a0a0a", 0, nil, true)}}
+		h.claude.thenText(reviewVerdict("completed", false, model.ReviewLineComment{Path: "app.go", Line: 2, Body: "Bug."}))
+		h.mustRun()
+		requireContains(t, h.out.String(), "re-review since 0a0a0a0 (approved)", "withdrew the approval of 0a0a0a0")
+		if len(h.platform.withdrawn) != 1 || h.platform.withdrawn[0] != 1 {
+			t.Fatalf("withdrawn = %v", h.platform.withdrawn)
+		}
+	})
+
+	t.Run("keeps the previous approval when the re-review approves too", func(t *testing.T) {
+		h := setupReview(t, obj{"approve": true})
+		h.platform.bodies = map[int][]string{1: {review.Body("test-agent", "0a0a0a0a0a", 0, nil, true)}}
+		h.claude.thenText(reviewVerdict("completed", true))
+		h.mustRun()
+		if len(h.platform.withdrawn) != 0 {
+			t.Errorf("withdrawn = %v", h.platform.withdrawn)
+		}
+	})
+}
+
 func TestInteractiveCodeReview(t *testing.T) {
 	h := setupReview(t, nil)
 	s := h.mustHandOff()
@@ -202,5 +308,5 @@ func TestInteractiveCodeReview(t *testing.T) {
 	if len(h.platform.reviews) != 1 || len(h.git.pushes) != 0 {
 		t.Errorf("reviews %+v pushes %v", h.platform.reviews, h.git.pushes)
 	}
-	requireContains(t, h.platform.reviews[0].Review.Body, "reviewed `a1a1a1a`: no comments", review.Marker("test-agent", "a1a1a1a1a1"))
+	requireContains(t, h.platform.reviews[0].Review.Body, "reviewed `a1a1a1a`: no comments", review.Marker("test-agent", "a1a1a1a1a1", false))
 }

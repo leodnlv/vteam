@@ -100,6 +100,12 @@ func Uninstall(cwd, target string, out io.Writer) error {
 			fmt.Fprintf(out, "  %s — skipped: %s is not a symlink\n", s.Name, link)
 			continue
 		}
+		if existing, err := os.Readlink(link); err != nil {
+			return err
+		} else if existing != s.Source {
+			fmt.Fprintf(out, "  %s — skipped: %s points to %s\n", s.Name, link, existing)
+			continue
+		}
 		if err := os.Remove(link); err != nil {
 			return err
 		}

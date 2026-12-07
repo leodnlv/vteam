@@ -138,6 +138,24 @@ func TestUninstall(t *testing.T) {
 		}
 	})
 
+	t.Run("skips symlinks pointing elsewhere", func(t *testing.T) {
+		cwd := repoWithSkills(t, "vteam")
+		target := t.TempDir()
+		_ = os.Symlink("/somewhere/else", filepath.Join(target, "vteam"))
+		var out bytes.Buffer
+		if err := Uninstall(cwd, target, &out); err != nil {
+			t.Fatal(err)
+		}
+		if got := link(t, filepath.Join(target, "vteam")); got != "/somewhere/else" {
+			t.Errorf("link now -> %s", got)
+		}
+		for _, want := range []string{"points to /somewhere/else", "No installed skills to remove."} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("missing %q in:\n%s", want, out.String())
+			}
+		}
+	})
+
 	t.Run("fails when no skills are found", func(t *testing.T) {
 		if err := Uninstall(t.TempDir(), t.TempDir(), &bytes.Buffer{}); !errors.Is(err, ErrNoSkills) {
 			t.Errorf("err = %v", err)

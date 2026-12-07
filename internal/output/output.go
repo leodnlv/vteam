@@ -281,6 +281,11 @@ func validateReviewBody(v any) error {
 			comment.str("body", path+".body", true, 1),
 		)
 	}
+	if approve, ok, err := body.field("approve", "content.body.approve", false); err != nil {
+		errs = append(errs, err)
+	} else if _, isBool := approve.(bool); ok && !isBool {
+		errs = append(errs, errors.New("content.body.approve: expected boolean"))
+	}
 	return errors.Join(errs...)
 }
 

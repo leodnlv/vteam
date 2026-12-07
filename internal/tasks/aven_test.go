@@ -69,8 +69,8 @@ func TestAvenCreate(t *testing.T) {
 		calls := fake.Calls()
 		want := [][]string{
 			{"label", "create", "vteam"},
-			{"add", "Null check missing", "--project", "app", "--status", "inbox", "--priority", "urgent",
-				"--label", "vteam", "--metadata", "found-by=improver", "--description-stdin"},
+			{"add", "--project", "app", "--status", "inbox", "--priority", "urgent",
+				"--label", "vteam", "--metadata", "found-by=improver", "--description-stdin", "--", "Null check missing"},
 			{"edit", "APP-7KQ9", "--status", "inbox"},
 		}
 		if diff := cmp.Diff(want, argsOf(fake)); diff != "" {
@@ -103,6 +103,24 @@ func TestAvenCreate(t *testing.T) {
 		}
 		if diff := cmp.Diff([]string{"vteam", "vteam-improver"}, labels); diff != "" {
 			t.Error(diff)
+		}
+	})
+
+	t.Run("passes a dash-leading title after the -- separator", func(t *testing.T) {
+		a, fake := fakeAven(func(args []string) string {
+			if args[0] == "add" {
+				return "created APP-7KQ9 ref=7KQ9\n"
+			}
+			return ""
+		})
+		f := finding
+		f.Title = "--priority=urgent"
+		if _, err := a.Create(ctx, f, "improver", nil); err != nil {
+			t.Fatal(err)
+		}
+		add := argsOf(fake)[1]
+		if n := len(add); add[n-2] != "--" || add[n-1] != "--priority=urgent" {
+			t.Errorf("args = %v", add)
 		}
 	})
 
@@ -373,6 +391,21 @@ func TestAvenAgainstRealBinary(t *testing.T) {
 		_ = a.Update(ctx, ref, Update{Status: "done", AddLabels: []string{"vteam-coder"}})
 		if diff := cmp.Diff([]string{"vteam", "vteam-coder", "vteam-improver"}, labelsOf(t, run, ref)); diff != "" {
 			t.Error(diff)
+		}
+	})
+
+	t.Run("creates a task whose title starts with a dash", func(t *testing.T) {
+		a, _ := realAven(t)
+		f := finding
+		f.Title = "-x"
+		ref, err := a.Create(ctx, f, "improver", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = a.Update(ctx, ref, Update{Status: "todo"})
+		ready, _ := a.ListReady(ctx)
+		if len(ready) != 1 || ready[0].Title != "-x" {
+			t.Errorf("ready = %+v", ready)
 		}
 	})
 

@@ -39,24 +39,44 @@ func containsFold(list []string, s string) bool {
 	return slices.ContainsFunc(list, func(item string) bool { return strings.EqualFold(item, s) })
 }
 
-var markerPattern = regexp.MustCompile(`<!-- vteam-review agent=(\S+) sha=([0-9a-fA-F]+) -->`)
+var markerPattern = regexp.MustCompile(`<!-- vteam-review agent=(\S+) sha=([0-9a-fA-F]+)( approved)? -->`)
 
-// Marker is the hidden line every posted review ends with. It records which agent reviewed which head commit.
-func Marker(agent, sha string) string {
+// Marker is the hidden line every posted review ends with. It records which agent reviewed which head commit, and
+// whether the review approved it.
+func Marker(agent, sha string, approved bool) string {
+	if approved {
+		return fmt.Sprintf("<!-- vteam-review agent=%s sha=%s approved -->", agent, sha)
+	}
 	return fmt.Sprintf("<!-- vteam-review agent=%s sha=%s -->", agent, sha)
 }
 
-// ReviewedSHAs returns the head commits the agent's earlier reviews were posted for, in the order of bodies.
-func ReviewedSHAs(bodies []string, agent string) []string {
-	var shas []string
+// Record is one earlier review of the agent's, read back from its marker.
+type Record struct {
+	SHA      string
+	Approved bool
+}
+
+// Reviewed returns the agent's earlier reviews, in the order of bodies.
+func Reviewed(bodies []string, agent string) []Record {
+	var records []Record
 	for _, body := range bodies {
 		for _, m := range markerPattern.FindAllStringSubmatch(body, -1) {
 			if m[1] == agent {
-				shas = append(shas, strings.ToLower(m[2]))
+				records = append(records, Record{SHA: strings.ToLower(m[2]), Approved: m[3] != ""})
 			}
 		}
 	}
-	return shas
+	return records
+}
+
+// IsMarkedBy reports whether body ends a review the agent posted, so it can tell its own reviews from others'.
+func IsMarkedBy(body, agent string) bool {
+	for _, m := range markerPattern.FindAllStringSubmatch(body, -1) {
+		if m[1] == agent {
+			return true
+		}
+	}
+	return false
 }
 
 func short(sha string) string {
@@ -83,12 +103,16 @@ func foldedList(comments []model.ReviewLineComment) string {
 
 // Body is the review's top-level text: one line saying what was reviewed, comments on files outside the diff, and
 // the marker. It is needed even with no findings, because the marker is what records the review.
-func Body(agent, sha string, inline int, folded []model.ReviewLineComment) string {
-	parts := []string{fmt.Sprintf("🤖 **vteam %s** reviewed `%s`: %s", agent, short(sha), commentCount(inline+len(folded)))}
+func Body(agent, sha string, inline int, folded []model.ReviewLineComment, approved bool) string {
+	headline := fmt.Sprintf("🤖 **vteam %s** reviewed `%s`: %s", agent, short(sha), commentCount(inline+len(folded)))
+	if approved {
+		headline += ", approved"
+	}
+	parts := []string{headline}
 	if len(folded) > 0 {
 		parts = append(parts, "**Comments on lines outside the diff**\n\n"+foldedList(folded))
 	}
-	parts = append(parts, Marker(agent, sha))
+	parts = append(parts, Marker(agent, sha, approved))
 	return strings.Join(parts, "\n\n")
 }
 

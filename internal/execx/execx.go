@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -16,6 +17,8 @@ type Cmd struct {
 	Args  []string
 	Dir   string
 	Stdin string
+	// Env is added to vteam's environment and wins over it. String leaves it out, so it may carry secrets.
+	Env []string
 }
 
 func (c Cmd) String() string {
@@ -54,6 +57,9 @@ type OS struct{}
 func (OS) Run(ctx context.Context, c Cmd) (string, error) {
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
 	cmd.Dir = c.Dir
+	if len(c.Env) > 0 {
+		cmd.Env = append(os.Environ(), c.Env...)
+	}
 	cmd.Stdin = strings.NewReader(c.Stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -214,3 +214,52 @@ func (a *auto) PostReview(ctx context.Context, number int, refs model.DiffRefs, 
 	}
 	return p.PostReview(ctx, number, refs, review)
 }
+
+func (a *auto) WithdrawApproval(ctx context.Context, number int, message string, mine func(string) bool) error {
+	p, err := a.resolve(ctx)
+	if err != nil {
+		return err
+	}
+	return p.WithdrawApproval(ctx, number, message, mine)
+}
+
+// Origin is the origin remote as git has it, and the host and repository path it points at.
+type Origin struct {
+	URL  string
+	Host string
+	// Path is the repository path without slashes around it or a .git suffix, e.g. "owner/repo".
+	Path string
+}
+
+// ReadOrigin reads the origin remote, resolving an SSH host alias with `ssh -G`.
+func ReadOrigin(ctx context.Context, r execx.Runner, dir string) (Origin, error) {
+	out, err := run(ctx, r, dir, "git", "remote", "get-url", "origin")
+	if err != nil {
+		return Origin{}, fmt.Errorf("read the origin remote: %w", err)
+	}
+	o := Origin{URL: strings.TrimSpace(out)}
+	host, viaSSH := remoteHost(o.URL)
+	o.Path = strings.TrimSuffix(strings.Trim(remotePath(o.URL), "/"), ".git")
+	if host == "" || o.Path == "" {
+		return Origin{}, fmt.Errorf("origin remote %q has no host or repository path", o.URL)
+	}
+	o.Host = host
+	if viaSSH {
+		if resolved := sshHostname(ctx, r, dir, host); resolved != "" {
+			o.Host = resolved
+		}
+	}
+	return o, nil
+}
+
+func remotePath(remote string) string {
+	if strings.Contains(remote, "://") {
+		u, err := url.Parse(remote)
+		if err != nil {
+			return ""
+		}
+		return u.Path
+	}
+	_, path, _ := strings.Cut(remote, ":")
+	return path
+}

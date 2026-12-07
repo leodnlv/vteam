@@ -3,7 +3,7 @@ title: Custom agents
 description: Add your own agent by creating a directory with an AGENT.md.
 ---
 
-Add custom agents by creating `vteam/agents/<name>/AGENT.md` (plus an optional `agent.json`). No config changes needed: the presence of `AGENT.md` is what makes the directory an agent.
+Add custom agents by creating `vteam/agents/<name>/AGENT.md` (plus an optional `agent.json`). No config changes needed: the presence of `AGENT.md` is what makes the directory an agent. Names must be lowercase letters, digits, `.`, `_` or `-`, start with a letter or digit, contain no `..`, and be at most 64 characters; any other name fails to load with `invalid agent name`.
 
 ```
 vteam/agents/<name>/

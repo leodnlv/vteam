@@ -309,7 +309,7 @@ func TestGitLabReviewComments(t *testing.T) {
 	if diff := cmp.Diff(want, comments); diff != "" {
 		t.Error(diff)
 	}
-	if got := fake.Calls()[0].Args[1]; got != "projects/:id/merge_requests/6/discussions" {
+	if got := fake.Calls()[0].Args[2]; got != "projects/:id/merge_requests/6/discussions?per_page=100" {
 		t.Errorf("path = %q", got)
 	}
 }
@@ -324,8 +324,23 @@ func TestGitLabOpenReviewThreads(t *testing.T) {
 	if diff := cmp.Diff(want, threads); diff != "" {
 		t.Error(diff)
 	}
-	if got := fake.Calls()[0].Args[1]; got != "projects/:id/merge_requests/6/discussions?per_page=100" {
+	if got := fake.Calls()[0].Args[2]; got != "projects/:id/merge_requests/6/discussions?per_page=100" {
 		t.Errorf("path = %q", got)
+	}
+}
+
+func TestGitLabDiscussionsPaginated(t *testing.T) {
+	fake := responder(map[string]string{"glab api --paginate": `[{"id":"D1","notes":[{"author":{"username":"a"},"body":"p1","created_at":"1"}]}][{"id":"D2","notes":[{"author":{"username":"b"},"body":"p2","created_at":"2"}]}]`})
+	comments, err := (&GitLab{Exec: fake}).ReviewComments(ctx, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.ReviewComment{
+		{Author: "a", Body: "p1", CreatedAt: "1"},
+		{Author: "b", Body: "p2", CreatedAt: "2"},
+	}
+	if diff := cmp.Diff(want, comments); diff != "" {
+		t.Error(diff)
 	}
 }
 

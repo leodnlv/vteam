@@ -121,6 +121,14 @@ func TestAgentConfigSchema(t *testing.T) {
 	t.Run("rejects reviewFilter without input: review", func(t *testing.T) {
 		invalidAgent(t, obj{"input": "task", "reviewFilter": obj{}}, `reviewFilter requires input: "review"`)
 	})
+	t.Run("accepts approve only on a review agent", func(t *testing.T) {
+		agent := validAgent(t, obj{"input": "review", "worktree": true, "readOnly": true, "approve": true})
+		if !agent.Approve {
+			t.Error("approve not set")
+		}
+		invalidAgent(t, obj{"input": "task", "approve": true}, `approve requires input: "review"`)
+		invalidAgent(t, obj{"input": "review", "worktree": true, "readOnly": true, "approve": "yes"}, "expected boolean")
+	})
 	t.Run("rejects empty authors and unknown reviewFilter keys", func(t *testing.T) {
 		base := obj{"input": "review", "worktree": true, "readOnly": true}
 		with := func(filter obj) obj {
@@ -566,5 +574,69 @@ func TestLoadReportsUnreadableFiles(t *testing.T) {
 	_ = os.Mkdir(filepath.Join(dir, "agent.json"), 0o755)
 	if _, err := ResolveAgent("bot", cwd); err == nil {
 		t.Error("directory accepted as agent.json")
+	}
+}
+
+func TestResolveAgentRejectsInvalidNames(t *testing.T) {
+	cwd := t.TempDir()
+	outside := filepath.Join(cwd, "vteam", "x")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "AGENT.md"), []byte("prompt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(AgentsDir(cwd), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"../x", "a/b", "..", ".", "", "a/../b", ".hidden", "Upper", strings.Repeat("a", 65)} {
+		if _, err := ResolveAgent(name, cwd); err == nil || !strings.Contains(err.Error(), "invalid agent name") {
+			t.Errorf("ResolveAgent(%q) error = %v, want invalid agent name", name, err)
+		}
+	}
+}
+
+func TestParseConfigIdentityIssues(t *testing.T) {
+	doc := obj{"baseBranch": "main", "tasks": obj{"maxRetries": 3.0, "project": "p"}, "identities": obj{
+		"bot":   obj{"github": obj{"appId": 1.5, "privateKy": "k.pem"}},
+		"lab":   obj{"gitlab": obj{}},
+		"both":  obj{"github": obj{"appId": 1.0, "privateKey": "k.pem"}, "gitlab": obj{"tokenFile": "t", "tokenEnv": "T"}},
+		"empty": obj{},
+		"none":  "x",
+	}}
+	_, issues := ParseConfig(doc)
+	var got []string
+	for _, i := range issues {
+		got = append(got, strings.Join(i.Path, ".")+": "+i.Message)
+	}
+	want := []string{
+		"identities.bot.github.appId: Invalid input: expected int, received number",
+		"identities.bot.github.privateKey: Invalid input: expected string, received undefined",
+		`identities.bot.github: Unrecognized key: "privateKy"`,
+		`identities.both.gitlab: Unrecognized key: "tokenEnv"`,
+		"identities.both: Invalid input: expected exactly one of github, gitlab",
+		"identities.empty: Invalid input: expected exactly one of github, gitlab",
+		"identities.lab.gitlab.tokenFile: Invalid input: expected string, received undefined",
+		"identities.none: Invalid input: expected object, received string",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("issues (-want +got):\n%s", diff)
+	}
+}
+
+func TestListAgentNamesKeepsInvalidNamesSoResolveCanReportThem(t *testing.T) {
+	cwd := t.TempDir()
+	dir := filepath.Join(AgentsDir(cwd), "Upper")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "AGENT.md"), []byte("prompt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := ListAgentNames(cwd); !slices.Equal(got, []string{"Upper"}) {
+		t.Errorf("ListAgentNames = %v, want [Upper]", got)
+	}
+	if _, err := ResolveAgent("Upper", cwd); err == nil || !strings.Contains(err.Error(), "invalid agent name") {
+		t.Errorf("ResolveAgent error = %v, want invalid agent name", err)
 	}
 }

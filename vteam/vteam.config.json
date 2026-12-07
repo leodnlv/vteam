@@ -8,5 +8,19 @@
     "label": "vteam",
     "maxRetries": 3,
     "project": "vteam"
+  },
+  "identities": {
+    "vteam-coder": {
+      "github": {
+        "appId": 6056410,
+        "privateKey": "~/.config/vteam/vteam-bot.pem"
+      }
+    },
+    "vteam-reviewer": {
+      "github": {
+        "appId": 6057217,
+        "privateKey": "~/.config/vteam/vteam-reviewer.pem"
+      }
+    }
   }
 }

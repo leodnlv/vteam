@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -52,6 +53,7 @@ type harness struct {
 	platform *fakePlatform
 	workmux  *fakeWorkmux
 	notifier *fakeNotifier
+	identity Identity
 	out      syncBuffer
 	logger   *log.Logger
 }
@@ -128,7 +130,7 @@ func (h *harness) deps() Deps {
 		h.t.Fatal(err)
 	}
 	return Deps{Cwd: h.cwd, State: h.state, Config: cfg, Log: h.logger, Tasks: h.tasks, Claude: h.claude, Git: h.git, Platform: h.platform,
-		Workmux: h.workmux, Notifier: h.notifier, Bin: "vteam", Now: time.Now, PID: 4242, Host: "test-host", LockTimeout: 10 * time.Second}
+		Workmux: h.workmux, Notifier: h.notifier, Identity: h.identity, Bin: "vteam", Now: time.Now, PID: 4242, Host: "test-host", LockTimeout: 10 * time.Second}
 }
 
 func (h *harness) run(agentName, focus string) error {
@@ -1378,4 +1380,76 @@ func TestNotifications(t *testing.T) {
 		h.mustRun()
 		requireContains(t, h.out.String(), "failed to send notification: no display")
 	})
+}
+
+type fakeIdentity struct {
+	login string
+	err   error
+}
+
+func (f fakeIdentity) Login(context.Context) (string, error) { return f.login, f.err }
+
+func TestIdentity(t *testing.T) {
+	t.Run("logs who the agent acts as", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "identity": "bot"}})
+		h.identity = fakeIdentity{login: "vteam-bot[bot]"}
+		h.mustRun()
+		requireContains(t, h.out.String(), "acting as vteam-bot[bot]")
+	})
+
+	t.Run("fails before claiming a task when the identity does not work", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "identity": "bot"}})
+		h.identity = fakeIdentity{err: errors.New("GitHub App 1 is not installed on acme/app")}
+		seedTask(h, model.Task{})
+		if err := h.run("test-agent", ""); err == nil {
+			t.Fatal("run succeeded")
+		}
+		requireContains(t, h.out.String(), `identity "bot": GitHub App 1 is not installed on acme/app`)
+		if len(h.tasks.Updates()) != 0 || len(h.claude.Calls()) != 0 {
+			t.Errorf("work started: %d task updates, %d claude calls", len(h.tasks.Updates()), len(h.claude.Calls()))
+		}
+	})
+}
+
+func TestNewDepsIdentity(t *testing.T) {
+	cwd := t.TempDir()
+	cfg := &config.Config{Platform: model.GitHub, Identities: map[string]config.Identity{
+		"bot":    {GitHub: &config.GitHubApp{AppID: 1, PrivateKey: "missing.pem"}},
+		"lab":    {GitLab: &config.GitLabToken{TokenFile: "missing.token"}},
+		"lab-ok": {GitLab: &config.GitLabToken{TokenFile: "bot.token"}},
+	}}
+	if err := os.WriteFile(filepath.Join(cwd, "bot.token"), []byte("glpat-x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logger := log.New(io.Discard, io.Discard)
+	for name, c := range map[string]struct {
+		identity string
+		platform model.Platform
+		err      string
+	}{
+		"no identity":     {},
+		"unknown name":    {identity: "robot", err: `agent a: identity "robot" is not in vteam.config.json's identities`},
+		"gitlab platform": {identity: "bot", platform: model.GitLab, err: `identity "bot" is a GitHub App, but the platform is gitlab`},
+		"missing key":     {identity: "bot", err: `agent a: identity "bot": read the GitHub App private key`},
+		"github platform": {identity: "lab", err: `identity "lab" is a GitLab token, but the platform is github`},
+		"missing token":   {identity: "lab", platform: model.GitLab, err: `agent a: identity "lab": read the GitLab token`},
+		"gitlab token":    {identity: "lab-ok", platform: model.GitLab},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := *cfg
+			if c.platform != "" {
+				cfg.Platform = c.platform
+			}
+			deps, err := NewDeps(cwd, t.TempDir(), &cfg, logger, &config.Agent{Name: "a", Identity: c.identity})
+			if c.err == "" {
+				if err != nil || (deps.Identity != nil) != (c.identity != "") {
+					t.Fatalf("err = %v, identity = %v", err, deps.Identity)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Fatalf("err = %v, want %q", err, c.err)
+			}
+		})
+	}
 }

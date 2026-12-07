@@ -123,7 +123,11 @@ func submit(ctx context.Context, project, id string, input io.Reader) error {
 	if err != nil {
 		return err
 	}
-	s, err = run.Submit(ctx, run.NewDeps(project, p.Dir(), cfg, logger), agent, s, out)
+	deps, err := run.NewDeps(project, p.Dir(), cfg, logger, agent)
+	if err != nil {
+		return err
+	}
+	s, err = run.Submit(ctx, deps, agent, s, out)
 	if err != nil {
 		return fmt.Errorf("%w (the session is still open: fix the problem and submit again)", err)
 	}
@@ -178,5 +182,9 @@ func finalize(ctx context.Context, dir, runID string) error {
 	if err != nil {
 		return err
 	}
-	return run.Finalize(ctx, run.NewDeps(dir, p.Dir(), cfg, logger), agent, s)
+	deps, err := run.NewDeps(dir, p.Dir(), cfg, logger, agent)
+	if err != nil {
+		return err
+	}
+	return run.Finalize(ctx, deps, agent, s)
 }

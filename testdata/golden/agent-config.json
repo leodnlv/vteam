@@ -9017,5 +9017,30 @@
     "errors": [
       "Invalid input: expected string, received number"
     ]
+  },
+  {
+    "input": {
+      "identity": "bot"
+    },
+    "ok": true,
+    "errors": []
+  },
+  {
+    "input": {
+      "identity": ""
+    },
+    "ok": false,
+    "errors": [
+      "Too small: expected string to have >=1 characters"
+    ]
+  },
+  {
+    "input": {
+      "identity": 1
+    },
+    "ok": false,
+    "errors": [
+      "Invalid input: expected string, received number"
+    ]
   }
 ]

@@ -744,7 +744,7 @@ func describeCron(expr string) string {
 	case "1-5", "mon-fri", "MON-FRI":
 		days = " on weekdays"
 	default:
-		days = " on weekdays " + dow
+		return ""
 	}
 	pad := func(s string) string {
 		if len(s) == 1 {

@@ -1,0 +1,175 @@
+---
+title: Bot identity
+description: Let agents push, commit, and open PRs as a GitHub App or a GitLab bot instead of your own account.
+---
+
+By default an agent uses your own `gh` or `glab` login and git credentials, so its PRs are yours. GitHub does not let you approve your own PR, and GitLab usually does not either, which gets in the way of required reviews. Give the agent a bot identity, and its branches, commits, PRs, comments, and labels come from the bot. You review and approve them like a teammate's.
+
+- On **GitHub**, the identity is a **GitHub App**. Its PRs come from `<app-name>[bot]`.
+- On **GitLab**, it is an **access token** of a bot user: a project or group access token, or a service account. See [GitLab](#gitlab).
+
+## GitHub
+
+### 1. Create the GitHub App
+
+On GitHub, go to **Settings → Developer settings → GitHub Apps → New GitHub App**. Use your organization's settings instead if the repositories belong to an organization.
+
+- **GitHub App name**: what the bot is called, e.g. `acme-vteam`. PRs show up as `acme-vteam[bot]`.
+- **Homepage URL**: anything, e.g. the repository URL.
+- **Webhook**: clear **Active**. vteam polls; it needs no webhook.
+- **Repository permissions**:
+  - **Contents**: Read and write (push branches)
+  - **Pull requests**: Read and write (open PRs, reply to and resolve review threads, post reviews)
+  - **Issues**: Read and write (PR labels and comments)
+  - **Metadata**: Read-only (set automatically)
+  - **Workflows**: Read and write, only if agents may change files under `.github/workflows/`. GitHub rejects such pushes without it.
+- **Where can this GitHub App be installed?**: **Only on this account**.
+
+Then:
+
+1. Note the **App ID** at the top of the app's settings page.
+2. Under **Private keys**, choose **Generate a private key**. Move the downloaded `.pem` somewhere outside the repository, e.g. `~/.config/vteam/acme-vteam.pem`, and run `chmod 600` on it.
+3. Choose **Install App** and install it on the repositories vteam works on.
+
+### 2. Configure vteam
+
+Name the identity in `vteam.config.json`:
+
+```json title="vteam/vteam.config.json"
+{
+  "identities": {
+    "bot": {
+      "github": { "appId": 123456, "privateKey": "~/.config/vteam/acme-vteam.pem" }
+    }
+  }
+}
+```
+
+`privateKey` is a path: `~` is your home directory, and a relative path is relative to the project directory. Never commit the key itself.
+
+Then point the agents that open PRs at it:
+
+```json title="vteam/agents/coder/agent.json"
+{
+  "identity": "bot"
+}
+```
+
+Agents without `identity` keep using your own login.
+
+### What runs as the bot
+
+For an agent with an identity, vteam mints a short-lived installation token for the repository the `origin` remote points at, and uses it for:
+
+- every `gh` call: opening PRs, reading them, replying to threads, labels, comments, reviews;
+- `git push` (and the `ls-remote` check after a network error). The push goes over HTTPS even when `origin` uses SSH, with the token in an HTTP header. Credential helpers are switched off for it, so a rejected token fails the push instead of falling back to your credentials;
+- commits vteam makes (`git commit`, and merge commits on conflicting PRs), authored and committed by `<app-name>[bot]`.
+
+Fetching and creating worktrees still use your own git credentials. Commits you make yourself in an [interactive session](/guides/interactive-mode/) are yours; vteam pushes them as the bot.
+
+The token reaches `gh` and `git` through environment variables only. It never appears in command lines or logs, and the `claude` process never receives it. Tokens last an hour; vteam renews them a few minutes before they expire, so long agent runs are fine.
+
+Each run checks the identity right after taking its lock and logs `acting as <app-name>[bot]`. A missing key, a wrong App ID, or an app not installed on the repository fails the run before it claims a task.
+
+### Reviewing the bot's PRs
+
+Once the coder opens PRs as the bot, you are a reviewer, so you can approve them. If you use the [reviewer agent](/agents/reviewer/), set its `reviewFilter.authors` to the bot's login (`acme-vteam[bot]`). With [`approve: true`](/agents/reviewer/#approving-prs) it can approve them too, as long as it does not run as the same bot: GitHub does not let a PR's author approve it.
+
+## GitLab
+
+GitLab has no GitHub Apps. Its **Applications** settings page creates OAuth clients, which act as whoever authorizes them, so they give you no bot. GitLab's bots are the users behind access tokens:
+
+| Kind | Who the bot is | Reaches | Availability |
+|---|---|---|---|
+| Project access token | A bot user created with the token (`project_<id>_bot_<hash>`), shown under the token's name | One project | Self-managed: all tiers. GitLab.com: Premium and Ultimate |
+| Group access token | A bot user of the group (`group_<id>_bot_<hash>`) | Every project and subgroup in the group | Same as above |
+| Service account | An account you add to projects as a member | Wherever it is a member | Premium and Ultimate |
+
+A separate regular user with a personal access token works too, but takes a seat.
+
+### 1. Choose the kind of token
+
+The bot's pushes start pipelines, and **a pipeline runs as the user who pushed**: the bot. Everything the pipeline reads from other projects is checked against the bot's memberships, not the token's scopes. That covers `include: project:`, `needs:project`, downstream `trigger:` pipelines, and images or packages from other projects' registries. A project access token's bot is a member of its own project only, so a pipeline like this fails with:
+
+```text
+Project `acme/devops/ci-templates` not found or access denied!
+```
+
+Pick by what your CI needs:
+
+- **CI stays inside the project**: a **project access token** is the narrowest choice.
+- **CI includes or triggers other projects**: a **group access token** on the lowest group that holds the repository and those projects. Its bot can see and push to every project under that group.
+- **CI uses projects scattered across groups**, or the group token reaches too far: a **service account**, added as Developer to the repository and as Reporter (enough for includes) to the projects CI reads. Use Developer on projects it triggers pipelines in.
+
+### 2. Create the token
+
+**Project access token**: open the project, go to **Settings → Access tokens → Add new token**. You need the Maintainer role on the project.
+
+**Group access token**: open the group (not a project), go to **Settings → Access tokens → Add new token**. You need the Owner role on the group.
+
+Fill in the same fields for both:
+
+- **Token name**: what the bot is called on merge requests, comments, and commits, e.g. `vteam-coder`.
+- **Expiration date**: GitLab requires one (at most a year unless your administrator allows longer). vteam does not renew GitLab tokens; you rotate them (see [Rotating the token](#rotating-the-token)).
+- **Role**: **Developer** (push branches, open merge requests, comment, resolve threads, read other projects in the group). vteam never pushes to protected branches, so Maintainer is not needed.
+- **Scopes**: `api` (everything `glab` does) and `write_repository` (`git push` over HTTPS). `read_repository` is not needed.
+
+Copy the token when GitLab shows it; it is shown once.
+
+If **Access tokens** is missing from the settings or the button is disabled, token creation is turned off: on GitLab.com in the top-level group's **Settings → General → Permissions and group features** ("Users can create project access tokens and group access tokens in this group"), on a self-managed instance possibly in the Admin area.
+
+**Service account**: create it under the top-level group's **Settings → Service accounts** (older versions: through the API), add it as a member of the projects or groups it needs, and create a personal access token for it with the scopes above.
+
+### 3. Save the token
+
+Keep it in a file outside the repository, readable only by you:
+
+```sh
+mkdir -p ~/.config/vteam
+pbpaste > ~/.config/vteam/vteam-coder.token   # or paste it with an editor
+chmod 600 ~/.config/vteam/vteam-coder.token
+```
+
+### 4. Configure vteam
+
+```json title="vteam/vteam.config.json"
+{
+  "identities": {
+    "bot": {
+      "gitlab": { "tokenFile": "~/.config/vteam/vteam-coder.token" }
+    }
+  }
+}
+```
+
+`tokenFile` is a path like the GitHub App's `privateKey`: `~` is your home directory, and a relative path is relative to the project directory. The file holds only the token; surrounding whitespace is ignored. Never commit it. It is the only setting: vteam finds the GitLab host from the `origin` remote.
+
+Point agents at it with `"identity": "bot"` in their `agent.json`, as on GitHub. A GitLab identity on a project with `platform: "github"` is an error.
+
+### What runs as the bot
+
+The same commands as on GitHub, with the token used as is:
+
+- every `glab` call, with the token in `GITLAB_TOKEN`: opening merge requests, reading them, replying to and resolving threads, labels, comments, reviews;
+- `git push` and `ls-remote`, over HTTPS even when `origin` uses SSH, with the token in an HTTP header (user `oauth2`). Credential helpers are switched off, so a rejected token fails the push instead of falling back to your credentials;
+- commits vteam makes, authored and committed with the bot's name (the token name) and its commit email.
+
+Fetching and creating worktrees still use your own git credentials. The token reaches `glab` and `git` through environment variables only; it never appears in command lines or logs, and the `claude` process never receives it.
+
+Each run checks the token right after taking its lock: that GitLab accepts it, that it has the `api` scope, and that it can see the project. It logs `acting as <username>`, e.g. `acting as group_42_bot_3f9a…`. A wrong, revoked, or expired token, a missing scope, or a bot that is not a member of the project fails the run before it claims a task.
+
+### CI pipelines
+
+Pipelines started by the bot's pushes run as the bot (see [Choose the kind of token](#1-choose-the-kind-of-token)). After fixing the bot's access, check it with a new push by the bot, e.g. the next vteam follow-up on the merge request. **Retry** or **Run pipeline** in the GitLab UI runs the pipeline as you, so it passes without proving the bot can run it.
+
+### Rotating the token
+
+In the last two weeks before the token expires, the `acting as` line adds `(token expires <date>, rotate it)`. Use **Rotate** next to the token in **Settings → Access tokens** and write the new value to the same file; vteam reads it at the start of every run. A rotated token keeps its bot user. Creating a new token instead makes a new bot user, so update `reviewFilter.authors` and the bot's memberships in other projects. Revoking a project or group access token deactivates its bot user; merge requests it opened stay as they are.
+
+### Reviewing the bot's merge requests
+
+To have the [reviewer agent](/agents/reviewer/) review them, set its `reviewFilter.authors` to the bot's username. To let it approve them ([`approve: true`](/agents/reviewer/#approving-prs)), run it as a different token's user or as yourself: GitLab does not let a merge request's author approve it by default. Find the username with:
+
+```sh
+curl -s -H "PRIVATE-TOKEN: $(cat ~/.config/vteam/vteam-coder.token)" https://gitlab.example.com/api/v4/user
+```

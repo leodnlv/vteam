@@ -63,6 +63,7 @@ export default defineConfig({
             'configuration/memory',
             'configuration/on-finish-hooks',
             'configuration/notifications',
+            'configuration/identities',
           ),
         },
         {

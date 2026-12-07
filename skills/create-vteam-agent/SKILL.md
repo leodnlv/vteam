@@ -26,7 +26,7 @@ Use the `AskUserQuestion` tool to ask the following questions. Ask them all in a
 | No input (scan) | The agent scans the codebase on its own (e.g., improver, test writer) |
 | Task queue (`input: "task"`) | The agent picks a task from the aven todo queue and implements it (e.g., coder). With `worktree: true`, a task that already has `pr-url` metadata is a follow-up: the agent works on that PR's branch, sees its unresolved review threads, and returns `threadReplies` that vteam posts after the push. If the PR conflicts with its base, vteam merges the base into the worktree first and the agent must resolve the conflict markers. `vteam ensure-merge` reopens such tasks when a human adds the `vteam:changes-requested` label or the PR conflicts |
 | PR review (`input: "pr"`) | The agent responds to review comments on a pull request |
-| Code review (`input: "review"`) | The agent reviews other people's open pull requests and vteam posts its review as a comment-only review (never approve/request changes). Requires `worktree: true` + `readOnly: true`; output is always `content.type: "review"` (`{ comments: [{ path, line, body }] }`, no summary), so skip question 2. Each head commit is reviewed once (vteam finds its own earlier reviews by a hidden marker); a new push makes the PR reviewable again. Works on GitHub and GitLab. Reviews post through the user's `gh`/`glab` login |
+| Code review (`input: "review"`) | The agent reviews other people's open pull requests and vteam posts its review as a comment-only review (never requests changes; approves only with `approve: true`, see 2a). Requires `worktree: true` + `readOnly: true`; output is always `content.type: "review"` (`{ comments: [{ path, line, body }] }`, no summary), so skip question 2. Each head commit is reviewed once (vteam finds its own earlier reviews by a hidden marker); a new push makes the PR reviewable again. Works on GitHub and GitLab. Reviews post through the user's `gh`/`glab` login |
 
 **2. Output mode** — What does the agent produce?
 
@@ -38,7 +38,7 @@ Use the `AskUserQuestion` tool to ask the following questions. Ask them all in a
 | Analysis only (read-only worktree) | The agent reads code in a worktree but produces only a text report |
 | Generic text output | The agent returns freeform text (report, summary) without a worktree |
 
-**2a. Review filter** (only if input is Code review) — Whose PRs? Build a `reviewFilter`: `authors` (GitHub logins / GitLab usernames, not emails; empty or omitted = anyone, which includes PRs vteam itself opened), `drafts` (default false), `skipLabels` (PRs with any of these labels are skipped, e.g. `["no-bot-review"]` so teammates can opt out). Fork PRs are always skipped. For allowedTools, suggest `Read`, `Glob`, `Grep`, `Bash(git diff *)`, `Bash(git log *)`, `Bash(git show *)`, `Bash(git blame *)`, `Bash(git fetch *)`, plus `Agent` and script runners (`Bash(npm run *)`, `Bash(pnpm run *)`, `Bash(just *)`, …) if it should run CI checks (that executes the PR's code locally; the checkout has no installed dependencies), and an issue tracker MCP read tool for ticket context — never `gh`/`glab`, so the agent cannot post on its own. The default `reviewer` template from `vteam init` is a good starting point for the AGENT.md: severity-tagged inline comments, verify before commenting, no summary, no style nits.
+**2a. Review filter** (only if input is Code review) — Whose PRs? Build a `reviewFilter`: `authors` (GitHub logins / GitLab usernames, not emails; empty or omitted = anyone, which includes PRs vteam itself opened), `drafts` (default false), `skipLabels` (PRs with any of these labels are skipped, e.g. `["no-bot-review"]` so teammates can opt out). Fork PRs are always skipped. For allowedTools, suggest `Read`, `Glob`, `Grep`, `Bash(git diff *)`, `Bash(git log *)`, `Bash(git show *)`, `Bash(git blame *)`, `Bash(git fetch *)`, plus `Agent` and script runners (`Bash(npm run *)`, `Bash(pnpm run *)`, `Bash(just *)`, …) if it should run CI checks (that executes the PR's code locally; the checkout has no installed dependencies), and an issue tracker MCP read tool for ticket context — never `gh`/`glab`, so the agent cannot post on its own. Ask whether it may approve PRs it finds ready to merge (`approve: true`): Claude then returns an `approve` verdict, vteam approves only completed reviews with a true verdict, and withdraws the approval when a later re-review does not approve. Approving one's own PR is rejected by both platforms, so the reviewer must not act as the same identity as the agent that opened the PRs; whether the approval counts toward merging depends on the repository's branch protection / approval rules. The default `reviewer` template from `vteam init` is a good starting point for the AGENT.md: severity-tagged inline comments, verify before commenting, no summary, no style nits.
 
 **2b. Task routing** (only if input is Tasks) — Which tasks should this agent pick? Build a `taskFilter` over aven metadata: e.g. `{ "found-by": ["improver", "security-analyst"] }` (tasks created by those agents) or `{ "actor": "<new-agent-name>" }` (tasks a human tagged with `aven edit <ref> --metadata actor=<name>`). Keys AND, list values OR, `null` matches a missing key. Without `taskFilter` the agent matches every task, competing with every other `input: "task"` agent (usually `coder`). Tasks that no agent's filter matches are never picked, so check existing consumers' filters still cover what they should. If the new agent creates tasks (`output: "task"`), remind the user that consumers route on its name via `"found-by": "<new-agent-name>"`.
 
@@ -59,7 +59,9 @@ Let the user choose a preset and customize.
 
 **6. Model** — Which Claude model? Default to `sonnet` for most agents. Suggest `opus` for complex reasoning tasks, `haiku` for simple/fast tasks.
 
-**7. Cron schedule** — Should this agent run on a schedule? If so, ask for a cron expression (5 fields: minute hour day month weekday; `L` and `#` are not supported). Examples: `0 */6 * * *` (every 6 hours), `0 9 * * 1-5` (weekdays at 9am). The `cron` field is only the default pattern: the agent runs on it once the user enables the cron in the TUI or with `vteam cron enable <name>`.
+**7. Identity** (only if the agent pushes or opens PRs) — Should it act as a bot instead of the user's own `gh`/`glab` login? With `"identity": "<name>"` naming an entry of `vteam.config.json`'s `identities` (a GitHub App: `{ "github": { "appId", "privateKey" } }`; a GitLab access token: `{ "gitlab": { "tokenFile" } }`), vteam pushes, commits, and calls `gh`/`glab` as that bot, so the user can approve its PRs. The identity kind must match the platform. List the existing names from `vteam.config.json`; if there are none, point the user at the Bot identity docs page (the GitHub App or GitLab token is created in the platform's UI) instead of inventing one.
+
+**8. Cron schedule** — Should this agent run on a schedule? If so, ask for a cron expression (5 fields: minute hour day month weekday; `L` and `#` are not supported). Examples: `0 */6 * * *` (every 6 hours), `0 9 * * 1-5` (weekdays at 9am). The `cron` field is only the default pattern: the agent runs on it once the user enables the cron in the TUI or with `vteam cron enable <name>`.
 
 ## Step 3 — Derive agent.json from answers
 
@@ -81,6 +83,7 @@ Map the user's answers to `agent.json` fields (annotated here; the written file 
     "drafts": false,
     "skipLabels": ["no-bot-review"]
   },
+  "approve": true,                         // only with input: "review" — may approve PRs it finds ready to merge
   "output": "task",                        // only if creating findings as aven tasks
   "autoPR": true,                          // only if code changes should become PRs
   "prTriggerLabel": "<label>",             // only if input: "pr"
@@ -92,13 +95,15 @@ Map the user's answers to `agent.json` fields (annotated here; the written file 
   "onFinish": {                            // only if ON_FINISH.md is created
     "model": "haiku",
     "allowedTools": ["<tools needed for the hook action>"]
-  }
+  },
+  "identity": "bot"                        // only if it should push/open PRs as a bot; must name an entry of vteam.config.json's identities
 }
 ```
 
 **Validation rules** (the orchestrator enforces these — make sure the combination is valid):
 - `input: "pr"` requires `worktree: true`
 - `input: "review"` requires `worktree: true` and `readOnly: true` (so it is also incompatible with `output: "task"` and `autoPR`)
+- `approve` requires `input: "review"`
 - `reviewFilter` requires `input: "review"`; only `authors`, `drafts`, `skipLabels`; author and label strings must be non-empty
 - `readOnly: true` requires `worktree: true`
 - `readOnly: true` is incompatible with `autoPR: true`
@@ -108,10 +113,11 @@ Map the user's answers to `agent.json` fields (annotated here; the written file 
 - `taskFilter` requires `input: "task"`; values are non-empty strings, `null`, or non-empty lists of those
 - Unknown keys are rejected, including inside `memory` / `onFinish` (which accept only `model`, `allowedTools`, `disallowedTools`, plus `maxLines` (a positive integer) in `memory`)
 - A `memory` / `onFinish` section requires the matching `MEMORY.md` / `ON_FINISH.md` file
+- `identity` is a non-empty string; a name missing from `vteam.config.json`'s `identities` fails the run (not the load), as does a GitHub App identity on a GitLab project or a GitLab token on a GitHub project
 
 ## Step 4 — Generate the agent name
 
-Derive a short, hyphenated name from the agent's purpose. Examples: `a11y-reviewer`, `dep-updater`, `api-linter`. Ask the user to confirm or rename.
+Derive a short, hyphenated name from the agent's purpose. Examples: `a11y-reviewer`, `dep-updater`, `api-linter`. The name must be lowercase letters, digits, `.`, `_` or `-`, start with a letter or digit, contain no `..`, and be at most 64 characters, or vteam rejects it. Ask the user to confirm or rename.
 
 ## Step 5 — Write the files
 

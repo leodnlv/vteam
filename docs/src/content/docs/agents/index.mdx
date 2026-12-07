@@ -11,7 +11,7 @@ vteam ships with five default agents. [`vteam init`](/reference/commands/init/) 
 | [Security analyst](/agents/security-analyst/) | Finds one security issue per run | none | an aven task in `inbox` |
 | [Coder](/agents/coder/) | Fixes one task per run | the `todo` queue | a branch and a PR |
 | [Test writer](/agents/test-writer/) | Adds tests for one under-tested function or feature | none | a branch and a PR |
-| [Reviewer](/agents/reviewer/) | Reviews one teammate's open PR | open PRs | a comment-only review |
+| [Reviewer](/agents/reviewer/) | Reviews one teammate's open PR | open PRs | a comment-only review (or an approval with `approve: true`) |
 
 Their `agent.json` files come with default cron patterns, which run once you enable them (see [Running on a schedule](/guides/scheduling/)). The [merge ensurer](/reference/commands/ensure-merge/) is not an agent but runs alongside them.
 

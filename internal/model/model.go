@@ -142,6 +142,8 @@ type CodeReviewContext struct {
 	Threads []ReviewThread `json:"threads"`
 	// PreviousSHA is the head this agent reviewed last time, "" for a first review.
 	PreviousSHA string `json:"previousSha,omitempty"`
+	// PreviousApproved means this agent's review of PreviousSHA approved the pull request.
+	PreviousApproved bool `json:"previousApproved,omitempty"`
 }
 
 // InlineComment is a review comment anchored to a line of the diff. OldLine is set for unchanged lines, which
@@ -157,6 +159,8 @@ type InlineComment struct {
 type CodeReview struct {
 	Body     string          `json:"body"`
 	Comments []InlineComment `json:"comments"`
+	// Approve submits the review as an approval of the head commit instead of a plain comment.
+	Approve bool `json:"approve,omitempty"`
 }
 
 type PRState string
@@ -232,6 +236,8 @@ type ReviewLineComment struct {
 
 type ReviewContentBody struct {
 	Comments []ReviewLineComment `json:"comments"`
+	// Approve is the agent's verdict that the pull request can be merged. vteam acts on it only for agents with approve: true.
+	Approve bool `json:"approve,omitempty"`
 }
 
 type ContentType string

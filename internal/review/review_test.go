@@ -121,24 +121,35 @@ func TestCandidates(t *testing.T) {
 
 func TestMarkers(t *testing.T) {
 	bodies := []string{
-		"first\n\n" + Marker("reviewer", "AAA111"),
-		Marker("security", "bbb222"),
+		"first\n\n" + Marker("reviewer", "AAA111", false),
+		Marker("security", "bbb222", true),
 		"no marker",
-		Body("reviewer", "ccc333", 0, nil),
+		Body("reviewer", "ccc333", 0, nil, true),
 	}
-	if diff := cmp.Diff([]string{"aaa111", "ccc333"}, ReviewedSHAs(bodies, "reviewer")); diff != "" {
+	want := []Record{{SHA: "aaa111"}, {SHA: "ccc333", Approved: true}}
+	if diff := cmp.Diff(want, Reviewed(bodies, "reviewer")); diff != "" {
 		t.Error(diff)
+	}
+	if !IsMarkedBy(bodies[1], "security") || IsMarkedBy(bodies[1], "reviewer") || IsMarkedBy(bodies[2], "reviewer") {
+		t.Error("IsMarkedBy")
+	}
+}
+
+func TestBodyApproved(t *testing.T) {
+	want := "🤖 **vteam reviewer** reviewed `0123456`: 1 comment, approved\n\n<!-- vteam-review agent=reviewer sha=0123456789 approved -->"
+	if got := Body("reviewer", "0123456789", 1, nil, true); got != want {
+		t.Errorf("got %q", got)
 	}
 }
 
 func TestBody(t *testing.T) {
-	got := Body("reviewer", "0123456789", 2, []model.ReviewLineComment{{Path: "a.go", Line: 3, Body: "Rename."}})
+	got := Body("reviewer", "0123456789", 2, []model.ReviewLineComment{{Path: "a.go", Line: 3, Body: "Rename."}}, false)
 	want := "🤖 **vteam reviewer** reviewed `0123456`: 3 comments\n\n**Comments on lines outside the diff**\n\n- `a.go:3`: Rename.\n\n" +
 		"<!-- vteam-review agent=reviewer sha=0123456789 -->"
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Error(diff)
 	}
-	if got := Body("reviewer", "0123456789", 0, nil); got != "🤖 **vteam reviewer** reviewed `0123456`: no comments\n\n<!-- vteam-review agent=reviewer sha=0123456789 -->" {
+	if got := Body("reviewer", "0123456789", 0, nil, false); got != "🤖 **vteam reviewer** reviewed `0123456`: no comments\n\n<!-- vteam-review agent=reviewer sha=0123456789 -->" {
 		t.Errorf("empty review body = %q", got)
 	}
 }

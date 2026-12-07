@@ -106,6 +106,9 @@
     "resolveThreads": {
       "type": "boolean"
     },
+    "approve": {
+      "type": "boolean"
+    },
     "allowedTools": {
       "type": "array",
       "items": {
@@ -163,6 +166,10 @@
         }
       },
       "additionalProperties": false
+    },
+    "identity": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "additionalProperties": false
