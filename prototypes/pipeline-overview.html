@@ -62,15 +62,14 @@ main{padding:18px 20px 40px;min-width:1180px;max-width:1700px;margin:0 auto}
 
 .lane{display:grid;gap:0;align-items:stretch}
 
-.lane.tasks{grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr) 56px minmax(0,1fr) 56px minmax(0,1fr) 56px minmax(0,.8fr)}
-.lane.prs{grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr) 56px minmax(0,1fr) 56px minmax(0,1fr)}
+.lane.tasks{grid-template-columns:repeat(6,minmax(0,1fr) 40px) minmax(0,1fr)}
 
 .agents{margin-bottom:10px;align-items:end}
-.ag{padding-top:6px}
+.ag{padding-top:6px;min-width:0}
 .ag .gt{font:10.5px var(--mono);color:var(--muted);margin-bottom:5px;display:flex;justify-content:space-between;gap:6px}
 .ag .gt b{color:var(--text);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
 .pills{display:flex;flex-wrap:wrap;gap:5px}
-.pill{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--rule2);border-radius:14px;padding:3px 9px 3px 7px;font:11.5px var(--mono);cursor:default;white-space:nowrap;transition:opacity .15s,border-color .15s}
+.pill{max-width:100%;overflow:hidden;text-overflow:ellipsis;display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--rule2);border-radius:14px;padding:3px 9px 3px 7px;font:11.5px var(--mono);cursor:default;white-space:nowrap;transition:opacity .15s,border-color .15s}
 .pill .x{color:var(--muted);font-size:10.5px}
 .pill.s-running{border-color:#0d6b52}
 .pill.s-interactive{border-color:#7a3a7a}
@@ -160,15 +159,9 @@ body.focus .lit{opacity:1!important;border-color:var(--info)!important}
   <div class="projects" id="projects"></div>
 
   <div class="pipeline">
-    <div class="sec"><h2>Tasks</h2><span class="hint">click a stage for its tasks</span></div>
+    <div class="sec"><h2>Pipeline</h2><span class="hint">click a stage for its tasks and PRs</span></div>
     <div class="lane tasks agents" id="taskAgents"></div>
     <div class="lane tasks" id="taskLane"></div>
-  </div>
-
-  <div class="pipeline">
-    <div class="sec"><h2>Pull requests</h2><span class="hint">every open PR the agents can see, task-backed or not · click a stage for its PRs</span></div>
-    <div class="lane prs agents" id="prAgents"></div>
-    <div class="lane prs" id="prLane"></div>
   </div>
 
   <div class="bottom">
@@ -287,7 +280,7 @@ const TASKS = [
   {p:'billing-api', ref:'BA-D044', stage:'done', sev:'medium', t:'Idempotency keys for refunds', fb:'security-analyst', age:22, pr:'billing-api#44'},
 ];
 
-// state ∈ awaiting | reviewed | approved | work ; conflict is a flag on top of any state
+// state ∈ awaiting | reviewed | approved ; label and conflict are flags on top of any state
 const PRS = [
   {id:'vteam#79', t:'Drop duplicate ListReady call in status', author:'vteam-bot[bot]', task:'VT-0AB1', state:'reviewed', comments:3, age:5},
   {id:'vteam#80', t:'Add tests for review.ParseDiff edge cases', author:'vteam-bot[bot]', task:'VT-0AB2', state:'awaiting', age:2.4},
@@ -295,10 +288,10 @@ const PRS = [
   {id:'vteam#82', t:'TUI: pipeline overview tab', author:'leodnlv', state:'awaiting', age:1},
   {id:'vteam#76', t:'Lock release removes a lock it does not own', author:'vteam-bot[bot]', task:'VT-0AB4', state:'awaiting', conflict:true, age:50},
   {id:'storefront#205', t:'Paginate order history API', author:'vteam-bot[bot]', task:'SF-D205', state:'approved', age:28},
-  {id:'storefront#207', t:'Rate-limit password reset', author:'vteam-bot[bot]', task:'SF-D207', state:'work', label:'vteam:changes-requested', age:30},
+  {id:'storefront#207', t:'Rate-limit password reset', author:'vteam-bot[bot]', task:'SF-D207', state:'reviewed', comments:2, label:'vteam:changes-requested', age:30},
   {id:'storefront#211', t:'Remove legacy coupon endpoint', author:'vteam-bot[bot]', task:'SF-D211', state:'awaiting', age:6},
   {id:'storefront#210', t:'Checkout: Apple Pay button', author:'anna-k', state:'reviewed', comments:5, conflict:true, age:20},
-  {id:'storefront#212', t:'Bump checkout SDK to v9', author:'anna-k', state:'work', label:'vteam:fix', age:9},
+  {id:'storefront#212', t:'Bump checkout SDK to v9', author:'anna-k', state:'awaiting', label:'vteam:fix', age:9},
   {id:'storefront#213', t:'WIP: loyalty points', author:'leo', state:'awaiting', age:2, draft:true},
   {id:'billing-api#44', t:'Idempotency keys for refunds', author:'vteam-bot[bot]', task:'BA-D044', state:'awaiting', age:22},
   {id:'billing-api#46', t:'Upgrade pg driver', author:'sam', state:'awaiting', age:31, skip:'no-bot-review'},
@@ -368,20 +361,20 @@ function prWorker(id){ return AGENTS.find(a => a.run?.targetPR === id); }
 
 
 const ROLE_ACTS = {
-  finder:['inbox'], builder:['todo','active'], author:['done'],
-  ensurer:['todo','done','closed','pr-work'],
-  reviewer:['pr-awaiting','pr-reviewed','pr-approved'], fixer:['pr-work'],
+  finder:['inbox'], builder:['todo','active'], author:['pr-awaiting'],
+  ensurer:['todo','pr-awaiting','pr-reviewed','pr-approved','closed'],
+  reviewer:['pr-awaiting','pr-reviewed','pr-approved'], fixer:['pr-awaiting','pr-reviewed','pr-approved'],
 };
 const PR_STAGES = [
   {id:'pr-awaiting', state:'awaiting', label:'Awaiting review'},
   {id:'pr-reviewed', state:'reviewed', label:'Reviewed'},
   {id:'pr-approved', state:'approved', label:'Approved'},
-  {id:'pr-work',     state:'work',     label:'Needs work'},
 ];
 
 const sAgents = () => AGENTS.filter(inScope);
 const sTasks = () => TASKS.filter(inScope);
 const sPRs = () => PRS.filter(p => inScope({p:prProject(p.id)}));
+const openPRs = () => sPRs().filter(p => !p.task || TASKS.find(t => t.ref === p.task)?.stage === 'done');
 const stageTasks = s => sTasks().filter(t => s === 'closed' ? t.stage === 'merged' || t.stage === 'canceled' : t.stage === s);
 const bySev = l => [...l].sort((a, b) => SEV_ORDER[a.sev] - SEV_ORDER[b.sev] || b.age - a.age);
 const when = a => !a.cronOn ? 'manual' : schedulerUp ? 'in ' + fmtMin(a.next) : 'paused';
@@ -504,10 +497,11 @@ function renderTasks(){
   document.getElementById('taskAgents').innerHTML = `
     ${agentGroup('', role('finder'), '1/2')}
     ${agentGroup('', role('builder'), '3/6')}
-    ${agentGroup('', [...role('author'), ...role('ensurer')], '7/10')}`;
+    ${agentGroup('', [...role('author'), ...role('reviewer')], '7/8')}
+    ${agentGroup('', role('fixer'), '9/10')}
+    ${agentGroup('', role('ensurer'), '11/14')}`;
 
-  const inbox = stageTasks('inbox'), todo = stageTasks('todo'),
-        active = stageTasks('active'), done = stageTasks('done'), closed = stageTasks('closed');
+  const inbox = stageTasks('inbox'), todo = stageTasks('todo'), active = stageTasks('active'), closed = stageTasks('closed');
   const stale = inbox.filter(t => t.age > 24).length;
   const exhausted = todo.filter(t => (t.retries || 0) >= MAX_RETRIES).length;
   const unroutable = todo.filter(t => !routedTo(t).length).length;
@@ -515,11 +509,19 @@ function renderTasks(){
   const retried = todo.filter(t => t.retries && t.retries < MAX_RETRIES).length;
   const pickable = todo.length - exhausted - unroutable;
   const claims = active.map(t => [t, claimOf(t.ref)]);
-  const donePR = t => PRS.find(p => p.id === t.pr);
-  const changesRequested = done.filter(t => donePR(t)?.label === 'vteam:changes-requested').length;
-  const conflicting = done.filter(t => donePR(t)?.conflict).length;
-  const doneStates = st => done.filter(t => PRS.find(p => p.id === t.pr)?.state === st).length;
   const scanning = ag.filter(a => a.role === 'finder' && a.run);
+
+  const prs = openPRs();
+  const s = st => prs.filter(p => p.state === st);
+  const working = list => list.map(p => prWorker(p.id)).filter(Boolean);
+  const live = list => working(list).map(a => liveTag(a, prNum(a.run.targetPR))).join('');
+  const who = list => `<b>${list.filter(p => p.task).length}</b> task · <b>${list.filter(p => !p.task).length}</b> human`;
+  const flags = list => [
+    ...[...new Set(list.map(p => p.label).filter(Boolean))].map(l => `<span class="c-warn">! <b class="c-warn">${list.filter(p => p.label === l).length}</b> ${esc(l.replace(/^vteam:/, ''))}</span>`),
+    list.some(p => p.conflict) && `<span class="c-warn">! <b class="c-warn">${list.filter(p => p.conflict).length}</b> conflicting</span>`];
+  const awaiting = s('awaiting'), reviewed = s('reviewed'), approved = s('approved');
+  const skipped = awaiting.filter(p => p.draft || p.skip).length;
+  const revs = ag.filter(a => a.role === 'reviewer' && a.cronOn && !a.run);
 
   document.getElementById('taskLane').innerHTML = [
     stageCard('inbox', 'Inbox', inbox.length, [
@@ -534,63 +536,35 @@ function renderTasks(){
       unroutable && `<span class="c-fail">? <b class="c-fail">${unroutable}</b> unroutable</span>`]),
     flow(),
     stageCard('active', 'Active', active.length, [
-      `<span class="c-ok">▶ <b>${claims.filter(([, c]) => c?.mode === 'headless').length}</b> headless</span>
-       <span class="c-acc">◆ <b>${claims.filter(([, c]) => c?.mode === 'interactive').length}</b> interactive</span>`,
+      `<span class="c-ok">▶ <b>${claims.filter(([, c]) => c?.mode === 'headless').length}</b> headless</span>`,
+      `<span class="c-acc">◆ <b>${claims.filter(([, c]) => c?.mode === 'interactive').length}</b> interactive</span>`,
       active.some(t => t.orphan) && `<span class="c-warn">! <b class="c-warn">${active.filter(t => t.orphan).length}</b> orphaned</span>`],
       {live: claims.filter(([, c]) => c).map(([, c]) => liveTag(c.a)).join('')}),
     flow(),
-    stageCard('done', 'Done · PR open', done.length, [
-      `<b>${doneStates('awaiting')}</b> awaiting · <b>${doneStates('reviewed')}</b> reviewed`,
-      `<b class="c-ok">${doneStates('approved')}</b> approved`,
-      changesRequested && `<span class="c-warn">! <b class="c-warn">${changesRequested}</b> changes requested</span>`,
-      conflicting && `<span class="c-warn">! <b class="c-warn">${conflicting}</b> conflicting</span>`,
-      done.some(t => t.receipt) && `<b>${done.filter(t => t.receipt).length}</b> receipts`]),
+    stageCard('pr-awaiting', 'Awaiting review', awaiting.length, [
+      who(awaiting),
+      awaiting.some(p => p.newCommits) && `<span class="c-warn">! <b class="c-warn">${awaiting.filter(p => p.newCommits).length}</b> new commits</span>`,
+      ...flags(awaiting),
+      skipped && `<b>${skipped}</b> skipped`,
+      revs.length && `next review ${schedulerUp ? 'in <b>' + fmtMin(Math.min(...revs.map(a => a.next))) + '</b>' : '<span class="c-warn">paused</span>'}`],
+      {live: live(awaiting)}),
     flow(),
+    stageCard('pr-reviewed', 'Reviewed', reviewed.length, [
+      who(reviewed),
+      `<b>${reviewed.reduce((n, p) => n + (p.comments || 0), 0)}</b> review comments`,
+      ...flags(reviewed)],
+      {live: live(reviewed)}),
+    flow(),
+    stageCard('pr-approved', 'Approved', approved.length, [
+      who(approved),
+      ...flags(approved)],
+      {live: live(approved)}),
+    flow('gate'),
     stageCard('closed', 'Closed', closed.length, [
       `<span class="c-ok">✓ <b>${closed.filter(t => t.stage === 'merged').length}</b> merged</span>`,
       `✕ <b>${closed.filter(t => t.stage === 'canceled' && t.pr).length}</b> PR closed`,
       `✕ <b>${closed.filter(t => t.stage === 'canceled' && !t.pr).length}</b> rejected`]),
   ].join('');
-
-}
-
-function renderPRs(){
-  const ag = sAgents(), prs = sPRs();
-  document.getElementById('prAgents').innerHTML = `
-    ${agentGroup('Reviewers', ag.filter(a => a.role === 'reviewer'), '1/6')}
-    ${agentGroup('Fixers · ensurer', [...ag.filter(a => a.role === 'fixer'), ...ag.filter(a => a.role === 'ensurer')], '7/8')}`;
-  const s = st => prs.filter(p => p.state === st);
-  const working = st => s(st).map(p => prWorker(p.id)).filter(Boolean);
-  const awaiting = s('awaiting'), skipped = awaiting.filter(p => p.draft || p.skip).length;
-  const revs = ag.filter(a => a.role === 'reviewer' && a.cronOn && !a.run);
-  const work = s('work');
-  const conflicts = list => list.some(p => p.conflict) && `<span class="c-warn">! <b class="c-warn">${list.filter(p => p.conflict).length}</b> conflicting</span>`;
-
-  document.getElementById('prLane').innerHTML = [
-    stageCard('pr-awaiting', 'Awaiting review', awaiting.length, [
-      `<b>${awaiting.filter(p => p.task).length}</b> task · <b>${awaiting.filter(p => !p.task).length}</b> human`,
-      awaiting.some(p => p.newCommits) && `<span class="c-warn">! <b class="c-warn">${awaiting.filter(p => p.newCommits).length}</b> new commits</span>`,
-      conflicts(awaiting),
-      skipped && `<b>${skipped}</b> skipped`,
-      revs.length && `next review ${schedulerUp ? 'in <b>' + fmtMin(Math.min(...revs.map(a => a.next))) + '</b>' : '<span class="c-warn">paused</span>'}`],
-      {live: working('awaiting').map(a => liveTag(a, prNum(a.run.targetPR))).join('')}),
-    flow(),
-    stageCard('pr-reviewed', 'Reviewed', s('reviewed').length, [
-      `<b>${s('reviewed').reduce((n, p) => n + (p.comments || 0), 0)}</b> review comments`,
-      conflicts(s('reviewed')),
-      s('reviewed').length && `<span class="c-info">your call</span>`]),
-    flow(),
-    stageCard('pr-approved', 'Approved', s('approved').length, [
-      s('approved').length ? `<span class="c-ok">merge them</span>` : 'none',
-      conflicts(s('approved'))]),
-    flow('gate'),
-    stageCard('pr-work', 'Needs work', work.length, [
-      ...[...new Set(work.map(p => p.label))].map(l => `<b>${work.filter(p => p.label === l).length}</b> ${esc(l)}`),
-      `<b>${work.filter(p => p.task).length}</b> task · <b>${work.filter(p => !p.task).length}</b> human`,
-      conflicts(work)],
-      {cls:'gate', live: working('work').map(a => liveTag(a, prNum(a.run.targetPR))).join('')}),
-  ].join('');
-
 }
 
 /* ------------------------------ drawer ------------------------------ */
@@ -652,7 +626,7 @@ function waitingItems(only){
   if (match({p:'vteam'})) out.push({kind:'problem', p:'vteam', g:'◆', c:'c-acc', txt:`abandoned session with unsaved commits`, when:'abandoned'});
   TASKS.filter(match).filter(t => t.stage === 'inbox').sort((a, b) => b.age - a.age)
     .forEach(t => out.push({kind:'triage', p:t.p, g:'▢', c:t.age > 24 ? 'c-warn' : 'muted', txt:`triage <b>${t.ref}</b> ${esc(t.t)}`, when:fmtAge(t.age)}));
-  PRS.filter(p => match({p:prProject(p.id)}) && (p.state === 'approved' || p.state === 'reviewed'))
+  PRS.filter(p => match({p:prProject(p.id)}) && !p.label && (p.state === 'approved' || p.state === 'reviewed'))
     .forEach(p => out.push({kind:'review', p:prProject(p.id), g:'⇡', c:'c-info', txt:`PR <b>${prNum(p.id)}</b> ${p.state === 'approved' ? 'approved — merge it' : 'reviewed — merge or label'}`, when:fmtAge(p.age)}));
   return out;
 }
@@ -662,7 +636,7 @@ const feedRow = f => `<div class="row"><span class="when" style="margin:0;width:
 
 let drawerFor = null;
 function openDrawer(key){
-  const stageNames = {inbox:'Inbox', todo:'Todo', active:'Active', done:'Done · PR open', closed:'Closed'};
+  const stageNames = {inbox:'Inbox', todo:'Todo', active:'Active', closed:'Closed'};
   const list = (items, fn) => items.length ? items.map(fn).join('') : '<div class="empty">nothing here</div>';
   let title, sub = '', body;
   if (stageNames[key]){
@@ -674,7 +648,7 @@ function openDrawer(key){
       : list(ts, taskItem);
   } else if (key.startsWith('pr-')){
     const st = PR_STAGES.find(s => s.id === key);
-    const prs = sPRs().filter(p => p.state === st.state);
+    const prs = openPRs().filter(p => p.state === st.state);
     title = st.label; sub = `${prs.length} PRs`; body = list(prs, prItem);
   } else if (key === 'prs'){
     title = 'Open pull requests'; sub = `${sPRs().length} PRs`;
@@ -715,7 +689,7 @@ function renderBottom(){
 }
 
 function render(){
-  renderScope(); renderPulse(); renderProjects(); renderTasks(); renderPRs(); renderBottom();
+  renderScope(); renderPulse(); renderProjects(); renderTasks(); renderBottom();
   if (drawerFor) openDrawer(drawerFor);
 }
 
