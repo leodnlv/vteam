@@ -31,7 +31,13 @@ A sidebar of your agents (plus the merge ensurer) with a live/idle marker and de
 
 The [`vteam status --all`](/reference/commands/status/#--all) view of every registered project, refreshed every 2 seconds. A refresh starts only after the previous one finishes, so large aven projects refresh less often instead of piling up work. If a refresh fails, the last good view stays and the error appears in the footer.
 
-Below the status, pipeline stats cover the last 7 days (`t` switches to 24 hours), for all projects together:
+It opens with the **Projects** list, then the **Pipeline**: five panes, Inbox → Todo → Active → PR open → Closed, each titled with its task count and showing what is in it right now (tasks older than 24h, pickable, retried, at max retries, unroutable, headless or interactive claims, dead claims, the next review and merge-ensurer sweep). The yellow arrows into Todo and Closed are the steps a human takes: triage and merging. Every agent sits above the stages it acts on (finders over Inbox, `input: "task"` agents over Todo and Active, PR authors, reviewers, and fixers over PR open, the merge ensurer over Closed) with `●` running, `◆` in an interactive session, `◷` on cron with its next run (yellow "paused" without a scheduler), or `·` manual; agents that do not act on the focused stage are dimmed. Running agents and claimed tasks show at the bottom of their pane. The PR stage uses local data only (a `done` task with an unmerged `pr-url`), so PRs without a task and review states do not appear.
+
+- `h` / `l` (or `←` / `→`, `tab` / `shift+tab`) move the focus between stages.
+- `⏎` lists the focused stage's tasks, most severe first (open PRs oldest first, closed tasks grouped by merged, PR closed, rejected), each with who found it, its claim, whether it is an agent's next pick, retries, and its PR. `j` / `k` move, `h` / `l` switch stage, `esc` closes.
+- `p` / `P` show one project's pipeline at a time and back to all; the shown project is highlighted in Projects.
+
+The rest of the status sections follow. Below them, pipeline stats cover the last 7 days (`t` switches to 24 hours), for all projects together:
 
 - **Tasks created**: where the window's tasks are now (merged, PR open, todo, inbox, PR closed, …), one bar per agent that found them.
 - **Activity**: tasks created, picked, PRs opened, PRs sent back or closed, and interactive sessions, with a sparkline over the window.
@@ -63,7 +69,10 @@ What vteam is, its philosophy, the author, and the license.
 | `f` / `w` | Agents tab: toggle follow / line wrap |
 | `space` `a` | Agents tab: action menu for the selected agent |
 | `r` / `x` / `c` / `s` / `S` | Agents tab: run once / stop its run / run on cron or edit its cron / stop its cron / start the scheduler |
-| `t` / `c` | Overview tab: switch the pipeline window (7d / 24h) / clean up abandoned interactive sessions |
+| `h` `l` / `←` `→` / `tab` `shift+tab` | Overview tab: focus the previous / next pipeline stage |
+| `enter` | Overview tab: list the focused stage's tasks |
+| `p` / `P` | Overview tab: show the next / previous project's pipeline, or all |
+| `t` / `c` | Overview tab: switch the pipeline stats window (7d / 24h) / clean up abandoned interactive sessions |
 | `ctrl+r` | refresh now |
 | `?` | help |
 | `q` `ctrl+c` | quit |

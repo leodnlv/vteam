@@ -24,7 +24,7 @@ vteam is a Go CLI that orchestrates AI agents powered by `claude -p` (Claude Cod
 ## CLI commands
 
 ```
-vteam                                   # interactive TUI, opens on Agents: Agents (live run logs, p/n through runs; space for actions: run once with an optional multiline --focus and, for input: task agents, a task picker (--task), stop a running agent (x), run on cron, stop cron), Overview (status --all over every registered project, then pipeline stats for the last 7d; t toggles 24h), Info (config + agent settings); ? for keys
+vteam                                   # interactive TUI, opens on Agents: Agents (live run logs, p/n through runs; space for actions: run once with an optional multiline --focus and, for input: task agents, a task picker (--task), stop a running agent (x), run on cron, stop cron), Overview (Projects, then a Pipeline board Inbox → Todo → Active → PR open → Closed with agents above their stages: h/l focus a stage, ⏎ lists its tasks, p scopes to one project; then the status --all sections and pipeline stats for the last 7d, t toggles 24h), Info (config + agent settings); ? for keys
 vteam init                              # scaffold vteam/ directory in the current project
 vteam run <agent>                       # run a specific agent (hidden from --help, still works)
 vteam run <agent> --focus "..."         # run with priority context injected into the prompt
@@ -32,7 +32,7 @@ vteam run <agent> --task <ref>          # input: task agents: claim this ready, 
 vteam run <agent> --interactive         # open the prompt in an interactive Claude session in a workmux window instead of claude -p
 vteam submit                            # (inside an interactive session) submit its AgentOutput JSON from stdin; settles the run and closes the session
 vteam run                               # (no agent) list available agents
-vteam status --all                      # a Projects list, then every project in one set of sections, rows tagged by project, from any directory
+vteam status --all                      # a Projects list (repo, in-flight task bar, tally), then every project in one set of sections, rows tagged by project, from any directory
 vteam projects                          # registered projects, their repositories and state directories; `prune` forgets ones whose repository is gone
 vteam status                            # running agents (pid, task, worktree), scheduler state + next fires, each task agent's next pick, PRs awaiting merge, tasks/worktrees needing attention
 vteam clean                             # remove worktrees no running agent uses, break stale locks, release orphaned active tasks

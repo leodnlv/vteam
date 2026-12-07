@@ -15,7 +15,7 @@ type keyMap struct {
 	SwitchPane, FocusLog, FocusSidebar, PrevRun, NextRun                key.Binding
 	Actions, Run, StopRun, Cron, StopCron, StartScheduler, Follow, Wrap key.Binding
 
-	Window, CleanSessions key.Binding
+	Window, CleanSessions, StageNext, StagePrev, OpenStage, Scope, ScopeBack key.Binding
 
 	Confirm, Cancel, SaveDefault, Interactive, PickTask, EditFocus, NewLine, TaskDown, TaskUp key.Binding
 }
@@ -55,6 +55,11 @@ var keys = keyMap{
 
 	Window:        binding([]string{"t"}, "t", "switch the pipeline window: 24h / 7d"),
 	CleanSessions: binding([]string{"c"}, "c", "clean up abandoned interactive sessions"),
+	StageNext:     binding([]string{"l", "right", "tab"}, "l  →  tab", "focus the next pipeline stage"),
+	StagePrev:     binding([]string{"h", "left", "shift+tab"}, "h  ←  shift+tab", "focus the previous pipeline stage"),
+	OpenStage:     binding([]string{"enter"}, "⏎", "list the focused stage's tasks"),
+	Scope:         binding([]string{"p"}, "p", "show the next project's pipeline (or all)"),
+	ScopeBack:     binding([]string{"P"}, "P", "show the previous project's pipeline (or all)"),
 
 	Confirm:     binding([]string{"enter"}, "⏎", "confirm"),
 	Cancel:      binding([]string{"esc"}, "esc", "cancel"),
@@ -146,6 +151,11 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.tab == TabOverview && key.Matches(msg, keys.CleanSessions) {
 		return m.openCleanSessions(), nil
+	}
+	if m.tab == TabOverview {
+		if next, ok := m.handleOverviewKey(msg); ok {
+			return next.scrollStageDialog(), nil
+		}
 	}
 
 	if !scroll(m.tabView(), msg, pendingG) {

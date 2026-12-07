@@ -72,6 +72,8 @@ func (m Model) hints() []key.Binding {
 			return []key.Binding{relabel(keys.Confirm, "⏎", "stop"), relabel(keys.Down, "j/k", "choose"), keys.Cancel}
 		case dialogCleanSessions:
 			return []key.Binding{relabel(keys.Confirm, "⏎", "clean up"), relabel(keys.Down, "j/k", "choose"), keys.Cancel}
+		case dialogStage:
+			return []key.Binding{relabel(keys.Down, "j/k", "move"), relabel(keys.StageNext, "h/l", "stage"), relabel(keys.Cancel, "esc", "close")}
 		default:
 			return []key.Binding{keys.Confirm, keys.SaveDefault, keys.Cancel}
 		}
@@ -84,6 +86,9 @@ func (m Model) hints() []key.Binding {
 		return append(append(focus, relabel(keys.PrevRun, "p/n", "prev/next run"), relabel(keys.Wrap, "w", "wrap")), global...)
 	}
 	scrolling := []key.Binding{scrollKeys, relabel(keys.GG, "gg/G", "top/bottom")}
+	if m.tab == TabOverview && m.hasBoard() {
+		scrolling = []key.Binding{relabel(keys.StageNext, "h/l", "stage"), relabel(keys.OpenStage, "⏎", "tasks"), relabel(keys.Scope, "p", "scope"), scrollKeys}
+	}
 	if m.tab == TabOverview {
 		scrolling = append(scrolling, relabel(keys.Window, "t", "24h/7d"), relabel(keys.CleanSessions, "c", "clean sessions"))
 	}
@@ -155,7 +160,7 @@ var helpGroups = []struct {
 		relabel(keys.HalfPageDown, "ctrl+d ctrl+u", "half page down / up"),
 		relabel(keys.GG, "gg  G", "top / bottom"),
 	}},
-	{"Overview tab", []key.Binding{keys.Window, keys.CleanSessions}},
+	{"Overview tab", []key.Binding{keys.StageNext, keys.StagePrev, keys.OpenStage, keys.Scope, keys.ScopeBack, keys.Window, keys.CleanSessions}},
 	{"Agents tab", []key.Binding{
 		relabel(keys.Down, "j k", "select agent (sidebar) or scroll log"),
 		keys.SwitchPane, keys.FocusLog, keys.FocusSidebar,

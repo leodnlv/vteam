@@ -12,6 +12,7 @@ import (
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/schedule"
 	"github.com/leodnlv/vteam/internal/session"
+	"github.com/leodnlv/vteam/internal/status"
 )
 
 const (
@@ -44,8 +45,8 @@ type Project struct {
 
 type Deps struct {
 	Project Project
-	// RenderStatus renders the Overview: vteam status --all plus the pipeline sections over the last window.
-	RenderStatus func(ctx context.Context, window time.Duration) ([]string, error)
+	// RenderStatus loads the Overview: vteam status --all plus the pipeline sections over the last window.
+	RenderStatus func(ctx context.Context, window time.Duration) (status.Overview, error)
 	Agents       func(now time.Time) []Agent
 	LoadConfig   func() (*config.Config, error)
 	// SchedulerPID is the pid of a live `vteam cron start`, or 0.
@@ -74,12 +75,19 @@ type Deps struct {
 type overviewState struct {
 	window time.Duration
 	// gen counts restarts of the refresh loop (refresh, window switch); results and ticks of an older loop are dropped.
-	gen     int
-	lines   []string
-	err     string
-	updated time.Time
-	loaded  bool
-	view    viewport.Model
+	gen int
+	// sections are every status section after Projects; board is what Projects and the pipeline are drawn from.
+	sections []string
+	board    status.Board
+	// scope is the project the pipeline shows, "" for all; focus the stage ⏎ lists.
+	scope string
+	focus status.Stage
+	// pipeTop and pipeEnd are the rows the pipeline spans in the Overview, as last laid out.
+	pipeTop, pipeEnd int
+	err              string
+	updated          time.Time
+	loaded           bool
+	view             viewport.Model
 }
 
 type Model struct {
@@ -123,10 +131,10 @@ func nextWindow(w time.Duration) time.Duration {
 }
 
 type statusMsg struct {
-	gen     int
-	lines   []string
-	err     error
-	started time.Time
+	gen      int
+	overview status.Overview
+	err      error
+	started  time.Time
 }
 
 type statusTickMsg struct{ gen int }
@@ -139,8 +147,8 @@ func agentsTick() tea.Cmd {
 
 func (m Model) fetchStatus() tea.Msg {
 	started := m.deps.Now()
-	lines, err := m.deps.RenderStatus(m.ctx, m.overview.window)
-	return statusMsg{gen: m.overview.gen, lines: lines, err: err, started: started}
+	overview, err := m.deps.RenderStatus(m.ctx, m.overview.window)
+	return statusMsg{gen: m.overview.gen, overview: overview, err: err, started: started}
 }
 
 // restartStatus fetches the Overview now and starts a new refresh loop, retiring the old one.
@@ -178,7 +186,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.overview.err = firstLine(msg.err.Error())
 		} else {
-			m.overview.lines = dropLeadingBlank(splitLines(msg.lines[min(1, len(msg.lines)):]))
+			m.overview.sections = splitLines(msg.overview.Sections)
+			m.overview.board = msg.overview.Board
+			if !slices.ContainsFunc(m.overview.board.Projects, func(p status.BoardProject) bool { return p.Name == m.overview.scope }) {
+				m.overview.scope = ""
+			}
 		}
 		wait := max(0, StatusRefreshInterval-m.deps.Now().Sub(msg.started))
 		gen := m.overview.gen
@@ -247,7 +259,8 @@ func (m Model) syncViewport() Model {
 	case TabAbout:
 		fill(&m.about, stretchSections(m.aboutLines(), m.width-1), m.width, m.bodyHeight())
 	default:
-		lines := stretchSections(m.overview.lines, m.width-1)
+		var lines []string
+		lines, m.overview.pipeTop, m.overview.pipeEnd = m.overviewLines(m.width - 1)
 		if !m.overview.loaded {
 			lines = []string{styleMuted.Render("  loading status from aven…")}
 		}

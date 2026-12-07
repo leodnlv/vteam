@@ -21,6 +21,6 @@ For the full task list, use aven (`aven list --label vteam`).
 
 ## `--all`
 
-`vteam status --all` shows every registered project at once, from any directory. It starts with a Projects section listing each project, its repository, and a tally (running, problems, to triage, PRs open, on cron). The other sections are the same as `vteam status`, but each one merges all projects, and every row starts with its project's name. Waiting on you shows the 10 oldest tasks to triage or review across all projects, and a project that fails to load shows its error there.
+`vteam status --all` shows every registered project at once, from any directory. It starts with a Projects section listing each project, its repository, a bar of its in-flight tasks (inbox, todo, active, PR open, colored as in the TUI's Tasks created), and a tally (running, problems, to triage, PRs open, on cron). The other sections are the same as `vteam status`, but each one merges all projects, and every row starts with its project's name. Waiting on you shows the 10 oldest tasks to triage or review across all projects, and a project that fails to load shows its error there.
 
 The [TUI's Overview tab](/reference/commands/tui/#overview) shows this view, refreshed live.

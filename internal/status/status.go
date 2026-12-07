@@ -107,16 +107,38 @@ type Project struct {
 
 var projectColors = []func(string) string{ansi.Cron, ansi.Tool, ansi.Accent, ansi.Live, ansi.Info}
 
+// Overview is vteam status --all split for the TUI: the Projects section, every section after it, and the board
+// the TUI draws its pipeline from.
+type Overview struct {
+	Banner   string
+	Projects []string
+	Sections []string
+	Board    Board
+}
+
+func (o Overview) Lines() []string {
+	lines := append([]string{o.Banner}, o.Projects...)
+	return append(lines, o.Sections...)
+}
+
 // RenderAll renders every project in one set of sections, each row tagged with its project (when there is more
 // than one) and the waiting tasks merged oldest first. Projects that fail to load are listed under Waiting on you.
 // A non-zero pipeline adds the pipeline sections over all projects together.
 func RenderAll(ctx context.Context, root string, projects []Project, now time.Time, pipeline time.Duration) []string {
-	lines := []string{log.FormatBanner("status", fmt.Sprintf("%d projects", len(projects)))}
+	return LoadOverview(ctx, root, projects, now, pipeline).Lines()
+}
+
+// LoadOverview loads every project once and renders vteam status --all from it, keeping the board for the TUI.
+func LoadOverview(ctx context.Context, root string, projects []Project, now time.Time, pipeline time.Duration) Overview {
+	o := Overview{
+		Banner: log.FormatBanner("status", fmt.Sprintf("%d projects", len(projects))),
+		Board:  Board{SchedulerRunning: schedule.ReadPID(root) > 0},
+	}
 	scheduler := schedule.RenderScheduler(root, nil, now)
 	if len(projects) == 0 {
-		lines = append(lines, scheduler...)
-		lines = append(lines, log.FormatSection("Projects"))
-		return append(lines, log.FormatListItem(ansi.Muted("·"), ansi.Dim("no projects (run a vteam command in one to register it)")))
+		o.Projects = []string{log.FormatSection("Projects"), log.FormatListItem(ansi.Muted("·"), ansi.Dim("no projects (run a vteam command in one to register it)"))}
+		o.Sections = scheduler
+		return o
 	}
 
 	loaded := make([]projectStatus, len(projects))
@@ -135,31 +157,37 @@ func RenderAll(ctx context.Context, root string, projects []Project, now time.Ti
 		repoWidth = max(repoWidth, len([]rune(statedir.Short(repoOf(p)))))
 	}
 	r := report{now: now, limit: allWaitingLimit}
-	list := []string{log.FormatSection(fmt.Sprintf("Projects (%d)", len(projects)))}
+	o.Projects = []string{log.FormatSection(fmt.Sprintf("Projects (%d)", len(projects)))}
 	for i, p := range projects {
-		name := projectColors[i%len(projectColors)](ansi.Bold(log.PadEnd(p.Name, width)))
+		paint := projectColors[i%len(projectColors)]
 		tag := ""
 		if len(projects) > 1 {
-			tag = name + "  "
+			tag = paint(ansi.Bold(log.PadEnd(p.Name, width))) + "  "
 		}
-		repo := ansi.Muted(log.PadEnd(statedir.Short(repoOf(p)), repoWidth))
+		head := paint("▌") + ansi.Bold(log.PadEnd(p.Name, width)) + "  " + ansi.Muted(log.PadEnd(statedir.Short(repoOf(p)), repoWidth)) + "  "
+		var row string
 		if errs[i] != nil {
-			list = append(list, log.FormatListItem(ansi.Fail("✗"), name+"  "+repo+"  "+ansi.Fail("failed to load")))
+			row = log.FormatListItem(ansi.Fail("✗"), head+ansi.Fail("failed to load"))
 			text := errs[i].Error()
 			if tag == "" {
 				text = p.Name + ": " + text
 			}
 			r.broken = append(r.broken, log.FormatListItem(ansi.Fail("✗"), tag+text))
-			continue
+		} else {
+			ps := loaded[i]
+			ps.tag = tag
+			ps.issues = ps.problems(ctx)
+			glyph, summary := ps.summary()
+			row = log.FormatListItem(glyph, head+ps.projectBar()+"  "+summary)
+			r.projects = append(r.projects, ps)
+			o.Board.Agents = append(o.Board.Agents, ps.boardAgents(p.Name, now)...)
+			o.Board.Tasks = append(o.Board.Tasks, ps.boardTasks(p.Name)...)
 		}
-		loaded[i].tag = tag
-		loaded[i].issues = loaded[i].problems(ctx)
-		glyph, summary := loaded[i].summary()
-		list = append(list, log.FormatListItem(glyph, name+"  "+repo+"  "+summary))
-		r.projects = append(r.projects, loaded[i])
+		o.Projects = append(o.Projects, row)
+		o.Board.Projects = append(o.Board.Projects, BoardProject{Name: p.Name, Row: row, Paint: paint})
 	}
-	lines = append(lines, list...)
-	return append(lines, r.render(scheduler, pipeline)...)
+	o.Sections = r.render(scheduler, pipeline)
+	return o
 }
 
 func repoOf(p Project) string {

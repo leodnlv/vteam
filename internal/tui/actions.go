@@ -48,6 +48,7 @@ const (
 	dialogCron
 	dialogStop
 	dialogCleanSessions
+	dialogStage
 )
 
 // runView is the part of the run dialog on screen: the summary of the run, or the dialog that changes its task or focus.
@@ -61,13 +62,15 @@ const (
 
 // dialog is the open popup: on the Agents tab the action menu, the run dialog (dialogConfirm for the
 // merge ensurer, which takes no focus), the cron editor, or the stop dialog; on the Overview the cleanup of
-// abandoned interactive sessions.
+// abandoned interactive sessions or the task list of the focused pipeline stage.
 type dialog struct {
 	kind   dialogKind
 	agent  string
 	cursor int
-	input  textinput.Model
-	save   bool
+	// top is the first row the stage dialog shows.
+	top   int
+	input textinput.Model
+	save  bool
 	// focus is the run dialog's focus editor; focusText is what the run passes as --focus.
 	focus     textarea.Model
 	focusText string
@@ -235,6 +238,8 @@ func (m Model) handleDialogKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.handleStopKey(msg), nil
 	case dialogCleanSessions:
 		return m.handleCleanSessionsKey(msg)
+	case dialogStage:
+		return m.handleStageDialogKey(msg), nil
 	}
 	return m, nil
 }
@@ -531,6 +536,8 @@ func (m Model) renderDialog(body []string) []string {
 		return overlay(body, m.stopBox(), m.width, height)
 	case dialogCleanSessions:
 		return overlay(body, m.cleanSessionsBox(), m.width, height)
+	case dialogStage:
+		return overlay(body, m.stageDialogBox(), m.width, height)
 	}
 	return body
 }

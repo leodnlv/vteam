@@ -318,9 +318,9 @@ func TestRenderAllListsEveryProjectFirst(t *testing.T) {
 	want := []string{
 		"vteam ▸ status   3 projects",
 		log.FormatSection("Projects (3)"),
-		"  ! app     /src/app          1 problems · 1 to triage · 1 PRs open",
-		"  • blog    /src/blog         idle",
-		"  ✗ broken  /src/broken-repo  failed to load",
+		"  ! ▌app     /src/app          ████████▒▒▒▒▒▒▒▒████████  1 problems · 1 to triage · 1 PRs open",
+		"  • ▌blog    /src/blog         ░░░░░░░░░░░░░░░░░░░░░░░░  idle",
+		"  ✗ ▌broken  /src/broken-repo  failed to load",
 		log.FormatSection("Running"),
 	}
 	if diff := cmp.Diff(want, lines[:len(want)]); diff != "" {
