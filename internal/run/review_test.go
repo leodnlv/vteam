@@ -99,7 +99,7 @@ func TestCodeReview(t *testing.T) {
 		if len(h.git.pushes) != 0 || len(h.tasks.Updates()) != 0 {
 			t.Errorf("pushes %v, task updates %v", h.git.pushes, h.tasks.Updates())
 		}
-		if diff := cmp.Diff([]notification{{"vteam test-agent: PR reviewed", "#1 Feature amy"}}, h.notifier.sent); diff != "" {
+		if diff := cmp.Diff([]notification{{"vteam test-agent: PR reviewed", "#1 Feature amy", "https://github.com/org/repo/pull/amy"}}, h.notifier.sent); diff != "" {
 			t.Error(diff)
 		}
 		requireContains(t, h.prompt(1).UserPrompt, "## Reviewed PR", "- Number: #1", `"path": "other.go"`, `"line": 40`)
@@ -216,7 +216,7 @@ func TestCodeReviewApproval(t *testing.T) {
 		}
 		requireContains(t, h.platform.reviews[0].Review.Body, "1 comment, approved", review.Marker("test-agent", "a1a1a1a1a1", true))
 		requireContains(t, h.out.String(), "approved PR #1 (1 inline comments)")
-		if diff := cmp.Diff([]notification{{"vteam test-agent: PR approved", "#1 Feature amy"}}, h.notifier.sent); diff != "" {
+		if diff := cmp.Diff([]notification{{"vteam test-agent: PR approved", "#1 Feature amy", "https://github.com/org/repo/pull/amy"}}, h.notifier.sent); diff != "" {
 			t.Error(diff)
 		}
 	})

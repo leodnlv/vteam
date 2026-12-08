@@ -194,7 +194,7 @@ func (r *runner) postReview(out model.AgentOutput) error {
 	if used.approve {
 		title = "vteam " + r.agent.Name + ": PR approved"
 	}
-	r.notify(title, fmt.Sprintf("#%d %s", number, cr.PR.Title))
+	r.notify(title, fmt.Sprintf("#%d %s", number, cr.PR.Title), cr.PR.URL)
 	return nil
 }
 

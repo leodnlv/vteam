@@ -5,12 +5,46 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/leodnlv/vteam/internal/execx"
 )
 
+func missing(string) (string, error) { return "", errors.New("not found") }
+
+func found(name string) (string, error) { return "/usr/local/bin/" + name, nil }
+
+func TestMacOSUsesTerminalNotifierToOpenTheURL(t *testing.T) {
+	fake := &execx.Fake{Handler: func(execx.Cmd) (string, error) { return "", nil }}
+	err := MacOS{Runner: fake, LookPath: found}.Notify(context.Background(), "vteam coder: PR created", "VTM-1 fix", "https://example.com/pull/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := fake.Calls()
+	if len(calls) != 1 || calls[0].Name != "terminal-notifier" {
+		t.Fatalf("calls = %v", calls)
+	}
+	want := []string{"-title", "vteam coder: PR created", "-message", "VTM-1 fix", "-open", "https://example.com/pull/1", "-group", "vteam:https://example.com/pull/1"}
+	if diff := cmp.Diff(want, calls[0].Args); diff != "" {
+		t.Fatalf("args mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestMacOSTerminalNotifierWithoutURLHasNoOpen(t *testing.T) {
+	fake := &execx.Fake{Handler: func(execx.Cmd) (string, error) { return "", nil }}
+	if err := (MacOS{Runner: fake, LookPath: found}).Notify(context.Background(), "t", "m", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range fake.Calls()[0].Args {
+		if a == "-open" {
+			t.Fatalf("args = %q", fake.Calls()[0].Args)
+		}
+	}
+}
+
 func TestMacOSPassesTextAsArguments(t *testing.T) {
 	fake := &execx.Fake{Handler: func(execx.Cmd) (string, error) { return "", nil }}
-	err := MacOS{Runner: fake}.Notify(context.Background(), `vteam "coder"`, `done" & do shell script "x`)
+	err := MacOS{Runner: fake, LookPath: missing}.Notify(context.Background(), `vteam "coder"`, `done" & do shell script "x`, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +65,7 @@ func TestMacOSPassesTextAsArguments(t *testing.T) {
 
 func TestMacOSSeparatesDashLeadingTextFromOptions(t *testing.T) {
 	fake := &execx.Fake{Handler: func(execx.Cmd) (string, error) { return "", nil }}
-	if err := (MacOS{Runner: fake}).Notify(context.Background(), "-title", "-message"); err != nil {
+	if err := (MacOS{Runner: fake, LookPath: missing}).Notify(context.Background(), "-title", "-message", ""); err != nil {
 		t.Fatal(err)
 	}
 	args := fake.Calls()[0].Args
@@ -44,7 +78,7 @@ func TestMacOSSeparatesDashLeadingTextFromOptions(t *testing.T) {
 func TestMacOSReturnsRunnerError(t *testing.T) {
 	want := errors.New("boom")
 	fake := &execx.Fake{Handler: func(execx.Cmd) (string, error) { return "", want }}
-	if err := (MacOS{Runner: fake}).Notify(context.Background(), "t", "m"); !errors.Is(err, want) {
+	if err := (MacOS{Runner: fake, LookPath: missing}).Notify(context.Background(), "t", "m", ""); !errors.Is(err, want) {
 		t.Fatalf("err = %v", err)
 	}
 }

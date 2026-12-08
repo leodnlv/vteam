@@ -344,7 +344,7 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 	return gittest.Run(t, dir, args...)
 }
 
-type notification struct{ Title, Message string }
+type notification struct{ Title, Message, URL string }
 
 type fakeNotifier struct {
 	mu   sync.Mutex
@@ -352,10 +352,10 @@ type fakeNotifier struct {
 	err  error
 }
 
-func (f *fakeNotifier) Notify(_ context.Context, title, message string) error {
+func (f *fakeNotifier) Notify(_ context.Context, title, message, url string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.sent = append(f.sent, notification{title, message})
+	f.sent = append(f.sent, notification{title, message, url})
 	return f.err
 }
 

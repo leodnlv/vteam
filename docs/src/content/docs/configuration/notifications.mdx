@@ -12,4 +12,10 @@ On macOS, vteam shows a notification when an agent:
 
 They're on by default; set `"notifications": false` in [`vteam.config.json`](/configuration/project/) to turn them off. Other platforms skip them.
 
+## Icon and clicking
+
+macOS offers no way to give an `osascript` notification its own icon or a click action, so this needs an extra tool. It is optional (a prerequisite only if you want these features).
+
+By default notifications go through `osascript`, so they carry the generic Script Editor icon and can't be clicked. Install [terminal-notifier](https://github.com/julienXX/terminal-notifier) (`brew install terminal-notifier`) and vteam uses it automatically: notifications get its own icon, and clicking one about a PR (opened, updated, or reviewed) opens the PR in your browser.
+
 For other channels such as Slack, use an [on-finish hook](/configuration/on-finish-hooks/).
