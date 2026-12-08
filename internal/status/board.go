@@ -139,6 +139,8 @@ type BoardProject struct {
 	Name string
 	// Row is the project's line in the Projects section.
 	Row string
+	// Bar is the in-flight bar inside Row, "" when the project failed to load.
+	Bar string
 	// Paint colors the project's tick and tag.
 	Paint func(string) string
 }

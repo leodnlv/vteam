@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"charm.land/lipgloss/v2"
 	"context"
 	"os"
 	"strings"
@@ -112,5 +113,17 @@ func TestOverviewScopeShowsOneProject(t *testing.T) {
 	}
 	if m = press(t, m, "p", "p"); m.overview.scope != "" {
 		t.Errorf("scope after a full cycle = %q, want all", m.overview.scope)
+	}
+}
+
+func TestSelectedProjectRowKeepsItsBarColors(t *testing.T) {
+	bar := "\x1b[34m████\x1b[0m"
+	p := status.BoardProject{Name: "app", Row: "  • ▌app  ~/src/app  " + bar + "  idle", Bar: bar}
+	row := selectedRow(p, 60)
+	if !strings.Contains(row, bar) {
+		t.Errorf("selected row lost the bar's colors: %q", row)
+	}
+	if got := lipgloss.Width(row); got != 60 {
+		t.Errorf("selected row is %d cells wide, want 60", got)
 	}
 }

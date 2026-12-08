@@ -106,12 +106,24 @@ func (m Model) projectLines(width int) []string {
 	lines := []string{section(fmt.Sprintf("Projects (%d)", len(projects)), width)}
 	for _, p := range projects {
 		if p.Name == m.overview.scope {
-			lines = append(lines, styleSelected.Render(fit(xansi.Strip(p.Row), width)))
+			lines = append(lines, selectedRow(p, width))
 		} else {
 			lines = append(lines, p.Row)
 		}
 	}
 	return lines
+}
+
+// selectedRow highlights a project row but keeps its bar's colors, which a highlight would wash out.
+func selectedRow(p status.BoardProject, width int) string {
+	highlight := func(s string) string { return styleSelected.Render(xansi.Strip(s)) }
+	head, tail, ok := strings.Cut(p.Row, p.Bar)
+	room := width - lipgloss.Width(head) - lipgloss.Width(p.Bar)
+	if p.Bar == "" || !ok || room < 0 {
+		return highlight(fit(p.Row, width))
+	}
+	tail = fit(tail, room)
+	return highlight(head) + p.Bar + highlight(tail)
 }
 
 func (m Model) stageWidth(width int) int {
@@ -213,7 +225,7 @@ func (m Model) agentRows(bw int) []string {
 
 func (m Model) agentCell(a status.BoardAgent, width int) string {
 	now := m.deps.Now()
-	glyph, right, name := styleMuted.Render("·"), styleOff.Render("manual"), styleOff
+	glyph, right, name := styleMuted.Render("·"), styleMuted.Render("manual"), lipgloss.NewStyle()
 	switch a.State {
 	case status.AgentRunning:
 		glyph, right, name = styleLive.Render("●"), styleMuted.Render(log.FormatAge(now.Sub(a.Since))), styleBold

@@ -165,7 +165,7 @@ func LoadOverview(ctx context.Context, root string, projects []Project, now time
 			tag = paint(ansi.Bold(log.PadEnd(p.Name, width))) + "  "
 		}
 		head := paint("▌") + ansi.Bold(log.PadEnd(p.Name, width)) + "  " + ansi.Muted(log.PadEnd(statedir.Short(repoOf(p)), repoWidth)) + "  "
-		var row string
+		var row, bar string
 		if errs[i] != nil {
 			row = log.FormatListItem(ansi.Fail("✗"), head+ansi.Fail("failed to load"))
 			text := errs[i].Error()
@@ -178,13 +178,14 @@ func LoadOverview(ctx context.Context, root string, projects []Project, now time
 			ps.tag = tag
 			ps.issues = ps.problems(ctx)
 			glyph, summary := ps.summary()
-			row = log.FormatListItem(glyph, head+ps.projectBar()+"  "+summary)
+			bar = ps.projectBar()
+			row = log.FormatListItem(glyph, head+bar+"  "+summary)
 			r.projects = append(r.projects, ps)
 			o.Board.Agents = append(o.Board.Agents, ps.boardAgents(p.Name, now)...)
 			o.Board.Tasks = append(o.Board.Tasks, ps.boardTasks(p.Name)...)
 		}
 		o.Projects = append(o.Projects, row)
-		o.Board.Projects = append(o.Board.Projects, BoardProject{Name: p.Name, Row: row, Paint: paint})
+		o.Board.Projects = append(o.Board.Projects, BoardProject{Name: p.Name, Row: row, Bar: bar, Paint: paint})
 	}
 	o.Sections = r.render(scheduler, pipeline)
 	return o
