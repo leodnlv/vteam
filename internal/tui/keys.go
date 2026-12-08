@@ -58,8 +58,8 @@ var keys = keyMap{
 	StageNext:     binding([]string{"l", "right", "tab"}, "l  →  tab", "focus the next pipeline stage"),
 	StagePrev:     binding([]string{"h", "left", "shift+tab"}, "h  ←  shift+tab", "focus the previous pipeline stage"),
 	OpenStage:     binding([]string{"enter"}, "⏎", "list the focused stage's tasks"),
-	Scope:         binding([]string{"p"}, "p", "show the next project's pipeline (or all)"),
-	ScopeBack:     binding([]string{"P"}, "P", "show the previous project's pipeline (or all)"),
+	Scope:         binding([]string{"p"}, "p", "show the next project (or all)"),
+	ScopeBack:     binding([]string{"P"}, "P", "show the previous project (or all)"),
 
 	Confirm:     binding([]string{"enter"}, "⏎", "confirm"),
 	Cancel:      binding([]string{"esc"}, "esc", "cancel"),

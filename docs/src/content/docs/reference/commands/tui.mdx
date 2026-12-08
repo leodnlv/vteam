@@ -35,9 +35,9 @@ It opens with the **Projects** list, then the **Pipeline**: five panes, Inbox �
 
 - `h` / `l` (or `←` / `→`, `tab` / `shift+tab`) move the focus between stages.
 - `⏎` lists the focused stage's tasks, most severe first (open PRs oldest first, closed tasks grouped by merged, PR closed, rejected), each with who found it, its claim, whether it is an agent's next pick, retries, and its PR. `j` / `k` move, `h` / `l` switch stage, `esc` closes.
-- `p` / `P` show one project's pipeline at a time and back to all; the shown project is highlighted in Projects.
+- `p` / `P` show one project at a time and back to all; the shown project (or an **All projects** row above them) is highlighted in Projects, and the pipeline and every section below it (running jobs, Awaiting merge, Waiting on you, the pipeline stats) cover only that project.
 
-The rest of the status sections follow. Below them, pipeline stats cover the last 7 days (`t` switches to 24 hours), for all projects together:
+The rest of the status sections follow. Below them, pipeline stats cover the last 7 days (`t` switches to 24 hours), for all projects together (or the one shown):
 
 - **Tasks created**: where the window's tasks are now (merged, PR open, todo, inbox, PR closed, …), one bar per agent that found them.
 - **Activity**: tasks created, picked, PRs opened, PRs sent back or closed, and interactive sessions, each with a bar scaled to the busiest row.
@@ -71,7 +71,7 @@ What vteam is, its philosophy, the author, and the license.
 | `r` / `x` / `c` / `s` / `S` | Agents tab: run once / stop its run / run on cron or edit its cron / stop its cron / start the scheduler |
 | `h` `l` / `←` `→` / `tab` `shift+tab` | Overview tab: focus the previous / next pipeline stage |
 | `enter` | Overview tab: list the focused stage's tasks |
-| `p` / `P` | Overview tab: show the next / previous project's pipeline, or all |
+| `p` / `P` | Overview tab: narrow the pipeline and every section below it to the next / previous project, or show all |
 | `t` / `c` | Overview tab: switch the pipeline stats window (7d / 24h) / clean up abandoned interactive sessions |
 | `ctrl+r` | refresh now |
 | `?` | help |

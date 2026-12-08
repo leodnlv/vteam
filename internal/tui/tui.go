@@ -188,6 +188,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.overview.sections = splitLines(msg.overview.Sections)
 			m.overview.board = msg.overview.Board
+			for i := range m.overview.board.Projects {
+				m.overview.board.Projects[i].Sections = splitLines(m.overview.board.Projects[i].Sections)
+			}
 			if !slices.ContainsFunc(m.overview.board.Projects, func(p status.BoardProject) bool { return p.Name == m.overview.scope }) {
 				m.overview.scope = ""
 			}

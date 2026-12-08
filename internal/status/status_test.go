@@ -274,6 +274,33 @@ func TestRenderAllMergesProjectsIntoOneSetOfSections(t *testing.T) {
 	}
 }
 
+func TestLoadOverviewRendersEachProjectsOwnSections(t *testing.T) {
+	app, blog := t.TempDir(), t.TempDir()
+	agent(t, app, "coder", `{"input":"task"}`)
+	agent(t, blog, "coder", `{"input":"task"}`)
+	now := time.Now()
+	appTasks := taskstest.New(task("APP-2", "In review", "done", "low", map[string]string{"pr-url": "https://github.com/o/app/pull/2"}))
+	appDeps, blogDeps := deps(app, appTasks, now, nil), deps(blog, taskstest.New(), now, nil)
+	blogDeps.Project.Name, blogDeps.Project.Key = "blog", "blog"
+	blogDeps.Project.Root = appDeps.Project.Root
+	projects := []Project{{Name: "app", Deps: appDeps}, {Name: "blog", Deps: blogDeps}, {Name: "broken", Err: errors.New("invalid vteam.config.json")}}
+
+	o := LoadOverview(context.Background(), appDeps.Project.Root, projects, now, 0)
+	sections := map[string]string{}
+	for _, p := range o.Board.Projects {
+		sections[p.Name] = ansi.Strip(strings.Join(p.Sections, "\n"))
+	}
+	if s := sections["app"]; !strings.Contains(s, "Awaiting merge (1)") || !strings.Contains(s, "  • app     APP-2 In review") || !strings.Contains(s, "  • app     coder  nothing ready") {
+		t.Errorf("app's sections should be its own, rows tagged:\n%s", s)
+	}
+	if s := sections["blog"]; strings.Contains(s, "APP-2") || strings.Contains(s, "Awaiting merge") || strings.Contains(s, "broken") {
+		t.Errorf("blog's sections should leave out the other projects:\n%s", s)
+	}
+	if s := sections["broken"]; !strings.Contains(s, "  ✗ broken  invalid vteam.config.json") || strings.Contains(s, "APP-2") {
+		t.Errorf("broken's sections:\n%s", s)
+	}
+}
+
 func TestRenderAllOmitsTheTagForOneProject(t *testing.T) {
 	cwd := t.TempDir()
 	agent(t, cwd, "coder", `{"input":"task"}`)

@@ -39,6 +39,8 @@ var agentGroups = []struct {
 	{4, 1, []status.Role{status.RoleEnsurer}},
 }
 
+const allProjects = "All projects"
+
 // gates are the stages a human moves tasks into: triage to todo, and merging (or closing) a PR.
 var gates = []status.Stage{status.StageTodo, status.StageClosed}
 
@@ -69,6 +71,16 @@ func (m Model) inScope(project string) bool {
 	return m.overview.scope == "" || m.overview.scope == project
 }
 
+// scopedSections are the sections after Projects, over every project or only the scoped one.
+func (m Model) scopedSections() []string {
+	for _, p := range m.overview.board.Projects {
+		if m.overview.scope != "" && p.Name == m.overview.scope {
+			return p.Sections
+		}
+	}
+	return m.overview.sections
+}
+
 func (m Model) scopedAgents() []status.BoardAgent {
 	var out []status.BoardAgent
 	for _, a := range m.overview.board.Agents {
@@ -96,7 +108,7 @@ func (m Model) overviewLines(width int) (lines []string, pipeTop, pipeEnd int) {
 		return page(m.overview.sections, width), 0, 0
 	}
 	inner := width - 2*pageMargin
-	sections := stretchSections(m.overview.sections, inner)
+	sections := stretchSections(m.scopedSections(), inner)
 	lines = []string{""}
 	for i, block := range [][]string{m.projectLines(inner), m.pipelineLines(inner), sections} {
 		block = breathe(block)
@@ -120,6 +132,11 @@ func (m Model) overviewLines(width int) (lines []string, pipeTop, pipeEnd int) {
 func (m Model) projectLines(width int) []string {
 	projects := m.overview.board.Projects
 	lines := []string{section(fmt.Sprintf("Projects (%d)", len(projects)), width)}
+	all := log.FormatListItem(styleMuted.Render("◇"), styleBold.Render(allProjects))
+	if m.overview.scope == "" {
+		all = styleSelected.Render(fit(xansi.Strip(all), width))
+	}
+	lines = append(lines, all)
 	for _, p := range projects {
 		if p.Name == m.overview.scope {
 			lines = append(lines, selectedRow(p, width))

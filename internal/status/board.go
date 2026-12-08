@@ -143,6 +143,8 @@ type BoardProject struct {
 	Bar string
 	// Paint colors the project's tick and tag.
 	Paint func(string) string
+	// Sections are the sections after Projects (as in Overview.Sections, rows still tagged) for this project alone.
+	Sections []string
 }
 
 // Board is the snapshot the Overview's Projects list and pipeline are drawn from: every registered project's

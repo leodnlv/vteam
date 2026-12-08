@@ -59,9 +59,11 @@ type projectStatus struct {
 	ready   []model.Task
 	loaded  loadedAgents
 	running []runningJob
-	// issues are the project's problems lines (see problems), found once per render.
-	issues []string
+	// issues are the project's problems (see problems), found once and tagged when rendered.
+	issues []issue
 }
+
+type issue struct{ glyph, text string }
 
 func load(ctx context.Context, d Deps) (projectStatus, error) {
 	ps := projectStatus{d: d}
@@ -108,7 +110,7 @@ type Project struct {
 var projectColors = []func(string) string{ansi.Cron, ansi.Tool, ansi.Accent, ansi.Live, ansi.Info}
 
 // Overview is vteam status --all split for the TUI: the Projects section, every section after it, and the board
-// the TUI draws its pipeline from.
+// the TUI draws its pipeline from (with each project's own sections, for when the TUI is scoped to it).
 type Overview struct {
 	Banner   string
 	Projects []string
@@ -166,13 +168,15 @@ func LoadOverview(ctx context.Context, root string, projects []Project, now time
 		}
 		head := paint("▌") + ansi.Bold(log.PadEnd(p.Name, width)) + "  " + ansi.Muted(log.PadEnd(statedir.Short(repoOf(p)), repoWidth)) + "  "
 		var row, bar string
+		own := report{now: now, limit: waitingLimit}
 		if errs[i] != nil {
 			row = log.FormatListItem(ansi.Fail("✗"), head+ansi.Fail("failed to load"))
 			text := errs[i].Error()
 			if tag == "" {
 				text = p.Name + ": " + text
 			}
-			r.broken = append(r.broken, log.FormatListItem(ansi.Fail("✗"), tag+text))
+			own.broken = []string{log.FormatListItem(ansi.Fail("✗"), tag+text)}
+			r.broken = append(r.broken, own.broken...)
 		} else {
 			ps := loaded[i]
 			ps.tag = tag
@@ -183,9 +187,16 @@ func LoadOverview(ctx context.Context, root string, projects []Project, now time
 			r.projects = append(r.projects, ps)
 			o.Board.Agents = append(o.Board.Agents, ps.boardAgents(p.Name, now)...)
 			o.Board.Tasks = append(o.Board.Tasks, ps.boardTasks(p.Name)...)
+			own.projects = []projectStatus{ps}
+		}
+		var sections []string
+		if p.Err == nil {
+			sections = own.render(schedule.RenderScheduler(root, &p.Deps.Project, now), pipeline)
+		} else {
+			sections = own.renderWaitingOnYou()
 		}
 		o.Projects = append(o.Projects, row)
-		o.Board.Projects = append(o.Board.Projects, BoardProject{Name: p.Name, Row: row, Bar: bar, Paint: paint})
+		o.Board.Projects = append(o.Board.Projects, BoardProject{Name: p.Name, Row: row, Bar: bar, Paint: paint, Sections: sections})
 	}
 	o.Sections = r.render(scheduler, pipeline)
 	return o
@@ -414,7 +425,9 @@ func (r report) renderWaitingOnYou() []string {
 	items := slices.Clone(r.broken)
 	var waiting []waitingTask
 	for _, ps := range r.projects {
-		items = append(items, ps.issues...)
+		for _, is := range ps.issues {
+			items = append(items, log.FormatListItem(is.glyph, ps.tag+is.text))
+		}
 		waiting = append(waiting, collectWaiting(ps.tag, ps.idx.All, r.now)...)
 	}
 	items = append(items, renderWaiting(waiting, r.limit)...)
@@ -426,11 +439,11 @@ func (r report) renderWaitingOnYou() []string {
 
 // problems lists what is broken in the project: agents that fail to load, tasks no agent will pick, stuck claims,
 // leftover worktrees, and memory that needs pruning.
-func (ps projectStatus) problems(ctx context.Context) []string {
+func (ps projectStatus) problems(ctx context.Context) []issue {
 	d := ps.d
-	var items []string
-	warning := func(text string) { items = append(items, log.FormatListItem(ansi.Warn("!"), ps.tag+text)) }
-	failure := func(text string) { items = append(items, log.FormatListItem(ansi.Fail("✗"), ps.tag+text)) }
+	var items []issue
+	warning := func(text string) { items = append(items, issue{ansi.Warn("!"), text}) }
+	failure := func(text string) { items = append(items, issue{ansi.Fail("✗"), text}) }
 
 	for _, e := range ps.loaded.errors {
 		failure(e)

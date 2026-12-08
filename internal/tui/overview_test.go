@@ -4,6 +4,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,8 +35,8 @@ func testBoard() status.Board {
 	return status.Board{
 		SchedulerRunning: true,
 		Projects: []status.BoardProject{
-			{Name: "app", Row: "  ● ▌app   ~/src/app   1 running", Paint: paint},
-			{Name: "blog", Row: "  • ▌blog  ~/src/blog  idle", Paint: paint},
+			{Name: "app", Row: "  ● ▌app   ~/src/app   1 running", Paint: paint, Sections: []string{"\n▍ Awaiting merge (0)  ───"}},
+			{Name: "blog", Row: "  • ▌blog  ~/src/blog  idle", Paint: paint, Sections: []string{"\n▍ Awaiting merge (1)  ───\n  • BLOG-2 Waiting for review"}},
 		},
 		Agents: []status.BoardAgent{
 			{Project: "app", Name: "improver", Role: status.RoleFinder, State: status.AgentCron, Next: fixedNow.Add(8 * time.Minute)},
@@ -102,6 +103,26 @@ func TestOverviewStageDialogListsTheFocusedStage(t *testing.T) {
 	}
 }
 
+func highlighted(line string) bool { return strings.Contains(line, ";48;") }
+
+func TestProjectsListAllProjectsFirstAndHighlightTheScope(t *testing.T) {
+	m := boardModel(t, 160, 40)
+	lines, _, _ := m.overviewLines(m.width)
+	all := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "All projects") })
+	app := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "▌app") })
+	if all < 0 || app < 0 || all > app {
+		t.Fatalf("want All projects listed above the projects:\n%s", strings.Join(lines, "\n"))
+	}
+	if !highlighted(lines[all]) || highlighted(lines[app]) {
+		t.Errorf("want All projects highlighted, not app:\n%q\n%q", lines[all], lines[app])
+	}
+	m = press(t, m, "p")
+	lines, _, _ = m.overviewLines(m.width)
+	if highlighted(lines[all]) || !highlighted(lines[app]) {
+		t.Errorf("want app highlighted, not All projects:\n%q\n%q", lines[all], lines[app])
+	}
+}
+
 func TestOverviewScopeShowsOneProject(t *testing.T) {
 	m := press(t, boardModel(t, 160, 40), "p")
 	if m.overview.scope != "app" {
@@ -110,6 +131,12 @@ func TestOverviewScopeShowsOneProject(t *testing.T) {
 	view := screen(m)
 	if !strings.Contains(view, "Pipeline · app") || !strings.Contains(view, "Inbox 1") || strings.Contains(view, "reviewer") {
 		t.Errorf("scoped view:\n%s", view)
+	}
+	if strings.Contains(view, "nothing running") || !strings.Contains(view, "Awaiting merge (0)") {
+		t.Errorf("scoped view should show only app's sections:\n%s", view)
+	}
+	if view := screen(press(t, m, "p")); !strings.Contains(view, "Awaiting merge (1)") || !strings.Contains(view, "BLOG-2 Waiting for review") {
+		t.Errorf("blog's sections:\n%s", view)
 	}
 	if m = press(t, m, "p", "p"); m.overview.scope != "" {
 		t.Errorf("scope after a full cycle = %q, want all", m.overview.scope)
