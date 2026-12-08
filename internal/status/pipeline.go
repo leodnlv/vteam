@@ -54,8 +54,7 @@ var stages = []stage{
 	stageRejected: {"rejected", "░", ansi.Muted},
 }
 
-// graphWidth is how wide the bars of Tasks created and the bar plus sparkline of Activity are, so the two
-// sections line up.
+// graphWidth is the longest bar of Tasks created and of Activity, so the two sections line up.
 const graphWidth = 40
 
 func stageOf(t model.Task) int {
@@ -289,47 +288,16 @@ func renderActivity(p pipelineData, since time.Time, window time.Duration, label
 	for _, r := range rows {
 		most = max(most, len(r.times))
 	}
-	buckets := 12
-	if window > 48*time.Hour {
-		buckets = 14
-	}
-	barWidth := graphWidth - 2 - buckets
 	lines := []string{log.FormatSection("Activity · " + label)}
 	for _, r := range rows {
 		line := "  " + ansi.Bold(log.PadEnd(r.name, width)) + fmt.Sprintf("  %4d  ", len(r.times)) +
-			r.paint(log.PadEnd(hbar(len(r.times), most, barWidth), barWidth)) + "  " +
-			r.paint(spark(bucketize(r.times, since, window, buckets)))
+			r.paint(log.PadEnd(hbar(len(r.times), most, graphWidth), graphWidth))
 		if r.note != "" {
 			line += "  " + ansi.Muted(r.note)
 		}
 		lines = append(lines, line)
 	}
 	return lines
-}
-
-func bucketize(times []time.Time, since time.Time, window time.Duration, n int) []int {
-	out := make([]int, n)
-	for _, t := range times {
-		i := int(float64(t.Sub(since)) / float64(window) * float64(n))
-		out[min(max(i, 0), n-1)]++
-	}
-	return out
-}
-
-const sparkTicks = "▁▂▃▄▅▆▇█"
-
-func spark(values []int) string {
-	ticks := []rune(sparkTicks)
-	most := slices.Max(values)
-	var b strings.Builder
-	for _, v := range values {
-		if v == 0 {
-			b.WriteRune(' ')
-			continue
-		}
-		b.WriteRune(ticks[int(math.Ceil(float64(v)/float64(most)*float64(len(ticks))))-1])
-	}
-	return b.String()
 }
 
 const barPartials = " ▏▎▍▌▋▊▉"
