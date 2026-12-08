@@ -255,9 +255,9 @@ func (m Model) syncViewport() Model {
 			m.agents.view.GotoBottom()
 		}
 	case TabInfo:
-		fill(&m.info.view, stretchSections(m.infoLines(), m.width-1), m.width, m.bodyHeight())
+		fill(&m.info.view, page(m.infoLines(), m.width-1), m.width, m.bodyHeight())
 	case TabAbout:
-		fill(&m.about, stretchSections(m.aboutLines(), m.width-1), m.width, m.bodyHeight())
+		fill(&m.about, page(m.aboutLines(), m.width-1), m.width, m.bodyHeight())
 	default:
 		var lines []string
 		lines, m.overview.pipeTop, m.overview.pipeEnd = m.overviewLines(m.width - 1)

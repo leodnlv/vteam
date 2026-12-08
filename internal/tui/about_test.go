@@ -26,7 +26,7 @@ func TestAboutShowsPhilosophyAndAuthor(t *testing.T) {
 func TestAboutWrapsToWidth(t *testing.T) {
 	m := newTestModel(t, nil)
 	m.width = 40
-	for _, line := range stretchSections(m.aboutLines(), m.width-1) {
+	for _, line := range page(m.aboutLines(), m.width-1) {
 		if w := xansi.StringWidth(line); w > 40 {
 			t.Errorf("line is %d cells wide, want <= 40: %q", w, xansi.Strip(line))
 		}

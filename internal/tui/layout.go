@@ -53,13 +53,6 @@ func splitLines(blocks []string) []string {
 	return lines
 }
 
-func dropLeadingBlank(lines []string) []string {
-	if len(lines) > 0 && lines[0] == "" {
-		return lines[1:]
-	}
-	return lines
-}
-
 // overlay draws box centered on top of base, with base grayed out behind it.
 func overlay(base []string, box string, width, height int) []string {
 	dimmed := make([]string, len(base))
@@ -78,4 +71,59 @@ func overlayAt(base []string, box string, x, y, width, height int) []string {
 		lipgloss.NewLayer(box).X(x).Y(y).Z(1),
 	).Render()
 	return window(strings.Split(composed, "\n"), height, width)
+}
+
+const (
+	pageMargin = 2
+	sectionGap = 2
+)
+
+// page lays out a tab's lines at width cells: a margin on both sides, a blank first row, and breathe's spacing.
+func page(lines []string, width int) []string {
+	return withMargin(append([]string{""}, breathe(stretchSections(lines, width-2*pageMargin))...))
+}
+
+// breathe puts one blank row under each section heading and sectionGap blank rows between sections,
+// and drops blank rows at both ends.
+func breathe(lines []string) []string {
+	var out []string
+	afterHeading := false
+	for _, line := range lines {
+		blank := strings.TrimSpace(xansi.Strip(line)) == ""
+		switch {
+		case blank && (afterHeading || len(out) == 0):
+			continue
+		case logSection.MatchString(xansi.Strip(line)):
+			out = trimTrailingBlank(out)
+			if len(out) > 0 {
+				out = append(out, spacing(sectionGap)...)
+			}
+			out = append(out, line, "")
+			afterHeading = true
+			continue
+		}
+		out = append(out, line)
+		afterHeading = false
+	}
+	return trimTrailingBlank(out)
+}
+
+func trimTrailingBlank(lines []string) []string {
+	for len(lines) > 0 && strings.TrimSpace(xansi.Strip(lines[len(lines)-1])) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func spacing(n int) []string { return make([]string, n) }
+
+func withMargin(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		if line != "" {
+			line = spaces(pageMargin) + line
+		}
+		out[i] = line
+	}
+	return out
 }

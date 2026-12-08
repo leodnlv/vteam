@@ -175,7 +175,8 @@ func TestTabTogglesAgentsFocus(t *testing.T) {
 func TestOverviewScrollingClampsAndSupportsVimKeys(t *testing.T) {
 	m := overviewModel(t, nil)
 	m = update(t, m, statusMsg{overview: overviewOf(statusLines(50)), started: fixedNow})
-	maxOffset := 50 - m.bodyHeight()
+	lines, _, _ := m.overviewLines(m.width - 1)
+	maxOffset := len(lines) - m.bodyHeight()
 
 	m = press(t, m, "j", "j")
 	if m.overview.view.YOffset() != 2 {

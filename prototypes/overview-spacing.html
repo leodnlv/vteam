@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>vteam · Overview spacing options</title>
+<style>
+  :root {
+    --bg: #222332; --fg: #e6e4f0; --brand: #6b50ff; --accent: #ff60ff; --onbrand: #fffaf1;
+    --muted: #8a879c; --rule: #4a4660; --info: #8b75ff; --ok: #00ffb2; --warn: #e8fe96;
+    --fail: #ff577d; --tool: #ff985a; --cron: #00a4ff; --surface: #272533; --off: #57536b;
+  }
+  body { margin: 0; background: #15151d; color: var(--fg); font: 14px/1.45 -apple-system, system-ui, sans-serif; }
+  .page { padding: 22px 28px 40px; }
+  h1 { margin: 0 0 4px; font-size: 18px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .tabs button { background: #232232; color: var(--fg); border: 1px solid var(--rule); border-radius: 8px; padding: 7px 12px; cursor: pointer; font: inherit; }
+  .tabs button.on { background: var(--brand); border-color: var(--brand); color: var(--onbrand); font-weight: 600; }
+  .tabs kbd { color: var(--muted); font-size: 11px; margin-right: 6px; }
+  .tabs button.on kbd { color: #d9d2ff; }
+  .tabs label { margin-left: 14px; color: var(--muted); cursor: pointer; user-select: none; }
+  .notes { max-width: 1150px; background: #1d1c28; border: 1px solid #2d2b3d; border-radius: 10px; padding: 12px 16px; margin-bottom: 14px; }
+  .notes h2 { margin: 0 0 6px; font-size: 15px; }
+  .notes ul { margin: 6px 0 0; padding-left: 20px; }
+  .notes li { margin: 2px 0; }
+  .notes .meta { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .notes b.good { color: var(--ok); font-weight: 600; } .notes b.bad { color: var(--fail); font-weight: 600; }
+
+  .term { display: inline-block; background: var(--bg); border-radius: 10px; padding: 10px 0; box-shadow: 0 10px 40px #0008;
+          font: 12px/1.32 "JetBrains Mono", "SF Mono", Menlo, monospace; white-space: pre; color: var(--fg); }
+  .ln { display: block; padding: 0 12px; position: relative; }
+  .gaps .ln.gap { background: rgba(107, 80, 255, .13); }
+  .ln.fold { box-shadow: inset 0 -1px 0 var(--accent); }
+  .ln.fold::after { content: "▲ first screen ends here (160×48)"; position: absolute; right: 14px; bottom: -1.25em; font-size: 10px; color: var(--accent); background: var(--bg); padding: 0 6px; z-index: 1; }
+
+  .m { color: var(--muted); } .r { color: var(--rule); } .b { color: var(--brand); } .a { color: var(--accent); }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .fail { color: var(--fail); } .info { color: var(--info); }
+  .cron { color: var(--cron); } .tool { color: var(--tool); } .off { color: var(--off); }
+  .bold { font-weight: 700; } .fg { color: var(--fg); }
+  .key { color: var(--brand); font-weight: 700; }
+  .chip { background: var(--rule); color: var(--muted); font-weight: 700; }
+  .chipf { background: linear-gradient(90deg, var(--brand), var(--accent)); color: var(--onbrand); font-weight: 700; }
+  .tabon { background: var(--brand); color: var(--onbrand); font-weight: 700; }
+  .band { background: var(--surface); }
+  .p1 { color: #8b75ff; } .p2 { color: #ff985a; } .p3 { color: #4fd6e8; }
+  .c-merged { color: #00ffb2; } .c-pr { color: #00a4ff; } .c-active { color: #ff60ff; } .c-todo { color: #8b75ff; }
+  .c-inbox { color: #8a879c; } .c-closed { color: #ff577d; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Overview tab · spacing &amp; cadence options</h1>
+  <p class="sub">Static mock of the TUI at 160 columns with made-up data. Same content in every option; only the layout and spacing change.</p>
+  <div class="tabs" id="tabs"></div>
+  <div class="notes" id="notes"></div>
+  <div class="term" id="term"></div>
+</div>
+<script>
+const W = 160, BODY_ROWS = 44;
+const BRAND = '#6b50ff', ACCENT = '#ff60ff', RULE = '#4a4660';
+
+const S = (t, c = '', st = '') => ({ t, c, st });
+const sp = n => S(' '.repeat(Math.max(0, n)));
+const len = s => [...s].length;
+const wid = line => line.reduce((n, s) => n + len(s.t), 0);
+const blank = (n = 1) => Array.from({ length: n }, () => []);
+const pad = (s, n) => s + ' '.repeat(Math.max(0, n - len(s)));
+const padL = (s, n) => ' '.repeat(Math.max(0, n - len(s))) + s;
+
+function fit(line, w) {
+  const total = wid(line);
+  if (total <= w) return [...line, sp(w - total)];
+  const out = []; let n = 0;
+  for (const s of line) {
+    const ch = [...s.t];
+    if (n + ch.length < w) { out.push(s); n += ch.length; continue; }
+    const take = w - 1 - n;
+    if (take > 0) out.push({ ...s, t: ch.slice(0, take).join('') });
+    out.push({ ...s, t: '…' });
+    break;
+  }
+  return out;
+}
+const spread = (left, right, w) => [...fit(left, w - wid(right)), ...right];
+const indent = (lines, n) => lines.map(l => [sp(n), ...l]);
+
+function hjoin(cols, gap) {
+  const h = Math.max(...cols.map(c => c.lines.length));
+  const out = [];
+  for (let y = 0; y < h; y++) {
+    const row = [];
+    cols.forEach((c, i) => { if (i) row.push(sp(gap)); row.push(...fit(c.lines[y] || [], c.w)); });
+    out.push(row);
+  }
+  return out;
+}
+
+function mix(a, b, t) {
+  const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+function fade(n, from, to, ch = '─') {
+  const bands = Math.min(n, 14), out = [];
+  for (let i = 0; i < bands; i++) {
+    const a = Math.floor(i * n / bands), b = Math.floor((i + 1) * n / bands);
+    out.push(S(ch.repeat(b - a), '', 'color:' + mix(from, to, bands > 1 ? i / (bands - 1) : 0)));
+  }
+  return out;
+}
+
+const section = (title, w) => {
+  const head = [S('▍', 'a'), sp(1), S(title, 'bold'), sp(2)];
+  return [...head, ...fade(w - wid(head), BRAND, RULE)];
+};
+const subhead = (title, count) => count === undefined ? [S(title, 'bold')] : [S(title, 'bold'), sp(2), S(String(count), 'm')];
+
+const chip = (text, focused) => S(' ' + text + ' ', focused ? 'chipf' : 'chip');
+function pane(content, w, h, title, focused) {
+  const c = chip(title, focused), cw = wid([c]);
+  const rows = [focused
+    ? [S('╭─', 'b'), c, ...fade(w - 3 - cw, BRAND, ACCENT), S('╮', 'a')]
+    : [S('╭─', 'r'), c, S('─'.repeat(w - 3 - cw) + '╮', 'r')]];
+  for (let y = 0; y < h - 2; y++) rows.push([S('│', focused ? 'b' : 'r'), ...fit(content[y] || [], w - 2), S('│', focused ? 'a' : 'r')]);
+  rows.push(focused ? [S('╰', 'b'), ...fade(w - 2, BRAND, ACCENT), S('╯', 'a')] : [S('╰' + '─'.repeat(w - 2) + '╯', 'r')]);
+  return rows;
+}
+function card(title, content, w, { padX = 2, padY = 1, h = 0 } = {}) {
+  const innerW = w - 2 - 2 * padX;
+  const body = [...blank(padY), ...content.map(l => [sp(padX), ...fit(l, innerW), sp(padX)]), ...blank(padY)];
+  return pane(body, w, Math.max(h, body.length + 2), title, false);
+}
+const cardHeight = (content, padY = 1) => content.length + 2 * padY + 2;
+
+// ---------- data ----------
+const PROJ = { vteam: 'p1', storefront: 'p2', 'billing-api': 'p3' };
+const PW = 11;
+const tick = p => S('▌', PROJ[p]);
+const projTag = p => S(pad(p, PW), PROJ[p]);
+const SEV = { critical: 'fail bold', high: 'fail', medium: 'warn', low: 'm' };
+const task = (ref, sev, title) => [S(ref, 'bold'), sp(1), S('[' + sev + ']', SEV[sev]), sp(1), S(title)];
+
+const PROJECTS = [
+  { name: 'vteam', glyph: S('•', 'info'), repo: '~/Projects/vteam', counts: [3, 2, 0, 1], summary: '3 to triage · 1 PR open · 3 on cron' },
+  { name: 'storefront', glyph: S('!', 'warn'), repo: '~/Projects/shop/storefront', counts: [7, 1, 0, 2], summary: '1 problem · 7 to triage · 2 PRs open · 3 on cron' },
+  { name: 'billing-api', glyph: S('●', 'ok'), repo: '~/Projects/billing-api', counts: [2, 1, 1, 0], summary: '1 running · 2 to triage' },
+];
+const BAR_CLS = ['c-inbox', 'c-todo', 'c-active', 'c-pr'];
+
+function scaled(counts, cells) {
+  const total = counts.reduce((a, b) => a + b, 0) || 1;
+  const raw = counts.map(c => c * cells / total), out = raw.map(Math.floor);
+  let left = cells - out.reduce((a, b) => a + b, 0);
+  raw.map((r, i) => [r - Math.floor(r), i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0 && counts[i]) { out[i]++; left--; } });
+  return out;
+}
+
+const AGENTS = [
+  { g: 0, p: 'vteam', n: 'improver', s: 'manual' },
+  { g: 0, p: 'storefront', n: 'improver', s: 'cron', next: '24m' },
+  { g: 0, p: 'vteam', n: 'security-analyst', s: 'manual' },
+  { g: 0, p: 'billing-api', n: 'security-analyst', s: 'manual' },
+  { g: 1, p: 'vteam', n: 'coder', s: 'cron', next: '4m' },
+  { g: 1, p: 'storefront', n: 'coder', s: 'manual' },
+  { g: 1, p: 'billing-api', n: 'coder', s: 'run', since: '3m' },
+  { g: 2, p: 'vteam', n: 'reviewer', s: 'cron', next: '9m' },
+  { g: 2, p: 'vteam', n: 'test-writer', s: 'manual' },
+  { g: 2, p: 'storefront', n: 'reviewer', s: 'manual' },
+  { g: 3, p: 'vteam', n: 'merge-ensurer', s: 'cron', next: '9m' },
+  { g: 3, p: 'storefront', n: 'merge-ensurer', s: 'cron', next: '14m' },
+];
+const GROUPS = [{ span: 1, acts: [0] }, { span: 2, acts: [1, 2] }, { span: 1, acts: [3] }, { span: 1, acts: [3, 4] }];
+const FOCUS = 0;
+const STAGES = ['Inbox', 'Todo', 'Active', 'PR open', 'Closed'];
+const GATES = [1, 4];
+
+const countItem = (g, gc, n, label, nc = '') => [S(g, gc), sp(1), S(String(n), nc), sp(1), S(label, 'm')];
+const STAGE_VIEWS = [
+  { n: 12, lines: [countItem('!', 'warn', 9, 'older than 24h', 'warn')], live: [] },
+  { n: 4, lines: [countItem('•', 'info', 3, 'pickable now'), countItem('•', 'info', 1, 'PR follow-ups'), countItem('•', 'info', 1, 'retried before'), countItem('✗', 'fail', 1, 'at max retries', 'fail')], live: [] },
+  { n: 1, lines: [countItem('●', 'ok', 1, 'headless'), countItem('◆', 'a', 0, 'interactive')], live: [[S('●', 'ok'), sp(1), tick('billing-api'), S('coder', 'bold'), sp(1), S('BA-4KQ1', 'm')]] },
+  { n: 3, lines: [countItem('!', 'warn', 2, 'open over 24h', 'warn'), [S('◷', 'cron'), S(' review in ', 'm'), S('9m')], [S('◷', 'cron'), S(' sweep in ', 'm'), S('9m')]], live: [] },
+  { n: 71, lines: [countItem('✓', 'ok', 46, 'merged'), countItem('•', 'info', 12, 'PR closed'), countItem('•', 'info', 12, 'rejected'), countItem('•', 'info', 1, 'done without PR')], live: [] },
+];
+
+function agentCell(a, w, dim) {
+  let glyph = S('·', 'm'), right = S('manual', 'm'), nc = '';
+  if (a.s === 'run') { glyph = S('●', 'ok'); right = S(a.since, 'm'); nc = 'bold'; }
+  if (a.s === 'cron') { glyph = S('◷', 'cron'); right = S(a.next, 'm'); }
+  const left = [glyph, sp(1), tick(a.p)];
+  const cell = spread([...left, S(a.n, nc)], [sp(1), right], w);
+  return dim ? cell.map(s => ({ ...s, c: 'off' })) : cell;
+}
+
+function agentRows(bw, arrow) {
+  const blocks = GROUPS.map((g, gi) => {
+    const width = g.span * bw + (g.span - 1) * arrow, inner = width - 2;
+    const cols = Math.max(1, Math.floor((inner + arrow) / 22));
+    const cell = Math.floor((inner - arrow * (cols - 1)) / cols);
+    const members = AGENTS.filter(a => a.g === gi), rows = [];
+    for (let i = 0; i < members.length; i += cols) {
+      const cells = [];
+      members.slice(i, i + cols).forEach((a, k) => { if (k) cells.push(sp(arrow)); cells.push(...agentCell(a, cell, !g.acts.includes(FOCUS))); });
+      rows.push([sp(1), ...fit(cells, inner), sp(1)]);
+    }
+    return { rows, width };
+  });
+  const n = Math.max(...blocks.map(b => b.rows.length)), out = [];
+  for (let y = 0; y < n; y++) {
+    const row = [sp(1)];
+    blocks.forEach((b, i) => { if (i) row.push(sp(arrow)); row.push(...fit(b.rows[y] || [], b.width)); });
+    out.push(row);
+  }
+  return out;
+}
+
+function pipeline(width, { padY = 0, padX = 1, agentGap = 0 } = {}) {
+  const arrow = 2, n = STAGES.length;
+  const bw = Math.max(14, Math.floor((width - 1 - (n - 1) * arrow) / n));
+  const out = [...agentRows(bw, arrow), ...blank(agentGap)];
+  const inner = Math.max(...STAGE_VIEWS.map(v => v.lines.length + v.live.length));
+  const height = inner + 2 + 2 * padY;
+  const panes = STAGE_VIEWS.map((v, i) => {
+    const content = [...v.lines];
+    while (content.length < inner - v.live.length) content.push([]);
+    content.push(...v.live);
+    const body = [...blank(padY), ...content, ...blank(padY)].map(l => [sp(padX), ...l]);
+    return pane(body, bw, height, `${STAGES[i]} ${v.n}`, i === FOCUS);
+  });
+  for (let y = 0; y < height; y++) {
+    const row = [sp(1)];
+    panes.forEach((p, i) => {
+      row.push(...p[y]);
+      if (i === panes.length - 1) return;
+      if (y !== Math.floor(height / 2)) row.push(sp(arrow));
+      else row.push(S('─▶', GATES.includes(i + 1) ? 'warn' : 'r'));
+    });
+    out.push(row);
+  }
+  return out;
+}
+
+function projects() {
+  const rw = Math.max(...PROJECTS.map(p => len(p.repo)));
+  return PROJECTS.map(p => {
+    const cells = scaled(p.counts, 24);
+    return [p.glyph, sp(1), tick(p.name), S(pad(p.name, PW), 'bold'), sp(2), S(pad(p.repo, rw), 'm'), sp(2),
+      ...cells.map((c, i) => S('█'.repeat(c), BAR_CLS[i])), sp(2), S(p.summary, 'm')];
+  });
+}
+
+const running = () => [[S('●', 'ok'), sp(1), projTag('billing-api'), sp(2), S('coder', 'bold'), sp(2), S('3m 12s', 'm'), sp(2),
+  ...task('BA-4KQ1', 'high', 'Retry webhook deliveries with backoff instead of dropping them on 5xx'), sp(2), S('~/…/worktrees/vteam-retry-webhook-deliveries-x7k2', 'm')]];
+
+const JOBS = [
+  ['vteam/coder', '*/5 * * * *', 'next 11:25 (in 4m)'],
+  ['vteam/merge-ensurer', '*/15 * * * *', 'next 11:30 (in 9m)'],
+  ['vteam/reviewer', '*/30 * * * *', 'next 11:30 (in 9m)'],
+  ['storefront/improver', '45 */2 * * *', 'next 11:45 (in 24m)'],
+  ['storefront/merge-ensurer', '5,35 * * * *', 'next 11:35 (in 14m)'],
+];
+const scheduler = () => [[S('✓', 'ok'), sp(1), S('running'), S(' (pid 32527)', 'm')],
+  ...JOBS.map(([id, cron, next]) => [S('•', 'info'), sp(1), S(pad(id, 25)), S(pad(cron, 14), 'm'), S(next, 'm')])];
+
+const UPNEXT = [
+  ['vteam', 'coder', task('VTM-3F2A', 'medium', 'Cache the aven index between TUI refreshes')],
+  ['storefront', 'coder', task('SF-2D8P', 'high', 'Cart total ignores coupon after currency switch')],
+  ['billing-api', 'coder', [S('nothing ready', 'm')]],
+  ['vteam', 'reviewer', [S('any open PR, once per head commit', 'm')]],
+  ['storefront', 'reviewer', [S('open PRs by alice, bob, once per head commit', 'm')]],
+];
+const upNext = () => UPNEXT.map(([p, a, rest]) => [S('•', 'info'), sp(1), projTag(p), sp(2), S(pad(a, 10)), ...rest]);
+
+const AWAITING = [
+  ['storefront', task('SF-9XK2', 'medium', 'Product page shows a stale price after a variant change'), 'github.com/acme/storefront/pull/412'],
+  ['storefront', task('SF-71QA', 'low', 'Debounce search box requests'), 'github.com/acme/storefront/pull/409'],
+  ['vteam', task('VTM-BG6K', 'low', 'Improve notifications from vteam'), 'github.com/leodnlv/vteam/pull/58'],
+];
+const awaiting = () => AWAITING.map(([p, t, url]) => [S('•', 'info'), sp(1), projTag(p), sp(2), ...t, sp(2), S(url, 'm')]);
+
+const WAITING = [
+  ['!', 'storefront', 'triage', '38d 21h', 'SF-H4RG', 'medium', 'Checkout holds a DB transaction across payment provider calls', 'improver'],
+  ['!', 'storefront', 'triage', '38d 20h', 'SF-1QVY', 'medium', 'One failing inventory event blocks the sync forever and the error is swallowed', 'improver'],
+  ['!', 'storefront', 'triage', '34d 22h', 'SF-KN12', 'low', 'Import schemas accept unbounded maxAttempts and unvalidated email lists', 'improver'],
+  ['!', 'billing-api', 'triage', '34d 19h', 'BA-ASQ9', 'medium', 'Bulk invoice mutations accept unbounded id arrays', 'improver'],
+  ['!', 'billing-api', 'triage', '34d 19h', 'BA-7W7C', 'medium', 'Internal REST port has no authentication', 'security-analyst'],
+  ['!', 'storefront', 'triage', '7d 18h', 'SF-1JHK', 'medium', 'createOrder validates the shipping address only after reserving stock', 'improver'],
+  ['!', 'storefront', 'review', '5d 22h', 'SF-9XK2', 'medium', 'Product page shows a stale price after a variant change', 'improver'],
+  ['!', 'vteam', 'review', '4d 21h', 'VTM-BG6K', 'low', 'Improve notifications from vteam', 'by hand'],
+  ['!', 'vteam', 'triage', '4d 13h', 'VTM-A7F0', 'medium', 'Legacy state migration uses os.Rename across filesystems', 'improver'],
+  ['•', 'vteam', 'triage', '6h 12m', 'VTM-C2Q8', 'low', 'Help overlay hides the last key binding at 24 rows', 'test-writer'],
+];
+function waiting({ gap = 2, header = false, limit = 10 } = {}) {
+  const g = sp(gap);
+  const rows = [[S('✗', 'fail'), sp(1), projTag('storefront'), g, S(pad('retries', 6), 'fail'), g, S(pad('', 8)), g, ...task('SF-0Q3N', 'medium', 'Move checkout to the new tax API'), g, S('max retries (3/3)', 'fail')]];
+  if (header) rows.unshift([sp(2), S(pad('project', PW), 'm'), g, S(pad('needs', 6), 'm'), g, S(pad('age', 8), 'm'), g, S('task', 'm')]);
+  WAITING.slice(0, limit).forEach(([gl, p, kind, age, ref, sev, title, by]) => rows.push([S(gl, gl === '!' ? 'warn' : 'info'), sp(1), projTag(p), g, S(pad(kind, 6), 'm'), g, S(pad(age, 8), 'm'), g, ...task(ref, sev, title), g, S(by, 'm')]));
+  rows.push([S('·', 'm'), sp(1), S('and 4 more', 'm')]);
+  return rows;
+}
+
+const CREATED = [
+  ['all', [15, 2, 1, 1, 3, 1]],
+  ['test-writer', [10, 1, 0, 0, 0, 1]],
+  ['improver', [3, 0, 1, 1, 2, 0]],
+  ['security-analyst', [2, 1, 0, 0, 1, 0]],
+];
+const CREATED_CLS = ['c-merged', 'c-pr', 'c-active', 'c-todo', 'c-inbox', 'c-closed'];
+const CREATED_LABEL = ['merged', 'PR open', 'active', 'todo', 'inbox', 'PR closed'];
+function tasksCreated(barW, { legendGap = 1, maxW = Infinity } = {}) {
+  const max = 23;
+  const rows = CREATED.map(([name, parts]) => {
+    const total = parts.reduce((a, b) => a + b, 0);
+    const cells = scaled(parts, Math.round(total / max * barW));
+    return [S(pad(name, 18), name === 'all' ? 'bold' : ''), S(padL(String(total), 3)), sp(2), ...cells.map((c, i) => S('█'.repeat(c), CREATED_CLS[i]))];
+  });
+  const legend = [[sp(23)]];
+  CREATED[0][1].forEach((n, i) => {
+    if (!n) return;
+    const item = [S('█', CREATED_CLS[i]), S(` ${CREATED_LABEL[i]} ${n}   `, 'm')];
+    if (wid(legend.at(-1)) + wid(item) > maxW) legend.push([sp(23)]);
+    legend.at(-1).push(...item);
+  });
+  return [...rows, ...blank(legendGap), ...legend, [S('78% reached a PR · 65% merged', 'm')]];
+}
+
+const ACTIVITY = [['created', 23, ''], ['picked', 19, '9 PR follow-ups'], ['PR opened', 22, ''], ['sent back', 9, 'changes requested or conflicting'], ['PR closed', 3, 'closed without merging'], ['sessions', 0, 'interactive']];
+function fracBar(n, max, w) {
+  const v = n / max * w, full = Math.floor(v), part = Math.floor((v - full) * 8);
+  return '█'.repeat(full) + (part > 0 ? '▏▎▍▌▋▊▉'[part - 1] : '');
+}
+const activity = barW => ACTIVITY.map(([label, n, note]) => [S(pad(label, 18)), S(padL(String(n), 3)), sp(2), S(pad(fracBar(n, 23, barW), barW + 2), 'info'), S(note, 'm')]);
+
+// ---------- layouts ----------
+function current() {
+  const w = W;
+  return [
+    section('Projects (3)', w), ...indent(projects(), 2), [],
+    section('Pipeline', w), ...pipeline(w), [],
+    section('Running', w), ...indent(running(), 2), [],
+    section('Scheduler', w), ...indent(scheduler(), 2), [],
+    section('Up next', w), ...indent(upNext(), 2), [],
+    section('Awaiting merge (3)', w), ...indent(awaiting(), 2), [],
+    section('Waiting on you', w), ...indent(waiting(), 2), [],
+    section('Tasks created · last 7d (23)', w), ...indent(tasksCreated(40), 2), [],
+    section('Activity · last 7d', w), ...indent(activity(40), 2),
+  ];
+}
+
+function rhythm() {
+  const M = 2, w = W - 2 * M;
+  const block = (title, content) => [section(title, w), [], ...indent(content, 2), [], []];
+  const lines = [
+    [],
+    ...block('Projects (3)', projects()),
+    section('Pipeline', w), [], ...pipeline(w, { padY: 1, padX: 2, agentGap: 1 }), [], [],
+    ...block('Running', running()),
+    ...block('Scheduler', scheduler()),
+    ...block('Up next', upNext()),
+    ...block('Awaiting merge (3)', awaiting()),
+    ...block('Waiting on you', waiting({ gap: 3 })),
+    ...block('Tasks created · last 7d (23)', tasksCreated(40)),
+    section('Activity · last 7d', w), [], ...indent(activity(40), 2),
+  ];
+  return indent(lines, M);
+}
+
+function zones() {
+  const M = 2, w = W - 2 * M, gutter = 6, colW = Math.floor((w - gutter) / 2);
+  const sub = (title, count, content) => [subhead(title, count), [], ...content];
+  const pair = (a, b) => hjoin([{ lines: a, w: colW }, { lines: b, w: colW }], gutter);
+  const lines = [
+    [],
+    section('Now', w), [],
+    ...sub('Projects', 3, projects()), [],
+    ...sub('Pipeline', undefined, pipeline(w, { padY: 1, padX: 2, agentGap: 1 })), [],
+    ...sub('Running', 1, running()),
+    [], [],
+    section('Coming up', w), [],
+    ...pair(sub('Scheduler', undefined, scheduler()), sub('Up next', undefined, upNext())),
+    [], [],
+    section('Waiting on you', w), [],
+    ...sub('Awaiting merge', 3, awaiting()), [],
+    ...sub('Triage & review', 15, waiting({ gap: 3, header: true })),
+    [], [],
+    section('Last 7 days', w), [],
+    ...pair(sub('Tasks created', 23, tasksCreated(colW - 25, { maxW: colW })), sub('Activity', undefined, activity(24))),
+  ];
+  return indent(lines, M);
+}
+
+function cards() {
+  const M = 2, w = W - 2 * M, gutter = 2, colW = Math.floor((w - gutter) / 2);
+  const pair = (ta, a, tb, b) => {
+    const h = Math.max(cardHeight(a), cardHeight(b));
+    return hjoin([{ lines: card(ta, a, colW, { h }), w: colW }, { lines: card(tb, b, colW, { h }), w: colW }], gutter);
+  };
+  const lines = [
+    [],
+    ...card('Projects 3', projects(), w),
+    [],
+    section('Pipeline', w), [], ...pipeline(w, { padY: 1, padX: 2, agentGap: 1 }),
+    [], [],
+    ...pair('Running 1', running(), 'Scheduler', scheduler()),
+    [],
+    ...pair('Up next', upNext(), 'Awaiting merge 3', awaiting()),
+    [],
+    ...card('Waiting on you 15', waiting({ gap: 3, header: true }), w),
+    [],
+    ...pair('Tasks created · 7d 23', tasksCreated(colW - 31, { maxW: colW - 6 }), 'Activity · 7d', activity(22)),
+  ];
+  return indent(lines, M);
+}
+
+const OPTIONS = [
+  { id: 'current', label: 'Today', build: current,
+    title: 'Today — what ships now',
+    points: ['Headings sit directly on top of their rows, and every section is separated by exactly one blank row, so nothing groups visually.',
+      'Pipeline agents touch the stage panes; pane text touches the borders.',
+      'Nine full-width ▍ rules of equal weight: Projects, Pipeline, and Activity all look equally important.'],
+  },
+  { id: 'rhythm', label: 'A · Rhythm', build: rhythm,
+    title: 'A · Vertical rhythm — same layout, more air',
+    points: ['A 2-column page margin, one blank row under each heading, and two between sections (a 1:2 cadence: tight inside a section, loose between them).',
+      'A blank row between the agent row and the panes, and panes padded by one row and two columns.',
+      '<b class="good">Cheapest</b>: spacing constants in <code>overview.go</code> and a pass over the status lines; nothing structural changes.',
+      '<b class="bad">Costs height</b>: the page gets much taller, and Waiting on you falls further below the first screen.'],
+  },
+  { id: 'zones', label: 'B · Zones', build: zones,
+    title: 'B · Zones — group related sections, pair short ones',
+    points: ['Two heading levels: four ▍ zone rules (Now, Coming up, Waiting on you, Last 7 days) and plain bold subheads inside, so the eye gets fewer, stronger anchors.',
+      'Short sections sit side by side (Scheduler | Up next, Tasks created | Activity), which buys back the height the extra spacing costs.',
+      'Awaiting merge joins triage under Waiting on you, since both are human gates; the list gets a column header.',
+      '<b class="bad">Needs structure</b>: status has to hand the TUI sections as blocks instead of flat lines, and below ~140 columns the pairs must fall back to one column.'],
+  },
+  { id: 'cards', label: 'C · Cards', build: cards,
+    title: 'C · Cards — every section in a pane like the pipeline',
+    points: ['Each section is a rounded pane with its title chip and count in the border, padded inside, laid out in a 2-column grid with equal heights per row.',
+      'Matches the pipeline\'s visual language, so the whole tab reads as one dashboard.',
+      '<b class="bad">Heaviest</b>: borders cost 4 rows and 6 columns per card, half-width cards truncate long task titles, and boxes compete with the pipeline panes for attention.',
+      'Same structural work as B, plus a card helper (the pipeline\'s <code>pane()</code> already fits).'],
+  },
+];
+
+function header() {
+  const tabs = [S(' vteam ▸ ', 'b bold'), sp(2), S(' 1 Agents ', 'm'), sp(1), S(' 2 Overview ', 'tabon'), sp(1), S(' 3 Info ', 'm'), sp(1), S(' 4 About ', 'm')];
+  const right = [S('vteam', 'bold'), S(' (aven) · label vteam · ', 'm'), S('⎇ more-spacing', 'cron'), sp(1)];
+  return [spread(tabs, right, W).map(s => ({ ...s, c: (s.c + ' band').trim() })), [S('━'.repeat(W), 'b')]];
+}
+function footer() {
+  const hints = [['h/l', 'stage'], ['⏎', 'tasks'], ['p', 'scope'], ['j/k', 'scroll'], ['t', '24h/7d'], ['c', 'clean sessions'], ['1-4', 'tabs'], ['?', 'help'], ['q', 'quit']]
+    .flatMap(([k, d]) => [S(k, 'key'), S(' ' + d + '  ', 'm')]);
+  return [[S('─'.repeat(W), 'r')], spread([sp(1), ...hints], [S('updated 11:21:04', 'm'), sp(1)], W)];
+}
+
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function renderLine(line, cls = '') {
+  const l = fit(line, W);
+  const isGap = l.every(s => !s.t.trim());
+  const html = l.map(s => (s.c || s.st) ? `<span class="${s.c}"${s.st ? ` style="${s.st}"` : ''}>${esc(s.t)}</span>` : esc(s.t)).join('');
+  return `<span class="ln${isGap ? ' gap' : ''}${cls ? ' ' + cls : ''}">${html}</span>`;
+}
+
+let active = 0, gaps = false;
+const rowsOf = OPTIONS.map(o => o.build().length);
+function render() {
+  const o = OPTIONS[active], body = o.build();
+  document.getElementById('tabs').innerHTML = OPTIONS.map((x, i) =>
+    `<button class="${i === active ? 'on' : ''}" data-i="${i}"><kbd>${i}</kbd>${x.label}</button>`).join('') +
+    `<label><input type="checkbox" id="gaps" ${gaps ? 'checked' : ''}> highlight blank rows <kbd>g</kbd></label>`;
+  const screens = (body.length / BODY_ROWS).toFixed(1);
+  document.getElementById('notes').innerHTML = `<h2>${o.title}</h2><ul>${o.points.map(p => `<li>${p}</li>`).join('')}</ul>
+    <div class="meta">Body: ${body.length} rows (${screens} screens at 160×48) · today: ${rowsOf[0]} rows</div>`;
+  const term = document.getElementById('term');
+  term.className = 'term' + (gaps ? ' gaps' : '');
+  term.innerHTML = [...header().map(l => renderLine(l)), ...body.map((l, i) => renderLine(l, i === BODY_ROWS - 1 ? 'fold' : '')), ...footer().map(l => renderLine(l))].join('');
+  document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { active = +b.dataset.i; render(); });
+  document.getElementById('gaps').onchange = e => { gaps = e.target.checked; render(); };
+}
+addEventListener('keydown', e => {
+  if (/^[0-3]$/.test(e.key)) { active = +e.key; render(); }
+  if (e.key === 'g') { gaps = !gaps; render(); }
+  if (e.key === 'ArrowRight' || e.key === 'l') { active = (active + 1) % OPTIONS.length; render(); }
+  if (e.key === 'ArrowLeft' || e.key === 'h') { active = (active + OPTIONS.length - 1) % OPTIONS.length; render(); }
+});
+render();
+</script>
+</body>
+</html>
