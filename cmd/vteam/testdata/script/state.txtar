@@ -31,19 +31,6 @@ stdout '• app +coder +nothing ready'
 stdout '• blog +coder +nothing ready'
 ! stdout 'app · Running'
 
-# State an older vteam left in vteam/ moves on the next command.
-cd app
-mkdir vteam/.logs/coder vteam/.cron vteam/.locks
-cp $WORK/files/old.log vteam/.logs/coder/2026-01-01T00-00-00-000Z.log
-cp $WORK/files/schedules.json vteam/.cron/schedules.json
-exec vteam status
-stderr 'moved vteam/\.logs, vteam/\.cron to ~/\.local/state/vteam/projects/app'
-! exists vteam/.logs
-! exists vteam/.cron
-! exists vteam/.locks
-exists $STATE/projects/app/logs/coder/2026-01-01T00-00-00-000Z.log
-stdout '• merge-ensurer'
-
 # A project whose repository is gone is listed as such and pruned with its state.
 cd $WORK
 rm blog
@@ -60,7 +47,3 @@ stdout 'nothing to prune'
 
 -- files/clash.json --
 {"baseBranch":"main","platform":"github","tasks":{"maxRetries":3,"project":"app"}}
--- files/old.log --
-an old run
--- files/schedules.json --
-{"jobs":{"merge-ensurer":{"cron":"*/15 * * * *"}}}

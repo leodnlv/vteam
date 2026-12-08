@@ -76,7 +76,7 @@ Nothing vteam writes at runtime lives in the repository, so nothing needs gitign
 
 `<root>/projects.json` registers every project (`{"projects": {"<key>": {"name", "repo"}}}`, written atomically under a lock). Every command that works on a project resolves it with `statedir.Open` (via `openProject` in `internal/cli`), which reads `tasks.project` leniently (falling back to the directory name, as `vteam init` does) and registers it. A key registered to another repository that still uses it is an error (two repositories cannot share an aven project), except that checkouts of one git repository (same `--git-common-dir`, e.g. git worktrees) share the project; the registry keeps the first checkout, which is where the scheduler runs jobs. A key whose repository is gone or switched projects is taken over (the repository moved). When the repository is registered under another key (`tasks.project` was renamed), its state directory moves to the new key unless that one exists already. `vteam projects` lists the registry, flagging repositories that are gone, renamed, or renamed onto a key another repository uses; `vteam projects prune` unregisters the gone ones and deletes their state directories.
 
-`openProject` then calls `migrate.Legacy`, which moves the state older versions kept in the repository (`vteam/.runs`, `.logs`, `.memory`, `.sessions`) into `<state>`, merges `vteam/.cron/schedules.json` into `<state>/schedules.json` (crons already enabled there win), deletes `vteam/.locks`, and rewrites `logPath` in moved `session.json` files. It waits while a lock in `vteam/.locks` or its `cron.pid` belongs to a live process (an older vteam still running), and leaves behind any file that already exists in the new place. Worktrees under the old `worktreeDir` (default `.vteam-worktrees`) stay where they are: `worktreeDir` is no longer a config key (it is ignored), but `vteam clean` and `vteam status` still look for leftovers in it (`statedir.WorktreeDirs`). Paths under the home directory are printed with `~` (`statedir.Short`).
+Worktrees under the old `worktreeDir` (default `.vteam-worktrees`) stay where they are: `worktreeDir` is no longer a config key (it is ignored), but `vteam clean` and `vteam status` still look for leftovers in it (`statedir.WorktreeDirs`). Paths under the home directory are printed with `~` (`statedir.Short`).
 
 ### Worktrees
 
@@ -292,7 +292,6 @@ internal/
 ├── skill/                        vteam skill install/uninstall — manage Claude Code skill symlinks
 ├── slugify/
 ├── statedir/                     State root, per-project state directories, the projects.json registry (Open, List, Prune)
-├── migrate/                      Moves state older versions kept in vteam/ into the project state directory
 └── golden/                       Loads testdata/golden/*.json in tests
 testdata/
 ├── golden/                       Table-driven test cases shared by several packages

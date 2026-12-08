@@ -22,7 +22,6 @@ import (
 	"github.com/leodnlv/vteam/internal/git"
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
-	"github.com/leodnlv/vteam/internal/migrate"
 	"github.com/leodnlv/vteam/internal/platform"
 	"github.com/leodnlv/vteam/internal/run"
 	"github.com/leodnlv/vteam/internal/runlog"
@@ -92,18 +91,14 @@ func requireVteamDir(dir string, errOut io.Writer) error {
 	return nil
 }
 
-// openProject resolves the project in dir under the state root, registers it, moves state that older vteam
-// versions left in vteam/, and prints what changed to errOut.
+// openProject resolves the project in dir under the state root, registers it, and prints what changed to
+// errOut.
 func openProject(dir string, errOut io.Writer) (statedir.Project, error) {
 	p, notices, err := statedir.Open(dir)
 	if err != nil {
 		return p, err
 	}
-	moved, err := migrate.Legacy(p, dir)
-	if err != nil {
-		return p, fmt.Errorf("moving vteam's state out of vteam/: %w", err)
-	}
-	for _, n := range append(notices, moved...) {
+	for _, n := range notices {
 		fmt.Fprintln(errOut, log.FormatListItem(ansi.Warn("!"), ansi.Warn(n)))
 	}
 	return p, nil
