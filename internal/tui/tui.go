@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	StatusRefreshInterval = 2 * time.Second
+	StatusRefreshInterval = 30 * time.Second
 	AgentsRefreshInterval = 500 * time.Millisecond
 	chromeRows            = 4
 )
