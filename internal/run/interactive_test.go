@@ -183,7 +183,7 @@ func TestInteractiveSubmit(t *testing.T) {
 			t.Errorf("PRs = %+v", h.platform.created)
 		}
 		done := h.lastUpdate()
-		if done.Status != "done" || done.Metadata["pr-url"] == "" {
+		if !inReview(done) || done.Metadata["pr-url"] == "" {
 			t.Errorf("done = %+v", done)
 		}
 		if diff := cmp.Diff(tasks.SessionClaimKeys, done.RemoveMetadata); diff != "" {
@@ -228,7 +228,7 @@ func TestInteractiveSubmit(t *testing.T) {
 		if _, err := h.submit(s, jsonText(obj{"status": "completed", "summary": "User committed."})); err != nil {
 			t.Fatalf("submit: %v\n%s", err, h.out.String())
 		}
-		if len(h.git.pushes) != 1 || h.lastUpdate().Status != "done" {
+		if len(h.git.pushes) != 1 || !inReview(h.lastUpdate()) {
 			t.Errorf("pushes %+v last %+v", h.git.pushes, h.lastUpdate())
 		}
 		requireContains(t, h.out.String(), "pushing the commits made in the session")
@@ -258,7 +258,7 @@ func TestInteractiveSubmit(t *testing.T) {
 		if _, err := h.submit(saved, jsonText(obj{"status": "completed", "summary": "s"})); err != nil {
 			t.Fatalf("resubmit: %v", err)
 		}
-		if len(h.git.pushes) != 1 || h.lastUpdate().Status != "done" {
+		if len(h.git.pushes) != 1 || !inReview(h.lastUpdate()) {
 			t.Errorf("resubmit did not publish the earlier commit: %+v", h.git.pushes)
 		}
 	})

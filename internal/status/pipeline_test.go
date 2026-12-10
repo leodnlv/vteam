@@ -35,7 +35,7 @@ func pipelineFixture() pipelineData {
 		tasks: []model.Task{
 			{Ref: "T-INBOX", Title: "fresh finding", Status: model.StatusInbox, CreatedAt: ago(2 * time.Hour),
 				Metadata: map[string]string{model.MetaFoundBy: "improver"}},
-			{Ref: "T-OPEN", Title: "fix in review", Status: model.StatusDone, CreatedAt: ago(10 * time.Hour),
+			{Ref: "T-OPEN", Title: "fix in review", Status: model.StatusActive, Labels: []string{"vteam", tasks.ReviewLabel}, CreatedAt: ago(10 * time.Hour),
 				Metadata: map[string]string{model.MetaFoundBy: "improver", model.MetaPRURL: pr + "1"},
 				Notes: []model.TaskNote{
 					note("coder: completed\n\nfixed it\n\n"+tasks.PRParagraph(pr+"1"), 5*time.Hour),

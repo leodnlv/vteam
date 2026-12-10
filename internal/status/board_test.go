@@ -28,7 +28,7 @@ func TestLoadOverviewBuildsTheBoard(t *testing.T) {
 		stuck,
 		task("APP-5", "Waiting", "backlog", "low", nil),
 		dead,
-		task("APP-7", "In review", "done", "low", map[string]string{"pr-url": "https://github.com/o/app/pull/7"}),
+		inReview("APP-7", "In review", "low", "https://github.com/o/app/pull/7"),
 		task("APP-8", "Merged", "done", "low", map[string]string{"pr-url": "u8", "merged": "true"}),
 		task("APP-9", "Rejected", "canceled", "low", nil),
 	)

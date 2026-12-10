@@ -81,6 +81,7 @@ type Task struct {
 	Severity    Severity          `json:"severity"`
 	RetryCount  int               `json:"retryCount"`
 	Metadata    map[string]string `json:"metadata"`
+	Labels      []string          `json:"labels,omitempty"`
 	Description string            `json:"description"`
 	Notes       []TaskNote        `json:"notes"`
 	CreatedAt   string            `json:"createdAt"`

@@ -61,14 +61,14 @@ func stageOf(t model.Task) int {
 	hasPR := t.Metadata[model.MetaPRURL] != ""
 	switch t.Status {
 	case model.StatusDone:
-		switch {
-		case t.Metadata[model.MetaMerged] == "true":
+		if t.Metadata[model.MetaMerged] == "true" {
 			return stageMerged
-		case hasPR:
-			return stagePROpen
 		}
 		return stageDone
 	case model.StatusActive:
+		if tasks.InReview(t) {
+			return stagePROpen
+		}
 		return stageActive
 	case model.StatusBacklog:
 		return stageBacklog

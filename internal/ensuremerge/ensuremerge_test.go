@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,8 +64,8 @@ func pr(mod func(*model.PullRequestInfo)) func(string) (model.PullRequestInfo, e
 	}
 }
 
-func doneTask(ref string, meta map[string]string) model.Task {
-	return model.Task{Ref: ref, Title: "Task " + ref, Status: "done", Severity: "medium", Metadata: meta, CreatedAt: "2026-10-01T00:00:00Z"}
+func reviewTask(ref string, meta map[string]string) model.Task {
+	return model.Task{Ref: ref, Title: "Task " + ref, Status: "active", Severity: "medium", Metadata: meta, Labels: []string{"vteam", "review"}, CreatedAt: "2026-10-01T00:00:00Z"}
 }
 
 type harness struct {
@@ -100,9 +101,12 @@ func refs(ts []model.Task) []string {
 }
 
 func TestSweep(t *testing.T) {
-	t.Run("only looks at done tasks with a PR that is not yet recorded as merged", func(t *testing.T) {
-		h := newHarness(pr(nil), doneTask("A", map[string]string{"pr-url": prURL}), doneTask("B", nil),
-			doneTask("C", map[string]string{"pr-url": prURL, "merged": "true"}))
+	t.Run("only looks at active tasks with a PR and the review label", func(t *testing.T) {
+		worked := reviewTask("C", map[string]string{"pr-url": prURL, "claimed-by": "run-1"})
+		worked.Labels = []string{"vteam"}
+		merged := reviewTask("D", map[string]string{"pr-url": prURL, "merged": "true"})
+		merged.Status = "done"
+		h := newHarness(pr(nil), reviewTask("A", map[string]string{"pr-url": prURL}), reviewTask("B", nil), worked, merged)
 		res := h.sweep(t)
 		if diff := cmp.Diff([]string{prURL}, h.platform.lookups); diff != "" {
 			t.Error(diff)
@@ -112,8 +116,8 @@ func TestSweep(t *testing.T) {
 		}
 	})
 
-	t.Run("leaves the task done when the PR is open, unlabelled, and mergeable", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Labels = []string{"vteam"} }), doneTask("A", map[string]string{"pr-url": prURL}))
+	t.Run("leaves the task in review when the PR is open, unlabelled, and mergeable", func(t *testing.T) {
+		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Labels = []string{"vteam"} }), reviewTask("A", map[string]string{"pr-url": prURL}))
 		h.sweep(t)
 		if len(h.tasks.Updates())+len(h.tasks.Notes())+len(h.platform.removed) != 0 {
 			t.Error("changed something")
@@ -121,7 +125,7 @@ func TestSweep(t *testing.T) {
 	})
 
 	t.Run("logs why a task is still waiting", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Mergeable = "unknown"; p.Review = "approved" }), doneTask("A", map[string]string{"pr-url": prURL}))
+		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Mergeable = "unknown"; p.Review = "approved" }), reviewTask("A", map[string]string{"pr-url": prURL}))
 		h.sweep(t)
 		out := h.out.String()
 		for _, want := range []string{"• A Task A\n", "PR        #7 " + prURL,
@@ -132,22 +136,27 @@ func TestSweep(t *testing.T) {
 		}
 	})
 
-	t.Run("records merged PRs and never looks at them again", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.State = "merged" }), doneTask("A", map[string]string{"pr-url": prURL}))
+	t.Run("moves the task to done when its PR merged and never looks at it again", func(t *testing.T) {
+		h := newHarness(pr(func(p *model.PullRequestInfo) { p.State = "merged" }), reviewTask("A", map[string]string{"pr-url": prURL}))
 		res := h.sweep(t)
-		want := []taskstest.UpdateCall{{Ref: "A", Update: tasks.Update{Metadata: map[string]string{"merged": "true"}}}}
+		want := []taskstest.UpdateCall{{Ref: "A", Update: tasks.Update{Status: "done", Metadata: map[string]string{"merged": "true"}, RemoveLabels: []string{"review"}}}}
 		if diff := cmp.Diff(want, h.tasks.Updates()); diff != "" || len(res.Merged) != 1 {
 			t.Errorf("merged %v\n%s", res.Merged, diff)
 		}
-		if h.tasks.Task("A").Status != "done" {
-			t.Error("merged task left done")
+		if a := h.tasks.Task("A"); a.Status != "done" || tasks.InReview(a) {
+			t.Errorf("task %+v", a)
+		}
+		h.platform.lookups = nil
+		h.sweep(t)
+		if len(h.platform.lookups) != 0 {
+			t.Errorf("looked up %v again", h.platform.lookups)
 		}
 	})
 
 	t.Run("cancels the task and notes it when the PR was closed", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.State = "closed" }), doneTask("A", map[string]string{"pr-url": prURL}))
+		h := newHarness(pr(func(p *model.PullRequestInfo) { p.State = "closed" }), reviewTask("A", map[string]string{"pr-url": prURL}))
 		res := h.sweep(t)
-		if h.tasks.Task("A").Status != "canceled" || len(res.Canceled) != 1 {
+		if a := h.tasks.Task("A"); a.Status != "canceled" || tasks.InReview(a) || len(res.Canceled) != 1 {
 			t.Errorf("task %+v", h.tasks.Task("A"))
 		}
 		if diff := cmp.Diff([]taskstest.Note{{Ref: "A", Text: "merge-ensurer: canceled\n\nPR " + prURL + " was closed without merging."}}, h.tasks.Notes()); diff != "" {
@@ -160,12 +169,12 @@ func TestSweep(t *testing.T) {
 			p.Labels = []string{"vteam:changes-requested"}
 			p.Review = "changes_requested"
 		}),
-			doneTask("A", map[string]string{"pr-url": prURL, "retry-count": "2"}))
+			reviewTask("A", map[string]string{"pr-url": prURL, "retry-count": "2"}))
 		res := h.sweep(t)
 		if diff := cmp.Diff([]string{"removeLabel", "update"}, h.calls); diff != "" {
 			t.Error(diff)
 		}
-		want := tasks.Update{Status: "todo", RemoveMetadata: []string{"retry-count"}}
+		want := tasks.Update{Status: "todo", RemoveMetadata: []string{"retry-count"}, RemoveLabels: []string{"review"}}
 		if diff := cmp.Diff(want, h.tasks.Updates()[0].Update); diff != "" || len(res.Reopened) != 1 {
 			t.Error(diff)
 		}
@@ -177,8 +186,8 @@ func TestSweep(t *testing.T) {
 		}
 	})
 
-	t.Run("keeps the task done when the label cannot be removed", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Labels = []string{"vteam:changes-requested"} }), doneTask("A", map[string]string{"pr-url": prURL}))
+	t.Run("keeps the task in review when the label cannot be removed", func(t *testing.T) {
+		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Labels = []string{"vteam:changes-requested"} }), reviewTask("A", map[string]string{"pr-url": prURL}))
 		h.platform.removeErr = errors.New("gh: forbidden")
 		res := h.sweep(t)
 		if len(h.tasks.Updates()) != 0 || len(res.Failed) != 1 {
@@ -190,9 +199,9 @@ func TestSweep(t *testing.T) {
 	})
 
 	t.Run("reopens a task whose PR conflicts with its base branch", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Mergeable = "conflicting" }), doneTask("A", map[string]string{"pr-url": prURL}))
+		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Mergeable = "conflicting" }), reviewTask("A", map[string]string{"pr-url": prURL}))
 		h.sweep(t)
-		if h.tasks.Task("A").Status != "todo" || len(h.platform.removed) != 0 {
+		if a := h.tasks.Task("A"); a.Status != "todo" || slices.Contains(a.Labels, "review") || len(h.platform.removed) != 0 {
 			t.Errorf("task %+v removed %v", h.tasks.Task("A"), h.platform.removed)
 		}
 		if note := h.tasks.Notes()[0].Text; !strings.Contains(note, "conflicts with main: merge main and resolve the conflicts.") {
@@ -205,7 +214,7 @@ func TestSweep(t *testing.T) {
 			p.Mergeable = "conflicting"
 			p.Labels = []string{"vteam:changes-requested"}
 		}),
-			doneTask("A", map[string]string{"pr-url": prURL}))
+			reviewTask("A", map[string]string{"pr-url": prURL}))
 		h.sweep(t)
 		note := h.tasks.Notes()[0].Text
 		if !strings.Contains(note, "label: apply") || !strings.Contains(note, "conflicts with main") {
@@ -219,7 +228,7 @@ func TestSweep(t *testing.T) {
 				return model.PullRequestInfo{}, errors.New("gh: not found")
 			}
 			return pr(func(p *model.PullRequestInfo) { p.State = "merged" })(url)
-		}, doneTask("A", map[string]string{"pr-url": "https://x/pull/1"}), doneTask("B", map[string]string{"pr-url": "https://x/pull/2"}))
+		}, reviewTask("A", map[string]string{"pr-url": "https://x/pull/1"}), reviewTask("B", map[string]string{"pr-url": "https://x/pull/2"}))
 		res := h.sweep(t)
 		if !cmp.Equal([]string{"A"}, refs(res.Failed)) || !cmp.Equal([]string{"B"}, refs(res.Merged)) {
 			t.Errorf("result %+v", res)
@@ -227,7 +236,7 @@ func TestSweep(t *testing.T) {
 	})
 
 	t.Run("does not fail when a note cannot be written", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.State = "closed" }), doneTask("A", map[string]string{"pr-url": prURL}))
+		h := newHarness(pr(func(p *model.PullRequestInfo) { p.State = "closed" }), reviewTask("A", map[string]string{"pr-url": prURL}))
 		h.tasks.FailNotes = true
 		res := h.sweep(t)
 		if len(res.Canceled) != 1 || !strings.Contains(h.out.String(), "failed to add note to task A") {
@@ -236,9 +245,9 @@ func TestSweep(t *testing.T) {
 	})
 
 	t.Run("says when there is nothing to do", func(t *testing.T) {
-		h := newHarness(pr(nil), doneTask("A", nil))
+		h := newHarness(pr(nil), reviewTask("A", nil))
 		h.sweep(t)
-		if !strings.Contains(h.out.String(), "no done tasks with an unmerged PR, nothing to do") || strings.Contains(h.out.String(), "Pull requests") {
+		if !strings.Contains(h.out.String(), "no tasks in review, nothing to do") || strings.Contains(h.out.String(), "Pull requests") {
 			t.Errorf("output:\n%s", h.out.String())
 		}
 	})
@@ -251,7 +260,7 @@ func TestSweepStop(t *testing.T) {
 	h := newHarness(func(url string) (model.PullRequestInfo, error) {
 		cancel()
 		return labelled(url)
-	}, doneTask("A", map[string]string{"pr-url": prURL}), doneTask("B", map[string]string{"pr-url": prURL}))
+	}, reviewTask("A", map[string]string{"pr-url": prURL}), reviewTask("B", map[string]string{"pr-url": prURL}))
 	res, err := Sweep(ctx, Deps{Config: cfg, Log: log.New(&h.out, &h.out), Tasks: h.tasks, Platform: h.platform})
 	if err != nil {
 		t.Fatal(err)

@@ -24,9 +24,9 @@ vteam run coder
    - The orchestrator commits (`git add -A` + `git commit` using Claude's commit message)
    - Pushes the branch to origin with `--force-with-lease`, retrying network errors
    - Creates a pull request via `gh` or `glab` (falls back gracefully if the CLI is missing or labels don't exist)
-   - Sets the task to `done` with completion metadata
+   - Puts the task [in review](/concepts/task-lifecycle/#in-review): `active` with the `review` label and completion metadata, until the [merge ensurer](/reference/commands/ensure-merge/) sees the PR merged and sets it to `done`
 7. If Claude reported no changes: returns the task to `todo` and increments its `retry-count` metadata
-8. On any other ending (crash, error): returns the task to `todo` without incrementing retries
+8. On any other ending (crash, error, stop): returns the task to `todo` without incrementing retries
 9. Unless it crashed or errored, adds an aven note to the task with Claude's summary (and blocker reason or PR URL, if any)
 10. Cleans up the worktree
 11. Releases the lock

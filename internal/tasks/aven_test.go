@@ -163,13 +163,30 @@ func TestAvenList(t *testing.T) {
 		}
 	})
 
-	t.Run("lists done tasks", func(t *testing.T) {
-		a, fake := fakeAven(func(args []string) string { return "[]" })
-		if _, err := a.ListDone(ctx); err != nil {
+	t.Run("lists active tasks with a PR and the review label as in review", func(t *testing.T) {
+		a, fake := fakeAven(func(args []string) string {
+			if args[0] == "list" {
+				return `[{"ref":"APP-0001"},{"ref":"APP-0002"},{"ref":"APP-0003"}]`
+			}
+			task := map[string]any{"ref": args[1], "title": "t", "status": "active", "priority": "high", "labels": []string{"vteam", "review"}}
+			metadata := map[string]string{"pr-url": "https://example.com/pr/1"}
+			switch args[1] {
+			case "APP-0002":
+				task["labels"] = []string{"vteam"}
+			case "APP-0003":
+				metadata = map[string]string{"claimed-by": "run-1"}
+			}
+			return detail(args[1], map[string]any{"task": task, "metadata": metadata})
+		})
+		got, err := a.ListInReview(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if diff := cmp.Diff([]string{"list", "--project", "app", "--label", "vteam", "--status", "done", "--json"}, argsOf(fake)[0]); diff != "" {
+		if diff := cmp.Diff([]string{"list", "--project", "app", "--label", "vteam", "--status", "active", "--json"}, argsOf(fake)[0]); diff != "" {
 			t.Error(diff)
+		}
+		if len(got) != 1 || got[0].Ref != "APP-0001" || !slices.Equal(got[0].Labels, []string{"vteam", "review"}) {
+			t.Errorf("in review = %+v", got)
 		}
 	})
 
@@ -314,6 +331,15 @@ func TestAvenUpdate(t *testing.T) {
 		}
 	})
 
+	t.Run("creates and removes labels on update", func(t *testing.T) {
+		a, fake := fakeAven(func([]string) string { return "" })
+		_ = a.Update(ctx, "APP-0001", Update{Status: "done", RemoveLabels: []string{"review"}})
+		want := [][]string{{"label", "create", "review"}, {"edit", "APP-0001", "--status", "done", "--remove-label", "review"}}
+		if diff := cmp.Diff(want, argsOf(fake)); diff != "" {
+			t.Error(diff)
+		}
+	})
+
 	t.Run("removes metadata keys", func(t *testing.T) {
 		a, fake := fakeAven(func([]string) string { return "" })
 		_ = a.Update(ctx, "APP-0001", Update{Status: "todo", RemoveMetadata: []string{"claimed-by", "claimed-pid"}})
@@ -391,6 +417,28 @@ func TestAvenAgainstRealBinary(t *testing.T) {
 		_ = a.Update(ctx, ref, Update{Status: "done", AddLabels: []string{"vteam-coder"}})
 		if diff := cmp.Diff([]string{"vteam", "vteam-coder", "vteam-improver"}, labelsOf(t, run, ref)); diff != "" {
 			t.Error(diff)
+		}
+	})
+
+	t.Run("moves a task into review and out of it", func(t *testing.T) {
+		a, run := realAven(t)
+		ref, _ := a.Create(ctx, finding, "improver", nil)
+		_ = a.Update(ctx, ref, Update{Status: "todo", RemoveLabels: []string{ReviewLabel}})
+		if err := a.Update(ctx, ref, Update{Status: "active", Metadata: map[string]string{"pr-url": "https://example.com/pr/1"}, AddLabels: []string{ReviewLabel}}); err != nil {
+			t.Fatal(err)
+		}
+		inReview, err := a.ListInReview(ctx)
+		if err != nil || len(inReview) != 1 || inReview[0].Ref != ref {
+			t.Fatalf("in review = %+v, err %v", inReview, err)
+		}
+		if err := a.Update(ctx, ref, Update{Status: "done", RemoveLabels: []string{ReviewLabel}}); err != nil {
+			t.Fatal(err)
+		}
+		if inReview, _ := a.ListInReview(ctx); len(inReview) != 0 {
+			t.Errorf("in review = %+v", inReview)
+		}
+		if labels := labelsOf(t, run, ref); slices.Contains(labels, ReviewLabel) {
+			t.Errorf("labels = %v", labels)
 		}
 	})
 

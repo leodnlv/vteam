@@ -450,7 +450,11 @@ func (r *runner) claimTask() (*model.Task, error) {
 	if r.interactive {
 		claim = tasks.SessionClaimMetadata(r.runID, r.Host)
 	}
-	if err := r.Tasks.Update(r.ctx, task.Ref, tasks.Update{Status: model.StatusActive, Metadata: claim}); err != nil {
+	u := tasks.Update{Status: model.StatusActive, Metadata: claim}
+	if slices.Contains(task.Labels, tasks.ReviewLabel) {
+		u.RemoveLabels = []string{tasks.ReviewLabel}
+	}
+	if err := r.Tasks.Update(r.ctx, task.Ref, u); err != nil {
 		return nil, err
 	}
 	return &task, nil
@@ -695,6 +699,11 @@ func (r *runner) applyOutput(out model.AgentOutput) error {
 			return err
 		}
 	}
+	if r.task != nil && !r.settled && (!r.agent.Worktree || r.agent.ReadOnly) {
+		if err := r.settleWithoutPR(out); err != nil {
+			return err
+		}
+	}
 
 	if r.task != nil {
 		r.addNote(r.task.Ref, formatRunNote(r.agent.Name, out, r.prURL, r.extraNotes))
@@ -759,17 +768,25 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 	}
 
 	if r.task != nil {
-		err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
+		u := tasks.Update{
 			Status:         model.StatusDone,
 			Metadata:       map[string]string{model.MetaCompleted: model.ISOTime(r.Now()), model.MetaBranch: wt.Branch, model.MetaPRURL: r.prURL},
 			RemoveMetadata: r.claimKeys(),
 			AddLabels:      tasks.LabelsOnDone(r.Config.Tasks, r.agent.Name),
-		})
-		if err != nil {
+		}
+		if r.prURL != "" {
+			u.Status = model.StatusActive
+			u.AddLabels = append(u.AddLabels, tasks.ReviewLabel)
+		}
+		if err := r.Tasks.Update(r.ctx, r.task.Ref, u); err != nil {
 			return err
 		}
 		r.settled = true
-		r.Log.OK(fmt.Sprintf("task %s done", r.task.Ref))
+		if r.prURL != "" {
+			r.Log.OK(fmt.Sprintf("task %s in review", r.task.Ref))
+		} else {
+			r.Log.OK(fmt.Sprintf("task %s done", r.task.Ref))
+		}
 		r.notifyPublished(taskLine(r.task.Ref, r.task.Title))
 	} else if r.prURL != "" {
 		ref := r.recordPRTask(out)
@@ -804,11 +821,13 @@ func (r *runner) notifyTasksCreated(lines []string) {
 	}
 }
 
-// notifyPublished reports a pushed run: a new PR, or a task that moved to done on an existing branch.
+// notifyPublished reports a pushed run: a new PR, a PR updated for its review, or a task done on a branch without a PR.
 func (r *runner) notifyPublished(line string) {
 	switch {
 	case r.prURL != "" && r.followUp == nil:
 		r.notify("vteam "+r.agent.Name+": PR created", line)
+	case r.followUp != nil:
+		r.notify("vteam "+r.agent.Name+": PR updated", line)
 	case r.task != nil:
 		r.notify("vteam "+r.agent.Name+": task done", line)
 	}
@@ -875,6 +894,38 @@ func (r *runner) recordNoChanges(out model.AgentOutput, unresolved []string) err
 	return nil
 }
 
+// settleWithoutPR settles the task of an agent that never pushes: done when it completed, otherwise back to todo
+// with one more retry, so a task the agent keeps failing on stops being picked.
+func (r *runner) settleWithoutPR(out model.AgentOutput) error {
+	if out.Status == model.OutputCompleted {
+		err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
+			Status:         model.StatusDone,
+			Metadata:       map[string]string{model.MetaCompleted: model.ISOTime(r.Now())},
+			RemoveMetadata: r.claimKeys(),
+			AddLabels:      tasks.LabelsOnDone(r.Config.Tasks, r.agent.Name),
+		})
+		if err != nil {
+			return err
+		}
+		r.settled = true
+		r.Log.OK(fmt.Sprintf("task %s done", r.task.Ref))
+		return nil
+	}
+	retries := r.task.RetryCount + 1
+	err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
+		Status:         model.StatusTodo,
+		Metadata:       map[string]string{model.MetaRetryCount: fmt.Sprint(retries)},
+		RemoveMetadata: r.claimKeys(),
+	})
+	if err != nil {
+		return err
+	}
+	r.settled = true
+	r.Log.Warn(fmt.Sprintf("task %s back to todo (agent %s)", r.task.Ref, out.Status))
+	r.Log.Field("retries", fmt.Sprintf("%d/%d", retries, r.Config.Tasks.MaxRetries))
+	return nil
+}
+
 func short(sha string) string {
 	if len(sha) > 7 {
 		return sha[:7]
@@ -931,7 +982,7 @@ func prTaskTitle(out model.AgentOutput) string {
 	return out.Summary
 }
 
-// recordPRTask creates a done task for a PR opened without one, because the merge ensurer only tracks PRs through tasks.
+// recordPRTask creates a task in review for a PR opened without one, because the merge ensurer only tracks PRs through tasks.
 func (r *runner) recordPRTask(out model.AgentOutput) string {
 	title, description := prTaskTitle(out), out.Summary
 	if out.CommitMessage != nil {
@@ -947,9 +998,9 @@ func (r *runner) recordPRTask(out model.AgentOutput) string {
 		r.agent.Name, tasks.LabelsOnCreate(r.Config.Tasks, r.agent.Name))
 	if err == nil {
 		err = r.Tasks.Update(r.ctx, ref, tasks.Update{
-			Status:    model.StatusDone,
+			Status:    model.StatusActive,
 			Metadata:  map[string]string{model.MetaCompleted: model.ISOTime(r.Now()), model.MetaBranch: r.worktree.Branch, model.MetaPRURL: r.prURL},
-			AddLabels: tasks.LabelsOnDone(r.Config.Tasks, r.agent.Name),
+			AddLabels: append(tasks.LabelsOnDone(r.Config.Tasks, r.agent.Name), tasks.ReviewLabel),
 		})
 	}
 	if err != nil {

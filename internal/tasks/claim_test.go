@@ -81,6 +81,16 @@ func TestReleaseOrphaned(t *testing.T) {
 		}
 	})
 
+	t.Run("skips tasks in review, which hold no claim", func(t *testing.T) {
+		review := active("A", map[string]string{"pr-url": "https://example.com/pr/1"})
+		review.Labels = []string{tasks.ReviewLabel}
+		fake := taskstest.New(review)
+		sweep, _ := tasks.ReleaseOrphaned(ctx, fake, alive, "box")
+		if len(sweep.Released)+len(sweep.ForeignHost)+len(sweep.Unclaimed)+len(sweep.Sessions) != 0 || len(fake.Updates()) != 0 {
+			t.Errorf("sweep = %+v", sweep)
+		}
+	})
+
 	t.Run("ignores tasks that are not active", func(t *testing.T) {
 		todo := active("A", claim("200", "box"))
 		todo.Status = model.StatusTodo
@@ -99,5 +109,24 @@ func TestReleaseOrphanedPropagatesErrors(t *testing.T) {
 	}
 	if tasks.Hostname() == "" {
 		t.Error("no hostname")
+	}
+}
+
+func TestInReview(t *testing.T) {
+	pr := map[string]string{"pr-url": "https://example.com/pr/1"}
+	review := []string{"vteam", tasks.ReviewLabel}
+	for _, c := range []struct {
+		name string
+		task model.Task
+		want bool
+	}{
+		{"active with a PR and the label", model.Task{Status: model.StatusActive, Metadata: pr, Labels: review}, true},
+		{"active without the label", model.Task{Status: model.StatusActive, Metadata: pr, Labels: []string{"vteam"}}, false},
+		{"active without a PR", model.Task{Status: model.StatusActive, Labels: review}, false},
+		{"todo with a stale label", model.Task{Status: model.StatusTodo, Metadata: pr, Labels: review}, false},
+	} {
+		if got := tasks.InReview(c.task); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
 	}
 }

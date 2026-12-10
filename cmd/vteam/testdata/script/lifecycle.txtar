@@ -46,8 +46,10 @@ stdout 'branch    vteam/missing-null-check-'
 stdout '✓ committed vteam: add null check'
 stdout '✓ pushed vteam/missing-null-check-'
 stdout '✓ created PR https://github.com/org/repo/pull/1'
-stdout '✓ task \S+ done'
+stdout '✓ task \S+ in review'
 stdout 'worktree removed'
+exec aven list --project e2e --status active --label review --json
+stdout 'Missing null check'
 grep '## Your Task\n\nTitle: Missing null check' $FAKE_DIR/claude/prompts.log
 grep '- \[active\] high \| Missing null check' $FAKE_DIR/claude/prompts.log
 grep 'pr create --head vteam/missing-null-check-\S+ --base main --title vteam: coder: Missing null check --body Guards the null case.' $FAKE_DIR/gh.log
@@ -57,15 +59,24 @@ stdout 'vteam: add null check'
 exec vteam status
 stdout 'Awaiting merge \(1\)'
 stdout 'https://github.com/org/repo/pull/1'
+! stdout 'without a vteam claim'
+exec vteam clean
+stdout 'No orphaned active tasks found.'
+exec aven list --project e2e --status active --label review --json
+stdout 'Missing null check'
 
-# The merge ensurer records the merge, and the task leaves the awaiting list.
+# The merge ensurer moves the task to done once the PR merged, and it leaves the awaiting list.
 cp ../files/merged.json $FAKE_DIR/gh-pr-view.json
 exec vteam ensure-merge
-stdout 'action    recorded merged=true'
+stdout 'action    task done'
 stdout '✓ merged 1 · canceled 0 · reopened 0 · waiting 0'
 stdout '✓ merge-ensurer completed in'
 exec vteam status
 ! stdout 'Awaiting merge'
+exec aven list --project e2e --status done --json
+stdout 'Missing null check'
+exec aven list --project e2e --status active --json
+! stdout 'Missing null check'
 
 exec vteam clean
 stdout 'No orphaned worktrees found.'

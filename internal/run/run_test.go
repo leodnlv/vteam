@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -165,6 +166,10 @@ func (h *harness) statuses() []model.TaskStatus {
 		out = append(out, u.Update.Status)
 	}
 	return out
+}
+
+func inReview(u tasks.Update) bool {
+	return u.Status == model.StatusActive && slices.Contains(u.AddLabels, tasks.ReviewLabel) && !slices.Contains(u.RemoveLabels, tasks.ReviewLabel)
 }
 
 func (h *harness) lastUpdate() tasks.Update {
@@ -508,15 +513,59 @@ func seedTask(h *harness, t model.Task) {
 func TestTaskInputLifecycle(t *testing.T) {
 	looked := jsonText(obj{"status": "completed", "summary": "Looked."})
 
-	t.Run("marks the picked task active, then returns it to todo when not settled", func(t *testing.T) {
+	t.Run("marks the picked task active, then done when an agent without a PR completes", func(t *testing.T) {
 		h := setup(t, project{agent: obj{"input": "task"}})
 		seedTask(h, model.Task{})
 		h.claude.thenText(looked)
 		h.mustRun()
-		if diff := cmp.Diff([]model.TaskStatus{"active", "todo"}, h.statuses()); diff != "" {
+		if diff := cmp.Diff([]model.TaskStatus{"active", "done"}, h.statuses()); diff != "" {
 			t.Error(diff)
 		}
+		done := h.lastUpdate()
+		if done.Metadata["completed"] == "" || !slices.Equal(done.AddLabels, []string{"vteam-test-agent"}) || slices.Contains(done.AddLabels, tasks.ReviewLabel) {
+			t.Errorf("done = %+v", done)
+		}
 		requireContains(t, h.prompt(0).UserPrompt, "It is broken.")
+		requireContains(t, h.out.String(), "task VTM-ABCD done")
+	})
+
+	t.Run("marks the task done when a read-only agent completes", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true, "readOnly": true}})
+		seedTask(h, model.Task{})
+		h.claude.thenText(looked)
+		h.mustRun()
+		if diff := cmp.Diff([]model.TaskStatus{"active", "done"}, h.statuses()); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("returns the task to todo with one more retry when an agent without a PR does not complete", func(t *testing.T) {
+		for _, status := range []string{"partial", "blocked", "failed"} {
+			h := setup(t, project{agent: obj{"input": "task"}})
+			seedTask(h, model.Task{RetryCount: 1})
+			h.claude.thenText(jsonText(obj{"status": status, "summary": "Stuck."}))
+			h.mustRun()
+			last := h.lastUpdate()
+			if diff := cmp.Diff([]model.TaskStatus{"active", "todo"}, h.statuses()); diff != "" || last.Metadata["retry-count"] != "2" {
+				t.Errorf("%s: statuses %v last %+v", status, h.statuses(), last)
+			}
+			if diff := cmp.Diff([]string{"claimed-by", "claimed-pid", "claimed-host"}, last.RemoveMetadata); diff != "" {
+				t.Errorf("%s: %s", status, diff)
+			}
+		}
+	})
+
+	t.Run("removes the review label of a task it claims", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task"}})
+		h.tasks.Add(model.Task{Ref: "VTM-REVW", Title: "Back from review", Status: "todo", Severity: "high", Labels: []string{"vteam", "review"}})
+		h.claude.thenText(looked)
+		h.mustRun()
+		if claim := h.tasks.Updates()[0].Update; claim.Status != "active" || !slices.Equal(claim.RemoveLabels, []string{"review"}) {
+			t.Errorf("claim = %+v", claim)
+		}
+		if slices.Contains(h.tasks.Task("VTM-REVW").Labels, "review") {
+			t.Error("review label kept")
+		}
 	})
 
 	t.Run("claims the task with run metadata and clears the claim on release", func(t *testing.T) {
@@ -592,13 +641,13 @@ func TestTaskInputLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("still releases the task when the note cannot be written", func(t *testing.T) {
+	t.Run("still settles the task when the note cannot be written", func(t *testing.T) {
 		h := setup(t, project{agent: obj{"input": "task"}})
 		seedTask(h, model.Task{})
 		h.tasks.FailNotes = true
 		h.claude.thenText(looked)
 		h.mustRun()
-		if diff := cmp.Diff([]model.TaskStatus{"active", "todo"}, h.statuses()); diff != "" {
+		if diff := cmp.Diff([]model.TaskStatus{"active", "done"}, h.statuses()); diff != "" {
 			t.Error(diff)
 		}
 	})
@@ -624,8 +673,10 @@ func TestTaskInputLifecycle(t *testing.T) {
 			}
 			return nil
 		}
-		h.claude.thenText(looked)
-		h.mustRun()
+		h.claude.then(func(claude.Options) claude.Result { return result("", 1) })
+		if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+			t.Fatalf("err = %v", err)
+		}
 		requireContains(t, h.out.String(), "failed to return task VTM-ABCD to todo: db locked")
 	})
 
@@ -857,7 +908,7 @@ func TestFollowUpOnExistingPR(t *testing.T) {
 			t.Error("opened a new PR")
 		}
 		done := h.lastUpdate()
-		if done.Status != "done" || done.Metadata["branch"] != prBranch || done.Metadata["pr-url"] != prURL {
+		if !inReview(done) || done.Metadata["branch"] != prBranch || done.Metadata["pr-url"] != prURL {
 			t.Errorf("done = %+v", done)
 		}
 		requireContains(t, h.tasks.Notes()[0].Text, "PR: "+prURL)
@@ -908,7 +959,7 @@ func TestFollowUpOnExistingPR(t *testing.T) {
 			t.Errorf("PR request = %+v", req)
 		}
 		done := h.lastUpdate()
-		if diff := cmp.Diff([]string{"vteam-test-agent"}, done.AddLabels); diff != "" || done.Metadata["pr-url"] != "https://github.com/org/repo/pull/99" {
+		if diff := cmp.Diff([]string{"vteam-test-agent", "review"}, done.AddLabels); diff != "" || done.Status != "active" || done.Metadata["pr-url"] != "https://github.com/org/repo/pull/99" {
 			t.Errorf("done = %+v", done)
 		}
 	})
@@ -963,7 +1014,7 @@ func TestMergeConflicts(t *testing.T) {
 			t.Errorf("merges = %v", h.git.merges)
 		}
 		requireContains(t, h.prompt(0).UserPrompt, "## Merge Conflicts", "- `thing.ts`")
-		if len(h.git.pushes) != 1 || h.git.pushes[0].RemoteSHA != "pr-head-sha" || h.lastUpdate().Status != "done" {
+		if len(h.git.pushes) != 1 || h.git.pushes[0].RemoteSHA != "pr-head-sha" || !inReview(h.lastUpdate()) {
 			t.Errorf("pushes %+v last %+v", h.git.pushes, h.lastUpdate())
 		}
 	})
@@ -990,7 +1041,7 @@ func TestMergeConflicts(t *testing.T) {
 		agentEditing(h, nil, false)
 		h.mustRun()
 		requireContains(t, h.prompt(0).UserPrompt, "without conflicts")
-		if len(h.git.pushes) != 1 || h.lastUpdate().Status != "done" {
+		if len(h.git.pushes) != 1 || !inReview(h.lastUpdate()) {
 			t.Errorf("pushes %+v last %+v", h.git.pushes, h.lastUpdate())
 		}
 		requireContains(t, h.out.String(), "no changes, pushing the merge of main")
@@ -1054,12 +1105,12 @@ func TestThreadReplies(t *testing.T) {
 		}
 	})
 
-	t.Run("finishes the task when a reply cannot be posted", func(t *testing.T) {
+	t.Run("settles the task in review when a reply cannot be posted", func(t *testing.T) {
 		h := setupFollowUp(t, obj{"resolveThreads": true})
 		h.platform.replyErr = errors.New("gh: forbidden")
 		agentEditing(h, replies, true)
 		h.mustRun()
-		if len(h.platform.resolved) != 0 || h.lastUpdate().Status != "done" {
+		if len(h.platform.resolved) != 0 || !inReview(h.lastUpdate()) {
 			t.Errorf("resolved %v last %+v", h.platform.resolved, h.lastUpdate())
 		}
 		requireContains(t, h.tasks.Notes()[0].Text, "Replied to 0 of 2 review threads.")
@@ -1071,7 +1122,7 @@ func TestPRsOpenedWithoutATask(t *testing.T) {
 		return setup(t, project{agent: obj{"worktree": true, "autoPR": true, "prCreateLabels": []string{"vteam"}}})
 	}
 
-	t.Run("records a done task with the PR so the merge ensurer tracks it", func(t *testing.T) {
+	t.Run("records a task in review with the PR so the merge ensurer tracks it", func(t *testing.T) {
 		h := setupSelfDirected(t)
 		agentEditing(h, nil, true)
 		h.mustRun()
@@ -1081,9 +1132,9 @@ func TestPRsOpenedWithoutATask(t *testing.T) {
 			t.Error(diff)
 		}
 		updates := h.tasks.Updates()
-		wantUpdate := []taskstest.UpdateCall{{Ref: "VTM-1", Update: tasks.Update{Status: "done",
+		wantUpdate := []taskstest.UpdateCall{{Ref: "VTM-1", Update: tasks.Update{Status: "active",
 			Metadata:  map[string]string{"branch": "vteam/test-agent-run", "pr-url": "https://github.com/org/repo/pull/99"},
-			AddLabels: []string{"vteam-test-agent"}}}}
+			AddLabels: []string{"vteam-test-agent", "review"}}}}
 		if diff := cmp.Diff(wantUpdate, updates, cmpopts.IgnoreMapEntries(func(k, _ string) bool { return k == "completed" })); diff != "" {
 			t.Error(diff)
 		}
@@ -1110,12 +1161,12 @@ func TestPRsOpenedWithoutATask(t *testing.T) {
 		requireContains(t, h.out.String(), "PR creation failed: gh failed", "the branch was pushed, create the PR manually")
 	})
 
-	t.Run("keeps the recorded task done when its note fails", func(t *testing.T) {
+	t.Run("keeps the recorded task in review when its note fails", func(t *testing.T) {
 		h := setupSelfDirected(t)
 		h.tasks.FailNotes = true
 		agentEditing(h, nil, true)
 		h.mustRun()
-		if h.lastUpdate().Status != "done" {
+		if !inReview(h.lastUpdate()) {
 			t.Errorf("last = %+v", h.lastUpdate())
 		}
 	})
@@ -1294,7 +1345,7 @@ func TestStop(t *testing.T) {
 		if len(h.git.pushes) != 1 || len(h.platform.created) != 1 {
 			t.Errorf("pushes = %v, PRs = %v", h.git.pushes, h.platform.created)
 		}
-		if h.lastUpdate().Status != "done" {
+		if !inReview(h.lastUpdate()) {
 			t.Errorf("last update = %+v", h.lastUpdate())
 		}
 		if len(h.claude.Calls()) != 1 {
@@ -1351,14 +1402,14 @@ func TestNotifications(t *testing.T) {
 		}
 	})
 
-	t.Run("announces a task moved to done on an existing PR", func(t *testing.T) {
+	t.Run("announces an existing PR updated for its review", func(t *testing.T) {
 		h := setup(t, project{agent: obj{"input": "task", "worktree": true, "autoPR": true}})
 		seedDoneTaskReopened(h)
 		mockPR(h, "open", "mergeable")
 		agentEditing(h, nil, true)
 		h.mustRun()
 		sent := h.notifier.Sent()
-		if len(sent) != 1 || sent[0].Title != "vteam test-agent: task done" || !strings.HasPrefix(sent[0].Message, "VTM-") {
+		if len(sent) != 1 || sent[0].Title != "vteam test-agent: PR updated" || !strings.HasPrefix(sent[0].Message, "VTM-") {
 			t.Errorf("sent = %v", sent)
 		}
 	})

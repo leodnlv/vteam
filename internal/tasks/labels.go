@@ -2,10 +2,20 @@ package tasks
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/model"
 )
+
+// ReviewLabel marks an active task whose pull request is open: the work is pushed and waits for review and merge.
+const ReviewLabel = "review"
+
+// InReview reports whether t is waiting on its pull request rather than being worked on.
+func InReview(t model.Task) bool {
+	return t.Status == model.StatusActive && t.Metadata[model.MetaPRURL] != "" && slices.Contains(t.Labels, ReviewLabel)
+}
 
 var labelSeparators = regexp.MustCompile(`[^a-z0-9]+`)
 

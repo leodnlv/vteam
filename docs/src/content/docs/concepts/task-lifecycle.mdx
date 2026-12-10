@@ -14,20 +14,26 @@ improver finds issue
     └───────┘
         │  human triage (aven edit <ref> --status todo)
         ▼
-    ┌──────┐  coder picks       ┌────────┐  branch + PR  ┌──────┐
-    │ todo │ ─────────────────▶ │ active │ ────────────▶ │ done │
-    └──────┘                    └────────┘               └──────┘
-        ▲                           │
-        └───────────────────────────┘
-          no changes (retry-count + 1),
-          crash or error (no increment)
+    ┌──────┐  coder picks  ┌────────┐  branch + PR  ┌───────────┐  PR merged  ┌──────┐
+    │ todo │ ────────────▶ │ active │ ────────────▶ │ in review │ ──────────▶ │ done │
+    └──────┘               └────────┘               └───────────┘             └──────┘
+       ▲ ▲                      │                         │
+       │ └──────────────────────┘                         │
+       │  no changes (retry-count + 1),                   │
+       │  crash or error (no increment)                   │
+       └──────────────────────────────────────────────────┘
+          PR labelled for changes, or conflicting
 ```
 
-Any ending other than a pushed commit or "no changes" (a crash, an error, a [stop](/guides/stopping-a-run/), or a `readOnly` / non-worktree agent with `input: "task"`) returns the task to `todo` without incrementing `retry-count`.
+Any ending other than a pushed commit or "no changes" (a crash, an error, or a [stop](/guides/stopping-a-run/)) returns the task to `todo` without incrementing `retry-count`.
 
-## After `done`
+An `input: "task"` agent that never opens a PR (no `worktree`, or `readOnly`) settles its task itself: `done` when it returns `status: "completed"`, and back to `todo` with `retry-count` + 1 when it returns `partial`, `blocked`, or `failed`. A worktree agent with `autoPR: false` sets the task to `done` once its branch is pushed.
 
-A coder task is `done` once its PR is open, but the PR still has to get through review. The [merge ensurer](/reference/commands/ensure-merge/) watches `done` tasks: it records merges, cancels tasks whose PR was closed, and moves a task back to `todo` when you label its PR for changes or it conflicts with its base branch. The coder then [follows up on the PR](/guides/review-follow-ups/).
+## In review
+
+aven has a fixed set of statuses, so vteam marks its own review stage with a label: a task **in review** is `active`, carries the `review` label, and has a `pr-url`. Its work is pushed and its PR waits for review and merge; no run holds it, and `vteam status` lists it under Awaiting merge. To see these tasks in aven, run `aven list --label review --status active`.
+
+The [merge ensurer](/reference/commands/ensure-merge/) watches tasks in review: it sets a task to `done` once its PR merged, cancels it when the PR was closed, and moves it back to `todo` when you label its PR for changes or it conflicts with its base branch. The coder then [follows up on the PR](/guides/review-follow-ups/) and puts the task back in review.
 
 ## Severity levels
 

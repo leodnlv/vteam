@@ -407,8 +407,8 @@ func describeNextPick(a *config.Agent, ready []model.Task, cfg *config.Config) s
 func (r report) renderAwaitingMerge() []string {
 	var rows []string
 	for _, ps := range r.projects {
-		for _, t := range ps.idx.ByStatus[model.StatusDone] {
-			if t.Metadata[model.MetaPRURL] != "" && t.Metadata[model.MetaMerged] != "true" {
+		for _, t := range ps.idx.ByStatus[model.StatusActive] {
+			if tasks.InReview(t) {
 				rows = append(rows, log.FormatListItem(ansi.Info("•"), ps.tag+ansi.Bold(t.Ref)+" "+t.Title+"  "+ansi.Muted(t.Metadata[model.MetaPRURL])))
 			}
 		}
@@ -475,7 +475,7 @@ func (ps projectStatus) problems(ctx context.Context) []issue {
 		ref := ansi.Bold(t.Ref)
 		pid := tasks.ClaimedPID(t)
 		switch {
-		case tasks.HeldBySession(t):
+		case tasks.HeldBySession(t), tasks.InReview(t):
 		case pid == 0:
 			warning(ref + " is active without a vteam claim " + ansi.Muted("(reset it by hand if it is stuck)"))
 		case t.Metadata[model.MetaClaimedHost] == d.Host && !d.IsAlive(pid):
