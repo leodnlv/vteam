@@ -121,7 +121,10 @@ just cover          # statement coverage
 just clean          # rm -rf dist/
 just docs           # docs site dev server (bun)
 just docs-build     # build the docs site
+just screenshots    # retake the TUI screenshots in docs/public/images (macOS, Ghostty)
 ```
+
+`just screenshots` opens the TUI on fixture data in a new Ghostty window and saves a PNG of each scene with `screencapture`, so the terminal you run it from needs the Screen Recording permission.
 
 ### Dogfooding
 

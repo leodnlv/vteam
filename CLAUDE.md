@@ -299,11 +299,13 @@ internal/
 testdata/
 ├── golden/                       Table-driven test cases shared by several packages
 └── claude/                       stream-json fixtures replayed by the claude runner tests
+scripts/
+└── screenshots.sh                just screenshots: TUI screenshots on fixture data in a Ghostty window
 docs/                             User documentation site (Astro Starlight + Lucode theme, run with bun); deployed to GitHub Pages at vteam.leodnlv.com by .github/workflows/docs.yml on pushes to main that touch docs/
 ├── astro.config.ts               Starlight + Lucode: site title, header links, sidebar, footer
 ├── src/content/docs/             One MDX page per topic: start/, guides/, agents/, configuration/, concepts/, reference/
 ├── src/styles/theme.css          Lucode color overrides mirroring internal/palette (dark = palette values on the screenshot's #222332 background, light = darker shades); update both together
-├── public/images/                Screenshots (README links tui-agents.png from here)
+├── public/images/                Screenshots, retaken with `just screenshots` (README links tui-agents.png from here)
 └── public/CNAME                  Custom domain vteam.leodnlv.com for GitHub Pages
 ```
 
@@ -319,7 +321,10 @@ just cover          # statement coverage
 just clean          # rm -rf dist/
 just docs           # docs site dev server (cd docs && bun run dev)
 just docs-build     # build the docs site into docs/dist
+just screenshots    # retake the TUI screenshots into docs/public/images (or a given dir); macOS + Ghostty
 ```
+
+`just screenshots` runs `scripts/screenshots.sh`: it builds the `internal/tui` test binary, opens it in a new Ghostty window (`open -na Ghostty.app --args … -e <binary> -test.run '^TestScreenshotTour$' -screenshot.tour=<tmp>`), finds that window's id by diffing Ghostty's on-screen windows (JXA `CGWindowListCopyWindowInfo`), and saves each scene with `screencapture -l <id>`. `TestScreenshotTour` (`internal/tui/screenshots_test.go`, skipped without the flag) runs the real TUI per scene on a fixture (`newScreenshotFixture`: two scaffolded projects in a temp HOME, `taskstest.Fake` tasks, run states, run logs, enabled crons, and locks and a scheduler pid of 1, so they read as live, at a fixed UTC time) through the real `status.LoadOverview` and `LoadAgents`; handshake: it writes the scene name to `<tmp>/ready`, waits for the script to delete it, and writes `<tmp>/finished` at the end. `TestScreenshotScenes` renders the same scenes in `just test`. The terminal running the script needs Screen Recording permission.
 
 ### CLI commands
 
