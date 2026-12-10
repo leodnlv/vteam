@@ -24,8 +24,6 @@ const (
 	stageDialogWidth  = 120
 	stageDialogChrome = 8
 	staleAfter        = 24 * time.Hour
-	panePadX          = 2
-	panePadY          = 1
 )
 
 // agentGroups place each role's agents above the stages they act on, spanning span stages from first.
@@ -102,31 +100,16 @@ func (m Model) stageTasks(s status.Stage) []status.BoardTask {
 }
 
 // overviewLines are the Overview's rows at width cells, and the rows the pipeline spans (heading included).
-// The page has a margin on both sides, a blank row under each heading, and two between sections.
 func (m Model) overviewLines(width int) (lines []string, pipeTop, pipeEnd int) {
 	if !m.hasBoard() {
-		return page(m.overview.sections, width), 0, 0
+		return dropLeadingBlank(stretchSections(m.overview.sections, width)), 0, 0
 	}
-	inner := width - 2*pageMargin
-	sections := stretchSections(m.scopedSections(), inner)
-	lines = []string{""}
-	for i, block := range [][]string{m.projectLines(inner), m.pipelineLines(inner), sections} {
-		block = breathe(block)
-		if len(block) == 0 {
-			continue
-		}
-		if len(lines) > 1 {
-			lines = append(lines, spacing(sectionGap)...)
-		}
-		if i == 1 {
-			pipeTop = len(lines)
-		}
-		lines = append(lines, block...)
-		if i == 1 {
-			pipeEnd = len(lines)
-		}
-	}
-	return withMargin(lines), pipeTop, pipeEnd
+	lines = m.projectLines(width)
+	lines = append(lines, "")
+	pipeTop = len(lines)
+	lines = append(lines, m.pipelineLines(width)...)
+	pipeEnd = len(lines)
+	return append(lines, stretchSections(m.scopedSections(), width)...), pipeTop, pipeEnd
 }
 
 func (m Model) projectLines(width int) []string {
@@ -171,25 +154,23 @@ func (m Model) pipelineLines(width int) []string {
 	}
 	lines := []string{section(title, width)}
 	bw := m.stageWidth(width)
-	if agents := m.agentRows(bw); len(agents) > 0 {
-		lines = append(append(lines, agents...), "")
-	}
+	lines = append(lines, m.agentRows(bw)...)
 
 	views := m.stageViews()
 	inner := 0
 	for _, v := range views {
 		inner = max(inner, len(v.lines)+len(v.live))
 	}
-	height := inner + 2 + 2*panePadY
+	height := inner + 2
 	panes := make([][]string, len(views))
 	for i, v := range views {
-		content := append(spacing(panePadY), v.lines...)
-		for len(content) < panePadY+inner-len(v.live) {
+		content := slices.Clone(v.lines)
+		for len(content) < inner-len(v.live) {
 			content = append(content, "")
 		}
 		content = append(content, v.live...)
 		for j, line := range content {
-			content[j] = spaces(panePadX) + line
+			content[j] = " " + line
 		}
 		focused := status.Stages[i] == m.overview.focus
 		title := tag(fmt.Sprintf("%s %d", status.Stages[i], v.count), focused)

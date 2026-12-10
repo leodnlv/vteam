@@ -28,7 +28,7 @@ var aboutPrinciples = []struct{ title, detail string }{
 }
 
 func (m Model) aboutLines() []string {
-	width := max(20, m.width-4-2*pageMargin)
+	width := max(20, m.width-4)
 	var lines []string
 	section := func(title string) {
 		if len(lines) > 0 {

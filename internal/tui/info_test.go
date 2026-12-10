@@ -108,7 +108,7 @@ func TestInfoScrolls(t *testing.T) {
 	}
 	m := infoModel(t, agents, testConfig, 0)
 	m = press(t, m, "G")
-	if want := len(page(m.infoLines(), m.width-1)) - m.bodyHeight(); m.info.view.YOffset() != want || want <= 0 {
+	if want := len(m.infoLines()) - m.bodyHeight(); m.info.view.YOffset() != want || want <= 0 {
 		t.Fatalf("G offset = %d, want %d", m.info.view.YOffset(), want)
 	}
 	if m = press(t, m, "g", "g"); m.info.view.YOffset() != 0 {
