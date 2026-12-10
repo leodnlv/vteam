@@ -163,10 +163,10 @@ func TestAvenList(t *testing.T) {
 		}
 	})
 
-	t.Run("lists active tasks with a PR and the review label as in review", func(t *testing.T) {
+	t.Run("lists unclaimed active tasks with a PR as in review, with or without the review label", func(t *testing.T) {
 		a, fake := fakeAven(func(args []string) string {
 			if args[0] == "list" {
-				return `[{"ref":"APP-0001"},{"ref":"APP-0002"},{"ref":"APP-0003"}]`
+				return `[{"ref":"APP-0001"},{"ref":"APP-0002"},{"ref":"APP-0003"},{"ref":"APP-0004"}]`
 			}
 			task := map[string]any{"ref": args[1], "title": "t", "status": "active", "priority": "high", "labels": []string{"vteam", "review"}}
 			metadata := map[string]string{"pr-url": "https://example.com/pr/1"}
@@ -174,7 +174,9 @@ func TestAvenList(t *testing.T) {
 			case "APP-0002":
 				task["labels"] = []string{"vteam"}
 			case "APP-0003":
-				metadata = map[string]string{"claimed-by": "run-1"}
+				metadata = map[string]string{"pr-url": "https://example.com/pr/1", "claimed-by": "run-1"}
+			case "APP-0004":
+				metadata = map[string]string{}
 			}
 			return detail(args[1], map[string]any{"task": task, "metadata": metadata})
 		})
@@ -185,7 +187,7 @@ func TestAvenList(t *testing.T) {
 		if diff := cmp.Diff([]string{"list", "--project", "app", "--label", "vteam", "--status", "active", "--json"}, argsOf(fake)[0]); diff != "" {
 			t.Error(diff)
 		}
-		if len(got) != 1 || got[0].Ref != "APP-0001" || !slices.Equal(got[0].Labels, []string{"vteam", "review"}) {
+		if len(got) != 2 || got[0].Ref != "APP-0001" || got[1].Ref != "APP-0002" || !slices.Equal(got[0].Labels, []string{"vteam", "review"}) {
 			t.Errorf("in review = %+v", got)
 		}
 	})

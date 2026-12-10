@@ -9,12 +9,18 @@ import (
 	"github.com/leodnlv/vteam/internal/model"
 )
 
-// ReviewLabel marks an active task whose pull request is open: the work is pushed and waits for review and merge.
+// ReviewLabel shows humans browsing aven which active tasks are in review. vteam adds and removes it, and the merge
+// ensurer restores it when it goes missing, but InReview does not depend on it.
 const ReviewLabel = "review"
 
-// InReview reports whether t is waiting on its pull request rather than being worked on.
+// InReview reports whether t is waiting on its pull request rather than being worked on: it is active, has a PR, and
+// no run or interactive session claims it.
 func InReview(t model.Task) bool {
-	return t.Status == model.StatusActive && t.Metadata[model.MetaPRURL] != "" && slices.Contains(t.Labels, ReviewLabel)
+	return t.Status == model.StatusActive && t.Metadata[model.MetaPRURL] != "" && t.Metadata[model.MetaClaimedBy] == ""
+}
+
+func HasReviewLabel(t model.Task) bool {
+	return slices.Contains(t.Labels, ReviewLabel)
 }
 
 var labelSeparators = regexp.MustCompile(`[^a-z0-9]+`)

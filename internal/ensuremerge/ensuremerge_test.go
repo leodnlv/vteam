@@ -101,17 +101,55 @@ func refs(ts []model.Task) []string {
 }
 
 func TestSweep(t *testing.T) {
-	t.Run("only looks at active tasks with a PR and the review label", func(t *testing.T) {
+	t.Run("only looks at active tasks with a PR and no claim", func(t *testing.T) {
 		worked := reviewTask("C", map[string]string{"pr-url": prURL, "claimed-by": "run-1"})
 		worked.Labels = []string{"vteam"}
 		merged := reviewTask("D", map[string]string{"pr-url": prURL, "merged": "true"})
 		merged.Status = "done"
-		h := newHarness(pr(nil), reviewTask("A", map[string]string{"pr-url": prURL}), reviewTask("B", nil), worked, merged)
+		unlabelled := reviewTask("E", map[string]string{"pr-url": prURL})
+		unlabelled.Labels = []string{"vteam"}
+		h := newHarness(pr(nil), reviewTask("A", map[string]string{"pr-url": prURL}), reviewTask("B", nil), worked, merged, unlabelled)
 		res := h.sweep(t)
-		if diff := cmp.Diff([]string{prURL}, h.platform.lookups); diff != "" {
+		if diff := cmp.Diff([]string{prURL, prURL}, h.platform.lookups); diff != "" {
 			t.Error(diff)
 		}
-		if diff := cmp.Diff([]string{"A"}, refs(res.Waiting)); diff != "" {
+		if diff := cmp.Diff([]string{"A", "E"}, refs(res.Waiting)); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("restores the review label a human removed from a waiting task", func(t *testing.T) {
+		task := reviewTask("A", map[string]string{"pr-url": prURL})
+		task.Labels = []string{"vteam"}
+		h := newHarness(pr(nil), task)
+		h.sweep(t)
+		want := []taskstest.UpdateCall{{Ref: "A", Update: tasks.Update{AddLabels: []string{"review"}}}}
+		if diff := cmp.Diff(want, h.tasks.Updates()); diff != "" {
+			t.Error(diff)
+		}
+		if !strings.Contains(h.out.String(), `action    none, waiting · restored the "review" label`) {
+			t.Errorf("output:\n%s", h.out.String())
+		}
+	})
+
+	t.Run("still waits when the review label cannot be restored", func(t *testing.T) {
+		task := reviewTask("A", map[string]string{"pr-url": prURL})
+		task.Labels = []string{"vteam"}
+		h := newHarness(pr(nil), task)
+		h.tasks.FailUpdate = func(string, tasks.Update) error { return errors.New("db locked") }
+		res := h.sweep(t)
+		if len(res.Waiting) != 1 || len(res.Failed) != 0 || !strings.Contains(h.out.String(), `failed to restore the "review" label: db locked`) {
+			t.Errorf("result %+v output:\n%s", res, h.out.String())
+		}
+	})
+
+	t.Run("does not remove a review label the task no longer has", func(t *testing.T) {
+		task := reviewTask("A", map[string]string{"pr-url": prURL})
+		task.Labels = []string{"vteam"}
+		h := newHarness(pr(func(p *model.PullRequestInfo) { p.State = "merged" }), task)
+		h.sweep(t)
+		want := []taskstest.UpdateCall{{Ref: "A", Update: tasks.Update{Status: "done", Metadata: map[string]string{"merged": "true"}}}}
+		if diff := cmp.Diff(want, h.tasks.Updates()); diff != "" {
 			t.Error(diff)
 		}
 	})

@@ -121,7 +121,8 @@ func TestInReview(t *testing.T) {
 		want bool
 	}{
 		{"active with a PR and the label", model.Task{Status: model.StatusActive, Metadata: pr, Labels: review}, true},
-		{"active without the label", model.Task{Status: model.StatusActive, Metadata: pr, Labels: []string{"vteam"}}, false},
+		{"active with a PR, without the label", model.Task{Status: model.StatusActive, Metadata: pr, Labels: []string{"vteam"}}, true},
+		{"claimed by a run", model.Task{Status: model.StatusActive, Metadata: map[string]string{"pr-url": "https://example.com/pr/1", "claimed-by": "run-1"}, Labels: review}, false},
 		{"active without a PR", model.Task{Status: model.StatusActive, Labels: review}, false},
 		{"todo with a stale label", model.Task{Status: model.StatusTodo, Metadata: pr, Labels: review}, false},
 	} {

@@ -7,7 +7,7 @@ description: Move tasks in review to done, canceled, or back to todo by checking
 vteam ensure-merge
 ```
 
-Once the coder opens a PR, its task is [in review](/concepts/task-lifecycle/#in-review): `active` with the `review` label. An agent that opens a PR without a task (like the test writer) gets a task in review recording the PR, so every vteam PR is tracked. The merge ensurer checks every task in review and removes the `review` label whenever it moves one. It does not run Claude:
+Once the coder opens a PR, its task is [in review](/concepts/task-lifecycle/#in-review): `active`, with a `pr-url` and no claim. An agent that opens a PR without a task (like the test writer) gets a task in review recording the PR, so every vteam PR is tracked. The merge ensurer checks every task in review and removes the `review` label whenever it moves one. It does not run Claude:
 
 | PR state | What happens |
 | --- | --- |
@@ -15,7 +15,7 @@ Once the coder opens a PR, its task is [in review](/concepts/task-lifecycle/#in-
 | closed without merging | Sets the task to `canceled` with a note. Canceled tasks stay in the dedup list, so the finding is not reported again |
 | open, with the `mergeEnsurer.label` label | Removes the label, moves the task to `todo`, clears `retry-count`, and adds a note. The coder then [follows up on the PR](/guides/review-follow-ups/) |
 | open, conflicting with its base branch | Moves the task to `todo` with a note. The coder [merges the base branch and resolves the conflicts](/guides/review-follow-ups/) |
-| open, otherwise | Nothing, the task stays in review. Review comments alone never reopen a task; only the label you add does |
+| open, otherwise | Nothing, the task stays in review. Review comments alone never reopen a task; only the label you add does. If the task lost its `review` label, the ensurer adds it back |
 
 The label is removed before the task is reopened. If that removal fails, the task stays in review and the next run tries again. Removing it first means a label left behind can never reopen the task over and over. While GitHub or GitLab is still working out whether a PR is mergeable, conflicts are skipped until a later run.
 

@@ -451,7 +451,7 @@ func (r *runner) claimTask() (*model.Task, error) {
 		claim = tasks.SessionClaimMetadata(r.runID, r.Host)
 	}
 	u := tasks.Update{Status: model.StatusActive, Metadata: claim}
-	if slices.Contains(task.Labels, tasks.ReviewLabel) {
+	if tasks.HasReviewLabel(task) {
 		u.RemoveLabels = []string{tasks.ReviewLabel}
 	}
 	if err := r.Tasks.Update(r.ctx, task.Ref, u); err != nil {

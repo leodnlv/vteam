@@ -31,7 +31,9 @@ An `input: "task"` agent that never opens a PR (no `worktree`, or `readOnly`) se
 
 ## In review
 
-aven has a fixed set of statuses, so vteam marks its own review stage with a label: a task **in review** is `active`, carries the `review` label, and has a `pr-url`. Its work is pushed and its PR waits for review and merge; no run holds it, and `vteam status` lists it under Awaiting merge. To see these tasks in aven, run `aven list --label review --status active`.
+aven has a fixed set of statuses, so vteam has its own review stage: a task **in review** is `active`, has a `pr-url`, and no run or interactive session claims it. Its work is pushed and its PR waits for review and merge, and `vteam status` lists it under Awaiting merge.
+
+vteam also gives these tasks the `review` label, so you can see them in aven with `aven list --label review --status active`. The label is only a marker: removing it by hand does not take the task out of review, and the merge ensurer puts it back. To take a task out of review, change its status.
 
 The [merge ensurer](/reference/commands/ensure-merge/) watches tasks in review: it sets a task to `done` once its PR merged, cancels it when the PR was closed, and moves it back to `todo` when you label its PR for changes or it conflicts with its base branch. The coder then [follows up on the PR](/guides/review-follow-ups/) and puts the task back in review.
 
