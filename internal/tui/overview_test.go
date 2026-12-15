@@ -17,20 +17,25 @@ import (
 func boardTask(project, ref, title string, stage status.Stage, age time.Duration) status.BoardTask {
 	return status.BoardTask{
 		Project: project, Stage: stage, Created: fixedNow.Add(-age), MaxRetries: 3, Ready: true, Routed: true,
-		Task: model.Task{Ref: ref, Title: title, Severity: model.SeverityMedium, Metadata: map[string]string{"found-by": "improver"}},
+		Task: model.Task{Ref: ref, Title: title, Status: model.StatusTodo, Severity: model.SeverityMedium, Metadata: map[string]string{"found-by": "improver"}},
 	}
 }
 
+func needing(t status.BoardTask, need status.Need, st model.TaskStatus) status.BoardTask {
+	t.Need, t.Status = need, st
+	return t
+}
+
 func testBoard() status.Board {
-	stuck := boardTask("app", "APP-4", "Tried too often", status.StageTodo, time.Hour)
+	stuck := needing(boardTask("app", "APP-4", "Tried too often", status.StageNeedsYou, time.Hour), status.NeedStuck, model.StatusTodo)
 	stuck.RetryCount = 3
-	active := boardTask("app", "APP-5", "Being fixed", status.StageActive, time.Hour)
+	active := needing(boardTask("app", "APP-5", "Being fixed", status.StageWorking, time.Hour), status.NeedNone, model.StatusActive)
 	active.ClaimedBy = "coder"
-	review := boardTask("blog", "BLOG-2", "Waiting for review", status.StagePROpen, 50*time.Hour)
+	review := needing(boardTask("blog", "BLOG-2", "Waiting for review", status.StageNeedsYou, 50*time.Hour), status.NeedReview, model.StatusActive)
 	review.PROpened = fixedNow.Add(-30 * time.Hour)
 	review.Metadata["pr-url"] = "https://github.com/o/blog/pull/12"
-	merged := boardTask("app", "APP-9", "Shipped", status.StageClosed, 90*time.Hour)
-	merged.Outcome = "merged"
+	merged := needing(boardTask("app", "APP-9", "Shipped", status.StageDone, 90*time.Hour), status.NeedNone, model.StatusDone)
+	merged.Outcome, merged.Closed = "merged", fixedNow.Add(-3*time.Hour)
 	paint := func(s string) string { return s }
 	return status.Board{
 		SchedulerRunning: true,
@@ -45,9 +50,9 @@ func testBoard() status.Board {
 			{Project: "blog", Name: "merge-ensurer", Role: status.RoleEnsurer},
 		},
 		Tasks: []status.BoardTask{
-			boardTask("app", "APP-1", "Fresh finding", status.StageInbox, time.Hour),
-			boardTask("blog", "BLOG-1", "Old finding", status.StageInbox, 30*time.Hour),
-			boardTask("app", "APP-3", "Ready to go", status.StageTodo, 2*time.Hour),
+			needing(boardTask("app", "APP-1", "Fresh finding", status.StageNeedsYou, time.Hour), status.NeedTriage, model.StatusInbox),
+			needing(boardTask("blog", "BLOG-1", "Old finding", status.StageNeedsYou, 30*time.Hour), status.NeedTriage, model.StatusInbox),
+			boardTask("app", "APP-3", "Ready to go", status.StageQueued, 2*time.Hour),
 			stuck, active, review, merged,
 		},
 	}
@@ -71,11 +76,14 @@ func TestOverviewDrawsProjectsAndThePipeline(t *testing.T) {
 	if os.Getenv("VTEAM_SHOW_OVERVIEW") != "" {
 		t.Log("\n" + view)
 	}
+	if strings.Contains(view, "improver") {
+		t.Errorf("the pipeline lists agents:\n%s", view)
+	}
 	for _, want := range []string{
 		"Projects (2)", "▌app   ~/src/app", "Pipeline",
-		"Inbox 2", "Todo 2", "Active 1", "PR open 1", "Closed 1",
-		"! 1 older than 24h", "• 1 pickable now", "✗ 1 at max retries", "● 1 headless", "● ▌coder APP-5",
-		"◷ review in 14m", "✓ 1 merged", "▌improver", "Running", "h/l stage",
+		"Needs you 4", "Queued 1", "Working 1", "Done 1",
+		"! 2 to triage (1 over 24h)", "! 1 to review (1 over 24h)", "✗ 1 stuck", "• 1 pickable now", "● 1 headless",
+		"● ▌coder APP-5", "◷ review in 14m", "last 7d", "✓ 1 merged", "Running", "h/l stage",
 	} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q in:\n%s", want, view)
@@ -86,17 +94,23 @@ func TestOverviewDrawsProjectsAndThePipeline(t *testing.T) {
 func TestOverviewStageDialogListsTheFocusedStage(t *testing.T) {
 	m := press(t, boardModel(t, 160, 40), "l", "enter")
 	view := screen(m)
-	for _, want := range []string{"Todo  2 tasks", "APP-3 [medium] Ready to go", "max retries (3/3)"} {
+	for _, want := range []string{"Queued  1 tasks", "APP-3 [medium] Ready to go"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("missing %q in:\n%s", want, view)
 		}
 	}
 	if strings.Contains(view, "Fresh finding") {
-		t.Errorf("the Todo dialog lists an inbox task:\n%s", view)
+		t.Errorf("the Queued dialog lists an inbox task:\n%s", view)
 	}
 	m = press(t, m, "l")
-	if view := screen(m); !strings.Contains(view, "Active  1 tasks") || !strings.Contains(view, "● coder") {
-		t.Errorf("l in the dialog should switch to Active:\n%s", view)
+	if view := screen(m); !strings.Contains(view, "Working  1 tasks") || !strings.Contains(view, "● coder") {
+		t.Errorf("l in the dialog should switch to Working:\n%s", view)
+	}
+	view = screen(press(t, m, "l", "l"))
+	for _, want := range []string{"Needs you  4 tasks", "To triage (2)", "To review (1)", "Stuck (1)", "max retries (3/3)", "PR open 1d"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("missing %q in the Needs you dialog:\n%s", want, view)
+		}
 	}
 	if m = press(t, m, "esc"); m.dialog.kind != dialogNone {
 		t.Error("esc should close the dialog")
@@ -129,7 +143,7 @@ func TestOverviewScopeShowsOneProject(t *testing.T) {
 		t.Fatalf("scope = %q, want app", m.overview.scope)
 	}
 	view := screen(m)
-	if !strings.Contains(view, "Pipeline · app") || !strings.Contains(view, "Inbox 1") || strings.Contains(view, "reviewer") {
+	if !strings.Contains(view, "Pipeline · app") || !strings.Contains(view, "Needs you 2") || strings.Contains(view, "review in") {
 		t.Errorf("scoped view:\n%s", view)
 	}
 	if strings.Contains(view, "nothing running") || !strings.Contains(view, "Awaiting merge (0)") {

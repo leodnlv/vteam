@@ -31,7 +31,14 @@ A sidebar of your agents (plus the merge ensurer) with a live/idle marker and de
 
 The [`vteam status --all`](/reference/commands/status/#--all) view of every registered project, refreshed every 30 seconds (`ctrl+r` refreshes now). A refresh starts only after the previous one finishes, so large aven projects refresh less often instead of piling up work. If a refresh fails, the last good view stays and the error appears in the footer.
 
-It opens with the **Projects** list, then the **Pipeline**: five panes, Inbox → Todo → Active → PR open → Closed, each titled with its task count and showing what is in it right now (tasks older than 24h, pickable, retried, at max retries, unroutable, headless or interactive claims, dead claims, the next review and merge-ensurer sweep). The yellow arrows into Todo and Closed are the steps a human takes: triage and merging. Every agent sits above the stages it acts on (finders over Inbox, `input: "task"` agents over Todo and Active, PR authors, reviewers, and fixers over PR open, the merge ensurer over Closed) with `●` running, `◆` in an interactive session, `◷` on cron with its next run (yellow "paused" without a scheduler), or `·` manual; agents that do not act on the focused stage are dimmed. Running agents and claimed tasks show at the bottom of their pane. The PR stage uses local data only (a `done` task with an unmerged `pr-url`), so PRs without a task and review states do not appear.
+It opens with the **Projects** list, then the **Pipeline**: four panes, each titled with its task count.
+
+- **Needs you**: what waits on a human. Inbox tasks to triage, PRs to review, and stuck tasks (at max retries, matching no agent's `taskFilter`, or active with a dead or missing claim). Triage and review counts turn yellow when some are older than 24h.
+- **Queued**: todo tasks an agent will pick (pickable now, PR follow-ups, retried, not ready yet), and when the next pick is due.
+- **Working**: tasks a run or an interactive session is working on.
+- **Done**: tasks merged, done without a PR, whose PR was closed, or rejected within the window (7d, `t` for 24h), by their last recorded activity.
+
+The yellow arrow into Queued is triage, the step a human takes. The board shows tasks, not agents: Working lists the claimed tasks with the agent on each (`●` headless, `◆` interactive), and `◷` lines give the next cron run of the reviewers, `input: "task"` agents, and merge ensurer (yellow "paused" without a scheduler). The Agents tab shows every agent's state. `⏎` lists the focused stage's tasks, grouped by need in Needs you and by outcome in Done. PRs come from local data only (an `active` task with a `pr-url` and no claim), so PRs without a task and review states do not appear.
 
 - `h` / `l` (or `←` / `→`, `tab` / `shift+tab`) move the focus between stages.
 - `⏎` lists the focused stage's tasks, most severe first (open PRs oldest first, closed tasks grouped by merged, PR closed, rejected), each with who found it, its claim, whether it is an agent's next pick, retries, and its PR. `j` / `k` move, `h` / `l` switch stage, `esc` closes.

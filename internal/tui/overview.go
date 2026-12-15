@@ -20,27 +20,15 @@ import (
 const (
 	arrowWidth        = 2
 	minStageWidth     = 14
-	agentCellWidth    = 22
 	stageDialogWidth  = 120
 	stageDialogChrome = 8
 	staleAfter        = 24 * time.Hour
 )
 
-// agentGroups place each role's agents above the stages they act on, spanning span stages from first.
-var agentGroups = []struct {
-	first, span int
-	roles       []status.Role
-}{
-	{0, 1, []status.Role{status.RoleFinder, status.RoleOther}},
-	{1, 2, []status.Role{status.RoleBuilder}},
-	{3, 1, []status.Role{status.RoleAuthor, status.RoleReviewer, status.RoleFixer}},
-	{4, 1, []status.Role{status.RoleEnsurer}},
-}
-
 const allProjects = "All projects"
 
-// gates are the stages a human moves tasks into: triage to todo, and merging (or closing) a PR.
-var gates = []status.Stage{status.StageTodo, status.StageClosed}
+// gate is the stage a human moves tasks into: triage queues an inbox task.
+const gate = status.StageQueued
 
 func (m Model) hasBoard() bool { return len(m.overview.board.Projects) > 0 }
 
@@ -154,7 +142,6 @@ func (m Model) pipelineLines(width int) []string {
 	}
 	lines := []string{section(title, width)}
 	bw := m.stageWidth(width)
-	lines = append(lines, m.agentRows(bw)...)
 
 	views := m.stageViews()
 	inner := 0
@@ -187,7 +174,7 @@ func (m Model) pipelineLines(width int) []string {
 			switch {
 			case y != height/2:
 				b.WriteString(spaces(arrowWidth))
-			case slices.Contains(gates, status.Stages[i+1]):
+			case status.Stages[i+1] == gate:
 				b.WriteString(styleWarn.Render("─▶"))
 			default:
 				b.WriteString(styleRule.Render("─▶"))
@@ -196,73 +183,6 @@ func (m Model) pipelineLines(width int) []string {
 		lines = append(lines, b.String())
 	}
 	return lines
-}
-
-// agentRows lists the agents above the stages they act on, dimming those that do not act on the focused stage.
-func (m Model) agentRows(bw int) []string {
-	agents := m.scopedAgents()
-	blocks := make([][]string, len(agentGroups))
-	widths := make([]int, len(agentGroups))
-	rows := 0
-	for g, group := range agentGroups {
-		width := group.span*bw + (group.span-1)*arrowWidth
-		widths[g] = width
-		inner := width - 2
-		cols := max(1, (inner+arrowWidth)/agentCellWidth)
-		cell := (inner - arrowWidth*(cols-1)) / cols
-		var members []status.BoardAgent
-		for _, a := range agents {
-			if slices.Contains(group.roles, a.Role) {
-				members = append(members, a)
-			}
-		}
-		for i := 0; i < len(members); i += cols {
-			var cells []string
-			for _, a := range members[i:min(i+cols, len(members))] {
-				cells = append(cells, m.agentCell(a, cell))
-			}
-			blocks[g] = append(blocks[g], " "+fit(strings.Join(cells, spaces(arrowWidth)), inner)+" ")
-		}
-		rows = max(rows, len(blocks[g]))
-	}
-	lines := make([]string, rows)
-	for y := range rows {
-		parts := make([]string, len(blocks))
-		for g, block := range blocks {
-			parts[g] = spaces(widths[g])
-			if y < len(block) {
-				parts[g] = block[y]
-			}
-		}
-		lines[y] = " " + strings.Join(parts, spaces(arrowWidth))
-	}
-	return lines
-}
-
-func (m Model) agentCell(a status.BoardAgent, width int) string {
-	now := m.deps.Now()
-	glyph, right, name := styleMuted.Render("·"), styleMuted.Render("manual"), lipgloss.NewStyle()
-	switch a.State {
-	case status.AgentRunning:
-		glyph, right, name = styleLive.Render("●"), styleMuted.Render(log.FormatAge(now.Sub(a.Since))), styleBold
-	case status.AgentInteractive:
-		glyph, right, name = styleMarker.Render("◆"), styleMuted.Render(log.FormatAge(now.Sub(a.Since))), styleBold
-	case status.AgentCron:
-		glyph, right, name = styleCron.Render("◷"), styleMuted.Render(log.FormatAge(a.Next.Sub(now))), lipgloss.NewStyle()
-		if !m.overview.board.SchedulerRunning {
-			glyph, right = styleWarn.Render("◷"), styleWarn.Render("paused")
-		}
-	}
-	left := glyph + " " + m.tick(a.Project)
-	room := width - lipgloss.Width(left) - lipgloss.Width(right) - 1
-	if room < 4 {
-		right, room = "", width-lipgloss.Width(left)
-	}
-	cell := spread(left+name.Render(log.Truncate(a.Name, room)), right, width)
-	if !a.Role.ActsOn(m.overview.focus) {
-		return styleOff.Render(xansi.Strip(fit(cell, width)))
-	}
-	return fit(cell, width)
 }
 
 type stageView struct {
@@ -319,46 +239,53 @@ func (m Model) stageViews() []stageView {
 		}
 		return line
 	}
+	stale := func(at time.Time) bool { return !at.IsZero() && now.Sub(at) > staleAfter }
 	for i, s := range status.Stages {
 		ts := m.stageTasks(s)
 		v := &views[i]
 		v.count = len(ts)
 		switch s {
-		case status.StageInbox:
-			stale := countTasks(ts, func(t status.BoardTask) bool { return now.Sub(t.Created) > staleAfter })
-			switch {
-			case len(ts) == 0:
-				add(v, quiet("nothing to triage"))
-			case stale > 0:
-				add(v, countItem(styleWarn.Render("!"), styleWarn.Render, stale, "older than 24h"))
-			default:
-				add(v, quiet("all fresh"))
-			}
-			for _, a := range agents {
-				if a.State == status.AgentRunning && (a.Role == status.RoleFinder || a.Role == status.RoleOther) {
-					v.live = append(v.live, m.liveLine(a.Project, a.Name, "scanning"))
+		case status.StageNeedsYou:
+			waiting := func(need status.Need, at func(status.BoardTask) time.Time, label string) {
+				of := slices.DeleteFunc(slices.Clone(ts), func(t status.BoardTask) bool { return t.Need != need })
+				old := countTasks(of, func(t status.BoardTask) bool { return stale(at(t)) })
+				switch {
+				case len(of) == 0:
+				case old > 0:
+					add(v, countItem(styleWarn.Render("!"), plain, len(of), fmt.Sprintf("%s (%d over 24h)", label, old)))
+				default:
+					add(v, countItem(styleInfo.Render("•"), plain, len(of), label))
 				}
 			}
-		case status.StageTodo:
-			pickable := countTasks(ts, status.BoardTask.Pickable)
-			add(v, countItem(styleInfo.Render("•"), plain, pickable, "pickable now"))
+			waiting(status.NeedTriage, func(t status.BoardTask) time.Time { return t.Created }, "to triage")
+			waiting(status.NeedReview, func(t status.BoardTask) time.Time { return t.PROpened }, "to review")
+			stuck := countTasks(ts, func(t status.BoardTask) bool { return t.Need == status.NeedStuck })
+			add(v, when(stuck, countItem(styleFail.Render("✗"), styleFail.Render, stuck, "stuck")))
+			if len(ts) == 0 {
+				add(v, quiet("nothing waiting on you"))
+			}
+			add(v, m.nextFire(agents, status.RoleReviewer, "review", "reviews paused"))
+		case status.StageQueued:
+			if len(ts) == 0 {
+				add(v, quiet("queue empty"))
+			} else {
+				add(v, countItem(styleInfo.Render("•"), plain, countTasks(ts, status.BoardTask.Pickable), "pickable now"))
+			}
 			followUps := countTasks(ts, func(t status.BoardTask) bool { return t.Metadata[model.MetaPRURL] != "" })
 			add(v, when(followUps, countItem(styleInfo.Render("•"), plain, followUps, "PR follow-ups")))
-			retried := countTasks(ts, func(t status.BoardTask) bool { return t.RetryCount > 0 && !t.Exhausted() })
+			retried := countTasks(ts, func(t status.BoardTask) bool { return t.RetryCount > 0 })
 			add(v, when(retried, countItem(styleInfo.Render("•"), plain, retried, "retried before")))
 			blocked := countTasks(ts, func(t status.BoardTask) bool { return !t.Ready })
 			add(v, when(blocked, countItem(styleInfo.Render("•"), plain, blocked, "not ready yet")))
-			exhausted := countTasks(ts, status.BoardTask.Exhausted)
-			add(v, when(exhausted, countItem(styleFail.Render("✗"), styleFail.Render, exhausted, "at max retries")))
-			unroutable := countTasks(ts, func(t status.BoardTask) bool { return !t.Routed })
-			add(v, when(unroutable, countItem(styleFail.Render("✗"), styleFail.Render, unroutable, "unroutable")))
-		case status.StageActive:
-			add(v, countItem(styleLive.Render("●"), plain, countTasks(ts, func(t status.BoardTask) bool { return t.ClaimedBy != "" && !t.Interactive }), "headless"))
-			add(v, countItem(styleMarker.Render("◆"), plain, countTasks(ts, func(t status.BoardTask) bool { return t.Interactive }), "interactive"))
-			dead := countTasks(ts, func(t status.BoardTask) bool { return t.Dead })
-			add(v, when(dead, countItem(styleFail.Render("✗"), styleFail.Render, dead, "pid dead")))
-			unclaimed := countTasks(ts, func(t status.BoardTask) bool { return t.Unclaimed })
-			add(v, when(unclaimed, countItem(styleWarn.Render("!"), styleWarn.Render, unclaimed, "unclaimed")))
+			add(v, m.nextFire(agents, status.RoleBuilder, "pick", "picks paused"))
+		case status.StageWorking:
+			headless := countTasks(ts, func(t status.BoardTask) bool { return !t.Interactive })
+			add(v, when(headless, countItem(styleLive.Render("●"), plain, headless, "headless")))
+			interactive := countTasks(ts, func(t status.BoardTask) bool { return t.Interactive })
+			add(v, when(interactive, countItem(styleMarker.Render("◆"), plain, interactive, "interactive")))
+			if len(ts) == 0 {
+				add(v, quiet("nothing in progress"))
+			}
 			for _, t := range ts {
 				switch {
 				case t.Interactive:
@@ -367,29 +294,14 @@ func (m Model) stageViews() []stageView {
 					v.live = append(v.live, m.liveLine(t.Project, t.ClaimedBy, t.Ref))
 				}
 			}
-		case status.StagePROpen:
-			stale := countTasks(ts, func(t status.BoardTask) bool { return !t.PROpened.IsZero() && now.Sub(t.PROpened) > staleAfter })
-			switch {
-			case len(ts) == 0:
-				add(v, quiet("no open PRs"))
-			case stale > 0:
-				add(v, countItem(styleWarn.Render("!"), styleWarn.Render, stale, "open over 24h"))
-			default:
-				add(v, quiet("all under 24h"))
-			}
-			add(v, m.nextFire(agents, status.RoleReviewer, "review", "reviews paused"))
-			add(v, m.nextFire(agents, status.RoleEnsurer, "sweep", "sweeps paused"))
-			for _, a := range agents {
-				if a.State == status.AgentRunning && a.Role.ActsOn(status.StagePROpen) {
-					v.live = append(v.live, m.liveLine(a.Project, a.Name, ""))
-				}
-			}
-		case status.StageClosed:
+		case status.StageDone:
 			outcome := func(o string) int { return countTasks(ts, func(t status.BoardTask) bool { return t.Outcome == o }) }
-			add(v, countItem(styleOK.Render("✓"), plain, outcome("merged"), "merged"))
-			add(v, countItem(styleInfo.Render("•"), plain, outcome("PR closed"), "PR closed"))
-			add(v, countItem(styleInfo.Render("•"), plain, outcome("rejected"), "rejected"))
-			add(v, when(outcome("done"), countItem(styleInfo.Render("•"), plain, outcome("done"), "done without PR")))
+			add(v, quiet("last "+status.WindowLabel(m.overview.window)))
+			add(v, when(outcome("merged"), countItem(styleOK.Render("✓"), plain, outcome("merged"), "merged")))
+			add(v, when(outcome("done"), countItem(styleOK.Render("✓"), plain, outcome("done"), "done without PR")))
+			add(v, when(outcome("PR closed"), countItem(styleInfo.Render("•"), plain, outcome("PR closed"), "PR closed")))
+			add(v, when(outcome("rejected"), countItem(styleInfo.Render("•"), plain, outcome("rejected"), "rejected")))
+			add(v, m.nextFire(agents, status.RoleEnsurer, "sweep", "sweeps paused"))
 		}
 	}
 	return views
@@ -468,12 +380,32 @@ type stageEntry struct {
 func (m Model) stageEntries() []stageEntry {
 	ts := m.stageTasks(m.overview.focus)
 	slices.SortStableFunc(ts, func(a, b status.BoardTask) int {
-		if m.overview.focus == status.StagePROpen {
+		switch {
+		case a.Need == status.NeedReview && b.Need == status.NeedReview:
 			return a.PROpened.Compare(b.PROpened)
+		case a.Stage == status.StageDone:
+			return b.Closed.Compare(a.Closed)
 		}
 		return cmp.Or(a.Severity.Priority()-b.Severity.Priority(), a.Created.Compare(b.Created))
 	})
-	if m.overview.focus != status.StageClosed {
+	type group struct {
+		title string
+		keep  func(status.BoardTask) bool
+	}
+	var groups []group
+	switch m.overview.focus {
+	case status.StageNeedsYou:
+		for _, g := range []struct {
+			need  status.Need
+			title string
+		}{{status.NeedTriage, "To triage"}, {status.NeedReview, "To review"}, {status.NeedStuck, "Stuck"}} {
+			groups = append(groups, group{g.title, func(t status.BoardTask) bool { return t.Need == g.need }})
+		}
+	case status.StageDone:
+		for _, g := range []struct{ outcome, title string }{{"merged", "Merged"}, {"done", "Done without PR"}, {"PR closed", "PR closed"}, {"rejected", "Rejected"}} {
+			groups = append(groups, group{g.title, func(t status.BoardTask) bool { return t.Outcome == g.outcome }})
+		}
+	default:
 		entries := make([]stageEntry, len(ts))
 		for i, t := range ts {
 			entries[i] = stageEntry{lines: m.taskEntry(t)}
@@ -481,15 +413,15 @@ func (m Model) stageEntries() []stageEntry {
 		return entries
 	}
 	var entries []stageEntry
-	for _, group := range []struct{ outcome, title string }{{"merged", "Merged"}, {"PR closed", "PR closed"}, {"rejected", "Rejected"}, {"done", "Done without PR"}} {
+	for _, g := range groups {
 		var items []stageEntry
 		for _, t := range ts {
-			if t.Outcome == group.outcome {
+			if g.keep(t) {
 				items = append(items, stageEntry{lines: m.taskEntry(t)})
 			}
 		}
 		if len(items) > 0 {
-			entries = append(entries, stageEntry{heading: fmt.Sprintf("%s (%d)", group.title, len(items))})
+			entries = append(entries, stageEntry{heading: fmt.Sprintf("%s (%d)", g.title, len(items))})
 			entries = append(entries, items...)
 		}
 	}
@@ -512,12 +444,20 @@ func (m Model) taskEntry(t status.BoardTask) []string {
 		label, parts = "added", []string{"by hand"}
 	}
 	pr := prNumber(t.Metadata[model.MetaPRURL])
-	switch t.Stage {
-	case status.StageInbox:
+	queued := t.Status == model.StatusTodo
+	switch {
+	case t.Need == status.NeedTriage:
 		if now.Sub(t.Created) > staleAfter {
 			glyph = styleWarn.Render("!")
 		}
-	case status.StageTodo:
+	case t.Need == status.NeedReview:
+		if !t.PROpened.IsZero() {
+			if now.Sub(t.PROpened) > staleAfter {
+				glyph = styleWarn.Render("!")
+			}
+			parts = append(parts, "PR open "+log.FormatAge(now.Sub(t.PROpened)))
+		}
+	case queued:
 		for _, a := range t.NextPickOf {
 			parts = append(parts, styleInfo.Render("next pick of "+a))
 		}
@@ -538,34 +478,25 @@ func (m Model) taskEntry(t status.BoardTask) []string {
 		if pr != "" {
 			parts = append(parts, styleMuted.Render("PR follow-up ("+pr+")"))
 		}
-	case status.StageActive:
-		switch {
-		case t.Interactive:
-			glyph = styleMarker.Render("◆")
-			parts = append(parts, styleMarker.Render("◆ "+orText(t.ClaimedBy, "session")+" (interactive)"))
-		case t.ClaimedBy != "":
-			glyph = styleLive.Render("●")
-			parts = append(parts, styleLive.Render("● "+t.ClaimedBy))
-		case t.Dead:
-			glyph = styleFail.Render("✗")
-			parts = append(parts, styleFail.Render(fmt.Sprintf("pid %d dead", t.DeadPID))+" "+styleMuted.Render("(run 'vteam clean')"))
-		case t.Unclaimed:
-			glyph = styleWarn.Render("!")
-			parts = append(parts, styleWarn.Render("active without a vteam claim"))
-		}
-	case status.StagePROpen:
-		if !t.PROpened.IsZero() {
-			if now.Sub(t.PROpened) > staleAfter {
-				glyph = styleWarn.Render("!")
-			}
-			parts = append(parts, "PR open "+log.FormatAge(now.Sub(t.PROpened)))
-		}
-	case status.StageClosed:
-		if t.Outcome == "merged" {
+	case t.Interactive:
+		glyph = styleMarker.Render("◆")
+		parts = append(parts, styleMarker.Render("◆ "+orText(t.ClaimedBy, "session")+" (interactive)"))
+	case t.ClaimedBy != "":
+		glyph = styleLive.Render("●")
+		parts = append(parts, styleLive.Render("● "+t.ClaimedBy))
+	case t.Dead:
+		glyph = styleFail.Render("✗")
+		parts = append(parts, styleFail.Render(fmt.Sprintf("pid %d dead", t.DeadPID))+" "+styleMuted.Render("(run 'vteam clean')"))
+	case t.Unclaimed:
+		glyph = styleWarn.Render("!")
+		parts = append(parts, styleWarn.Render("active without a vteam claim"))
+	case t.Stage == status.StageDone:
+		if t.Outcome == "merged" || t.Outcome == "done" {
 			glyph = styleOK.Render("✓")
 		}
+		parts = append(parts, styleMuted.Render(t.Outcome+" "+log.FormatAge(now.Sub(t.Closed))+" ago"))
 	}
-	if pr != "" && t.Stage != status.StageTodo {
+	if pr != "" && !queued {
 		parts = append(parts, styleMuted.Render(pr))
 	}
 	tag := ""

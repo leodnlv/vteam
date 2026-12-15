@@ -18,18 +18,33 @@ import (
 type Stage int
 
 const (
-	StageInbox Stage = iota
-	StageTodo
-	StageActive
-	StagePROpen
-	StageClosed
+	// StageNeedsYou holds tasks waiting on a human: inbox tasks to triage, PRs to review, and stuck tasks.
+	StageNeedsYou Stage = iota
+	// StageQueued holds todo tasks an agent will pick.
+	StageQueued
+	// StageWorking holds active tasks a run or an interactive session works on.
+	StageWorking
+	// StageDone holds tasks closed within the Overview's window: merged, PR closed, rejected, or done without a PR.
+	StageDone
 )
 
-var Stages = []Stage{StageInbox, StageTodo, StageActive, StagePROpen, StageClosed}
+var Stages = []Stage{StageNeedsYou, StageQueued, StageWorking, StageDone}
 
 func (s Stage) String() string {
-	return [...]string{"Inbox", "Todo", "Active", "PR open", "Closed"}[s]
+	return [...]string{"Needs you", "Queued", "Working", "Done"}[s]
 }
+
+// Need is why a task in StageNeedsYou waits on a human.
+type Need int
+
+const (
+	NeedNone Need = iota
+	NeedTriage
+	NeedReview
+	// NeedStuck is a todo task no agent will pick (max retries, no matching taskFilter) or an active task whose
+	// claim is dead or missing.
+	NeedStuck
+)
 
 // Role is how an agent's agent.json shape moves tasks through the pipeline.
 type Role int
@@ -54,18 +69,6 @@ const (
 func (r Role) String() string {
 	return [...]string{"finder", "builder", "author", "reviewer", "fixer", "ensurer", "other"}[r]
 }
-
-var roleStages = map[Role][]Stage{
-	RoleFinder:   {StageInbox},
-	RoleBuilder:  {StageTodo, StageActive},
-	RoleAuthor:   {StagePROpen},
-	RoleReviewer: {StagePROpen},
-	RoleFixer:    {StagePROpen},
-	RoleEnsurer:  {StageTodo, StagePROpen, StageClosed},
-}
-
-// ActsOn reports whether agents of r move tasks into or out of s.
-func (r Role) ActsOn(s Stage) bool { return slices.Contains(roleStages[r], s) }
 
 func roleOf(a *config.Agent) Role {
 	switch {
@@ -108,11 +111,14 @@ type BoardTask struct {
 	Project string
 	model.Task
 	Stage Stage
-	// Outcome is how a closed task ended: merged, PR closed, rejected, or done (without a PR).
+	Need  Need
+	// Outcome is how a done task ended: merged, PR closed, rejected, or done (without a PR).
 	Outcome string
-	// Created is when the task was filed; PROpened when its PR was first noted (zero without one).
+	// Created is when the task was filed; PROpened when its PR was first noted (zero without one); Closed the last
+	// recorded activity of a done task (its newest note, completed, or creation).
 	Created  time.Time
 	PROpened time.Time
+	Closed   time.Time
 	// ClaimedBy is the agent working on an active task; Interactive when it holds it in an interactive session.
 	ClaimedBy   string
 	Interactive bool
@@ -130,10 +136,8 @@ type BoardTask struct {
 
 func (t BoardTask) Exhausted() bool { return t.RetryCount >= t.MaxRetries }
 
-// Pickable is a todo task some agent will pick once it reaches the front of its queue.
-func (t BoardTask) Pickable() bool {
-	return t.Stage == StageTodo && t.Ready && t.Routed && !t.Exhausted()
-}
+// Pickable is a queued task an agent can pick now.
+func (t BoardTask) Pickable() bool { return t.Stage == StageQueued && t.Ready }
 
 type BoardProject struct {
 	Name string
@@ -156,27 +160,20 @@ type Board struct {
 	SchedulerRunning bool
 }
 
-// boardStage maps a task's pipeline stage to its board column; backlog tasks are left off the board.
-func boardStage(t model.Task) (Stage, string, bool) {
-	switch stageOf(t) {
-	case stageInbox:
-		return StageInbox, "", true
-	case stageTodo:
-		return StageTodo, "", true
-	case stageActive:
-		return StageActive, "", true
-	case stagePROpen:
-		return StagePROpen, "", true
-	case stageMerged:
-		return StageClosed, "merged", true
-	case stagePRClosed:
-		return StageClosed, "PR closed", true
-	case stageRejected:
-		return StageClosed, "rejected", true
-	case stageDone:
-		return StageClosed, "done", true
+var outcomes = map[int]string{stageMerged: "merged", stagePRClosed: "PR closed", stageRejected: "rejected", stageDone: "done"}
+
+// lastActivity is the newest recorded timestamp of a task: a note, completed, or its creation.
+func lastActivity(t model.Task) time.Time {
+	last, _ := parseTime(t.CreatedAt)
+	if at, ok := parseTime(t.Metadata[model.MetaCompleted]); ok && at.After(last) {
+		last = at
 	}
-	return 0, "", false
+	for _, n := range t.Notes {
+		if at, ok := parseTime(n.CreatedAt); ok && at.After(last) {
+			last = at
+		}
+	}
+	return last
 }
 
 func (ps projectStatus) boardAgents(name string, now time.Time) []BoardAgent {
@@ -219,7 +216,9 @@ func (ps projectStatus) boardAgents(name string, now time.Time) []BoardAgent {
 	return append(agents, agent(ensuremerge.Name, RoleEnsurer))
 }
 
-func (ps projectStatus) boardTasks(name string) []BoardTask {
+// boardTasks places the project's tasks on the board, leaving out backlog tasks and, with a non-zero window, tasks
+// closed before it.
+func (ps projectStatus) boardTasks(name string, now time.Time, window time.Duration) []BoardTask {
 	d := ps.d
 	maxRetries := d.Config.Tasks.MaxRetries
 	ready := map[string]bool{}
@@ -250,17 +249,18 @@ func (ps projectStatus) boardTasks(name string) []BoardTask {
 
 	var out []BoardTask
 	for _, t := range ps.idx.All {
-		stage, outcome, ok := boardStage(t)
-		if !ok {
-			continue
-		}
-		bt := BoardTask{Project: name, Task: t, Stage: stage, Outcome: outcome, MaxRetries: maxRetries}
+		bt := BoardTask{Project: name, Task: t, MaxRetries: maxRetries}
 		bt.Created, _ = parseTime(t.CreatedAt)
-		if stage == StagePROpen {
+		switch stage := stageOf(t); stage {
+		case stageBacklog:
+			continue
+		case stageInbox:
+			bt.Stage, bt.Need = StageNeedsYou, NeedTriage
+		case stagePROpen:
+			bt.Stage, bt.Need = StageNeedsYou, NeedReview
 			bt.PROpened, _ = firstPR(t)
-		}
-		switch stage {
-		case StageTodo:
+		case stageTodo:
+			bt.Stage = StageQueued
 			bt.Ready = ready[t.Ref]
 			bt.NextPickOf = nextPicks[t.Ref]
 			for _, a := range taskAgents {
@@ -269,7 +269,11 @@ func (ps projectStatus) boardTasks(name string) []BoardTask {
 					break
 				}
 			}
-		case StageActive:
+			if !bt.Routed || bt.Exhausted() {
+				bt.Stage, bt.Need = StageNeedsYou, NeedStuck
+			}
+		case stageActive:
+			bt.Stage = StageWorking
 			pid := tasks.ClaimedPID(t)
 			switch {
 			case tasks.HeldBySession(t):
@@ -280,6 +284,14 @@ func (ps projectStatus) boardTasks(name string) []BoardTask {
 				bt.Unclaimed = true
 			case t.Metadata[model.MetaClaimedHost] == d.Host && !d.IsAlive(pid):
 				bt.Dead, bt.DeadPID = true, pid
+			}
+			if bt.Dead || bt.Unclaimed {
+				bt.Stage, bt.Need = StageNeedsYou, NeedStuck
+			}
+		default:
+			bt.Stage, bt.Outcome, bt.Closed = StageDone, outcomes[stage], lastActivity(t)
+			if window > 0 && bt.Closed.Before(now.Add(-window)) {
+				continue
 			}
 		}
 		out = append(out, bt)

@@ -86,7 +86,7 @@ func stageOf(t model.Task) int {
 func renderPipeline(p pipelineData, window time.Duration, now time.Time) []string {
 	since := now.Add(-window)
 	in := func(t time.Time) bool { return t.After(since) && !t.After(now) }
-	label := "last " + windowLabel(window)
+	label := "last " + WindowLabel(window)
 	width := len("sent back")
 	for _, t := range p.tasks {
 		if created, ok := parseTime(t.CreatedAt); ok && in(created) {
@@ -98,7 +98,7 @@ func renderPipeline(p pipelineData, window time.Duration, now time.Time) []strin
 	return append(lines, renderLeadTime(p, in, label, now)...)
 }
 
-func windowLabel(window time.Duration) string {
+func WindowLabel(window time.Duration) string {
 	if window >= 48*time.Hour && window%(24*time.Hour) == 0 {
 		return fmt.Sprintf("%dd", window/(24*time.Hour))
 	}

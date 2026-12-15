@@ -186,7 +186,7 @@ func LoadOverview(ctx context.Context, root string, projects []Project, now time
 			row = log.FormatListItem(glyph, head+bar+"  "+summary)
 			r.projects = append(r.projects, ps)
 			o.Board.Agents = append(o.Board.Agents, ps.boardAgents(p.Name, now)...)
-			o.Board.Tasks = append(o.Board.Tasks, ps.boardTasks(p.Name)...)
+			o.Board.Tasks = append(o.Board.Tasks, ps.boardTasks(p.Name, now, pipeline)...)
 			own.projects = []projectStatus{ps}
 		}
 		var sections []string

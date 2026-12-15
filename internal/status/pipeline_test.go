@@ -190,8 +190,8 @@ func TestStackedBarKeepsWidthAndShowsEveryStage(t *testing.T) {
 
 func TestWindowLabel(t *testing.T) {
 	for w, want := range map[time.Duration]string{24 * time.Hour: "24h", 7 * 24 * time.Hour: "7d", 12 * time.Hour: "12h"} {
-		if got := windowLabel(w); got != want {
-			t.Errorf("windowLabel(%v) = %q, want %q", w, got, want)
+		if got := WindowLabel(w); got != want {
+			t.Errorf("WindowLabel(%v) = %q, want %q", w, got, want)
 		}
 	}
 }
