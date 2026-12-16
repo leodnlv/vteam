@@ -4,7 +4,7 @@ A virtual development team framework that orchestrates AI agents powered by [Cla
 
 You define agent prompts, triage findings, and review pull requests. vteam handles everything else: scheduling agent runs, managing task lifecycle, isolating work in git worktrees, and creating branches and pull requests.
 
-![The vteam TUI on the Agents tab, showing a merge-ensurer run log](docs/public/images/tui-agents.png)
+![The vteam TUI on the Agents tab, showing a coder run log](docs/public/images/tui-agents.png)
 
 ## Philosophy
 

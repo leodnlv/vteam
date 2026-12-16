@@ -19,7 +19,7 @@ The next coder run sees the task's `pr-url` metadata and works on the existing P
 - If the PR is merged or closed, the task moves to `backlog` with a note and Claude does not run. To start over on a new branch, remove the metadata (`aven edit <ref> --remove-metadata pr-url`) and move the task back to `todo`.
 - Otherwise the PR branch is checked out into the worktree, and the prompt gets the task, all its notes, and the PR's unresolved review threads. Resolved threads and top-level PR comments are left out. Claude applies the threads your note names, or all of them if the note doesn't say.
 - If the PR conflicts with its base branch, vteam merges `origin/<base>` into the worktree before Claude runs and lists the conflicted files in the prompt. Claude resolves the conflicts and vteam commits the merge with Claude's commit message. If any conflict marker is left, nothing is committed and the task's `retry-count` goes up. If the merge applies cleanly, it is pushed even when Claude changes nothing else.
-- Changes are pushed to the PR branch, no new PR is opened, and the task goes back to `done`.
+- Changes are pushed to the PR branch, no new PR is opened, and the task goes back in review (`active` with the `review` label).
 
 ## Thread replies
 

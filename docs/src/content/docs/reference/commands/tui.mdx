@@ -5,7 +5,7 @@ description: The full-screen, keyboard-driven view for running and watching agen
 
 Running `vteam` with no arguments inside a project opens a full-screen, keyboard-driven view with four tabs, starting on Agents. Outside a terminal, or in a directory without `vteam/`, it prints help instead.
 
-![The vteam TUI on the Agents tab, showing a merge-ensurer run log](/images/tui-agents.png)
+![The vteam TUI on the Agents tab, showing a coder run log](/images/tui-agents.png)
 
 The top-right corner shows the aven project, task label, and git branch.
 
@@ -29,12 +29,25 @@ A sidebar of your agents (plus the merge ensurer) with a live/idle marker and de
 
 ## Overview
 
-The [`vteam status --all`](/reference/commands/status/#--all) view of every registered project, refreshed every 2 seconds. A refresh starts only after the previous one finishes, so large aven projects refresh less often instead of piling up work. If a refresh fails, the last good view stays and the error appears in the footer.
+The [`vteam status --all`](/reference/commands/status/#--all) view of every registered project, refreshed every 30 seconds (`ctrl+r` refreshes now). A refresh starts only after the previous one finishes, so large aven projects refresh less often instead of piling up work. If a refresh fails, the last good view stays and the error appears in the footer.
 
-Below the status, pipeline stats cover the last 7 days (`t` switches to 24 hours), for all projects together:
+It opens with the **Projects** list, then the **Pipeline**: four panes, each titled with its task count.
+
+- **Needs you**: what waits on a human. Inbox tasks to triage, PRs to review, and stuck tasks (at max retries, matching no agent's `taskFilter`, or active with a dead or missing claim). Triage and review counts turn yellow when some are older than 24h.
+- **Queued**: todo tasks an agent will pick (pickable now, PR follow-ups, retried, not ready yet), and when the next pick is due.
+- **Working**: tasks a run or an interactive session is working on.
+- **Done**: tasks merged, done without a PR, whose PR was closed, or rejected within the window (7d, `t` for 24h), by their last recorded activity.
+
+The yellow arrow into Queued is triage, the step a human takes. The board shows tasks, not agents: Working lists the claimed tasks with the agent on each (`●` headless, `◆` interactive), and `◷` lines give the next cron run of the reviewers, `input: "task"` agents, and merge ensurer (yellow "paused" without a scheduler). The Agents tab shows every agent's state. `⏎` lists the focused stage's tasks, grouped by need in Needs you and by outcome in Done. PRs come from local data only (an `active` task with a `pr-url` and no claim), so PRs without a task and review states do not appear.
+
+- `h` / `l` (or `←` / `→`, `tab` / `shift+tab`) move the focus between stages.
+- `⏎` lists the focused stage's tasks, most severe first (open PRs oldest first, closed tasks grouped by merged, PR closed, rejected), each with who found it, its claim, whether it is an agent's next pick, retries, and its PR. `j` / `k` move, `h` / `l` switch stage, `esc` closes.
+- `p` / `P` show one project at a time and back to all; the shown project (or an **All projects** row above them) is highlighted in Projects, and the pipeline and every section below it (running jobs, Awaiting merge, Waiting on you, the pipeline stats) cover only that project.
+
+The rest of the status sections follow. Below them, pipeline stats cover the last 7 days (`t` switches to 24 hours), for all projects together (or the one shown):
 
 - **Tasks created**: where the window's tasks are now (merged, PR open, todo, inbox, PR closed, …), one bar per agent that found them.
-- **Activity**: tasks created, picked, PRs opened, PRs sent back or closed, and interactive sessions, with a sparkline over the window.
+- **Activity**: tasks created, picked, PRs opened, PRs sent back or closed, and interactive sessions, each with a bar scaled to the busiest row.
 - **Lead time**: median and p90 from a task's creation to its first PR and from a pick to the push, plus how long inbox tasks and open PRs have been waiting.
 
 vteam records no triage or merge times, so those don't appear.
@@ -63,7 +76,10 @@ What vteam is, its philosophy, the author, and the license.
 | `f` / `w` | Agents tab: toggle follow / line wrap |
 | `space` `a` | Agents tab: action menu for the selected agent |
 | `r` / `x` / `c` / `s` / `S` | Agents tab: run once / stop its run / run on cron or edit its cron / stop its cron / start the scheduler |
-| `t` / `c` | Overview tab: switch the pipeline window (7d / 24h) / clean up abandoned interactive sessions |
+| `h` `l` / `←` `→` / `tab` `shift+tab` | Overview tab: focus the previous / next pipeline stage |
+| `enter` | Overview tab: list the focused stage's tasks |
+| `p` / `P` | Overview tab: narrow the pipeline and every section below it to the next / previous project, or show all |
+| `t` / `c` | Overview tab: switch the pipeline stats window (7d / 24h) / clean up abandoned interactive sessions |
 | `ctrl+r` | refresh now |
 | `?` | help |
 | `q` `ctrl+c` | quit |

@@ -1,4 +1,4 @@
-// Package ensuremerge moves done tasks through review: it records merges, cancels tasks whose PR was closed,
+// Package ensuremerge moves tasks in review to their end: it marks tasks whose PR merged done, cancels tasks whose PR was closed,
 // and reopens tasks whose PR has the changes-requested label or conflicts with its base branch. It also marks
 // interactive sessions whose window was closed as abandoned and releases their tasks.
 package ensuremerge
@@ -52,21 +52,15 @@ func Sweep(ctx context.Context, d Deps) (Result, error) {
 	if ctx.Err() != nil {
 		return res, nil
 	}
-	done, err := d.Tasks.ListDone(ctx)
+	pending, err := d.Tasks.ListInReview(ctx)
 	if err != nil {
 		return res, err
 	}
-	var pending []model.Task
-	for _, t := range done {
-		if t.Metadata[model.MetaPRURL] != "" && t.Metadata[model.MetaMerged] != "true" {
-			pending = append(pending, t)
-		}
-	}
 	if len(pending) == 0 {
-		d.Log.Step("no done tasks with an unmerged PR, nothing to do")
+		d.Log.Step("no tasks in review, nothing to do")
 		return res, nil
 	}
-	d.Log.Step(fmt.Sprintf("checking %d done task(s) with an unmerged PR", len(pending)))
+	d.Log.Step(fmt.Sprintf("checking %d task(s) in review", len(pending)))
 	d.Log.Section("Pull requests")
 
 	for _, t := range pending {
@@ -119,13 +113,13 @@ func ensure(ctx context.Context, d Deps, t model.Task) (outcome, error) {
 
 	switch pr.State {
 	case model.PRMerged:
-		if err := d.Tasks.Update(ctx, t.Ref, tasks.Update{Metadata: map[string]string{model.MetaMerged: "true"}}); err != nil {
+		if err := d.Tasks.Update(ctx, t.Ref, tasks.Update{Status: model.StatusDone, Metadata: map[string]string{model.MetaMerged: "true"}, RemoveLabels: reviewLabelOf(t)}); err != nil {
 			return 0, err
 		}
-		report(d.Log.OK, d.Log, t, pr, "merged", "recorded merged=true")
+		report(d.Log.OK, d.Log, t, pr, "merged", "task done")
 		return merged, nil
 	case model.PRClosed:
-		if err := d.Tasks.Update(ctx, t.Ref, tasks.Update{Status: model.StatusCanceled}); err != nil {
+		if err := d.Tasks.Update(ctx, t.Ref, tasks.Update{Status: model.StatusCanceled, RemoveLabels: reviewLabelOf(t)}); err != nil {
 			return 0, err
 		}
 		addNote(ctx, d, t, tasks.NoteHeadline(Name, "canceled")+fmt.Sprintf("\n\nPR %s was closed without merging.", pr.URL))
@@ -137,18 +131,30 @@ func ensure(ctx context.Context, d Deps, t model.Task) (outcome, error) {
 	conflicting := pr.Mergeable == model.Conflicting
 	if !changesRequested && !conflicting {
 		state := []string{"open", reviewText[pr.Review], fmt.Sprintf("no %q label", label), mergeabilityText[pr.Mergeable]}
-		report(d.Log.Step, d.Log, t, pr, strings.Join(state, " · "), "none, waiting")
+		action := "none, waiting"
+		var restoreErr error
+		if !tasks.HasReviewLabel(t) {
+			// A human removed the label; put it back so aven keeps showing the task as in review.
+			restoreErr = d.Tasks.Update(ctx, t.Ref, tasks.Update{AddLabels: []string{tasks.ReviewLabel}})
+			if restoreErr == nil {
+				action = fmt.Sprintf("none, waiting · restored the %q label", tasks.ReviewLabel)
+			}
+		}
+		report(d.Log.Step, d.Log, t, pr, strings.Join(state, " · "), action)
+		if restoreErr != nil {
+			d.Log.Warn(fmt.Sprintf("failed to restore the %q label: %s", tasks.ReviewLabel, restoreErr))
+		}
 		return waiting, nil
 	}
 
-	// Remove the label before reopening: if the task update then fails, the task stays done and the label
+	// Remove the label before reopening: if the task update then fails, the task stays in review and the label
 	// can be re-added, instead of the task reopening on every tick after each push.
 	if changesRequested {
 		if err := d.Platform.RemoveLabel(ctx, pr.Number, label); err != nil {
 			return 0, err
 		}
 	}
-	if err := d.Tasks.Update(ctx, t.Ref, tasks.Update{Status: model.StatusTodo, RemoveMetadata: []string{model.MetaRetryCount}}); err != nil {
+	if err := d.Tasks.Update(ctx, t.Ref, tasks.Update{Status: model.StatusTodo, RemoveMetadata: []string{model.MetaRetryCount}, RemoveLabels: reviewLabelOf(t)}); err != nil {
 		return 0, err
 	}
 	addNote(ctx, d, t, reopenNote(pr, label, changesRequested, conflicting))
@@ -161,6 +167,14 @@ func ensure(ctx context.Context, d Deps, t model.Task) (outcome, error) {
 	}
 	report(d.Log.OK, d.Log, t, pr, strings.Join(state, " · "), "task moved to todo")
 	return reopened, nil
+}
+
+// reviewLabelOf returns the review label to remove when t leaves review, if it still has one.
+func reviewLabelOf(t model.Task) []string {
+	if tasks.HasReviewLabel(t) {
+		return []string{tasks.ReviewLabel}
+	}
+	return nil
 }
 
 func report(headline func(string), l *log.Logger, t model.Task, pr model.PullRequestInfo, state, action string) {

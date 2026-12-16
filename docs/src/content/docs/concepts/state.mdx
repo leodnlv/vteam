@@ -22,4 +22,4 @@ A project is identified by its `tasks.project`, and registers itself the first t
 
 ## Upgrading from older versions
 
-Upgrading from a version that kept state in the repository: the next vteam command in the project moves `vteam/.runs`, `.logs`, `.memory`, `.sessions`, and `.cron` into the state directory (it waits while a run of the older version is still going). Worktrees in `.vteam-worktrees/` stay where they are, and `vteam clean` still removes them when unused. The `worktreeDir` setting is no longer used. Once `.vteam-worktrees/` is gone, you can drop vteam's lines from `.gitignore`.
+Versions that kept state in the repository (`vteam/.runs`, `.logs`, `.memory`, `.sessions`, `.cron`, `.locks`) are no longer supported, and vteam no longer moves that state for you. Delete those directories, or move them into the state directory by hand. Worktrees in `.vteam-worktrees/` stay where they are, and `vteam clean` still removes them when unused. The `worktreeDir` setting is no longer used. Once `.vteam-worktrees/` is gone, you can drop vteam's lines from `.gitignore`.

@@ -9,19 +9,20 @@ vteam stores every task in [aven](/start/installation/#prerequisites) and never 
 | ---------------------- | ------------ |
 | title                  | The finding's title |
 | project / label        | `tasks.project` / `tasks.label` |
-| agent labels           | `<tasks.label>-<agent>` (e.g. `vteam-improver`): added on creation for the agent that created the task, and when a task is set to `done` for the agent that finished it (e.g. `vteam-coder`). Never removed, so they stay when a task is reopened |
-| status                 | `inbox` on creation (`done` for a task recording a PR opened without a task); `active` while being worked on; `done` on success; `todo` again when the merge ensurer reopens it; `canceled` when the merge ensurer finds its PR closed; `backlog` when a reopened task's PR is merged or closed |
+| agent labels           | `<tasks.label>-<agent>` (e.g. `vteam-improver`): added on creation for the agent that created the task, and when a task is set to `done` or put in review for the agent that finished it (e.g. `vteam-coder`). Never removed, so they stay when a task is reopened |
+| label `review`         | Marks a task in review: `active`, its PR open and waiting for review and merge. Added when a push opens or updates the task's PR, removed when the merge ensurer moves the task on or a run claims it |
+| status                 | `inbox` on creation (in review for a task recording a PR opened without a task); `active` while being worked on, and while in review; `done` when its PR merged, or when an agent that opens no PR completes it; `todo` again when the merge ensurer reopens it; `canceled` when the merge ensurer finds its PR closed; `backlog` when a reopened task's PR is merged or closed |
 | priority               | From severity: `critical`→`urgent`, `high`→`high`, `medium`→`medium`, `low`→`low` (aven `none` reads back as `low`) |
 | description            | Markdown with `## Description`, `## Suggested Fix` (optional), `## Affected Files` |
 | metadata `found-by`    | Name of the agent that created the task (usable in `taskFilter`) |
 | metadata `retry-count` | Incremented each time the coder finishes with no changes |
-| metadata `completed`, `branch`, `pr-url` | Added when the task is set to `done` (`pr-url` only if a PR was created). A `todo` task with `pr-url` is a [follow-up](/guides/review-follow-ups/) on that PR |
-| metadata `merged`      | `true` once the merge ensurer sees the task's PR merged |
+| metadata `completed`, `branch`, `pr-url` | Added when a run finishes the task (`branch` only if it pushed, `pr-url` only if a PR was created). A `todo` task with `pr-url` is a [follow-up](/guides/review-follow-ups/) on that PR |
+| metadata `merged`      | `true` once the merge ensurer sees the task's PR merged and sets the task to `done` |
 | notes                  | One per run that returned output: `<agent>: <status>`, the agent's summary, blocker reason and PR URL if any. All notes, yours included, are shown to the agent that next picks the task |
-| metadata `claimed-by`, `claimed-pid`, `claimed-host` | Run ID, process ID and hostname of the run working the task. Set with `active`, removed when the task leaves `active` |
+| metadata `claimed-by`, `claimed-pid`, `claimed-host` | Run ID, process ID and hostname of the run working the task. Set with `active`, removed when the run settles the task (a task in review holds no claim) |
 
 Tasks are referenced by their aven ref (e.g. `APP-7KQ9`); run state files (`runs/` in the [state directory](/concepts/state/)) record it as `taskRef`. Refs are local to aven, so vteam keeps them out of branch names and PRs.
 
 ## PRs without a task
 
-An agent that opens a PR without a task (like the [test writer](/agents/test-writer/)) gets a `done` task recording the PR, so every vteam PR is tracked by the merge ensurer.
+An agent that opens a PR without a task (like the [test writer](/agents/test-writer/)) gets a task in review recording the PR, so every vteam PR is tracked by the merge ensurer.

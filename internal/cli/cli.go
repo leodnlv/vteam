@@ -22,7 +22,6 @@ import (
 	"github.com/leodnlv/vteam/internal/git"
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
-	"github.com/leodnlv/vteam/internal/migrate"
 	"github.com/leodnlv/vteam/internal/platform"
 	"github.com/leodnlv/vteam/internal/run"
 	"github.com/leodnlv/vteam/internal/runlog"
@@ -92,18 +91,14 @@ func requireVteamDir(dir string, errOut io.Writer) error {
 	return nil
 }
 
-// openProject resolves the project in dir under the state root, registers it, moves state that older vteam
-// versions left in vteam/, and prints what changed to errOut.
+// openProject resolves the project in dir under the state root, registers it, and prints what changed to
+// errOut.
 func openProject(dir string, errOut io.Writer) (statedir.Project, error) {
 	p, notices, err := statedir.Open(dir)
 	if err != nil {
 		return p, err
 	}
-	moved, err := migrate.Legacy(p, dir)
-	if err != nil {
-		return p, fmt.Errorf("moving vteam's state out of vteam/: %w", err)
-	}
-	for _, n := range append(notices, moved...) {
+	for _, n := range notices {
 		fmt.Fprintln(errOut, log.FormatListItem(ansi.Warn("!"), ansi.Warn(n)))
 	}
 	return p, nil
@@ -273,16 +268,16 @@ func renderStatus(ctx context.Context, dir string, p statedir.Project) ([]string
 	return status.Render(ctx, statusDeps(dir, p, cfg))
 }
 
-// renderAllStatus renders vteam status --all over every registered project whose repository still uses it.
+// loadAllStatus loads vteam status --all over every registered project whose repository still uses it.
 // A non-zero pipeline adds the pipeline sections, as on the TUI's Overview.
-func renderAllStatus(ctx context.Context, pipeline time.Duration) ([]string, error) {
+func loadAllStatus(ctx context.Context, pipeline time.Duration) (status.Overview, error) {
 	root, err := statedir.Root()
 	if err != nil {
-		return nil, err
+		return status.Overview{}, err
 	}
 	listed, err := statedir.List(root)
 	if err != nil {
-		return nil, err
+		return status.Overview{}, err
 	}
 	var projects []status.Project
 	for _, l := range listed {
@@ -297,7 +292,7 @@ func renderAllStatus(ctx context.Context, pipeline time.Duration) ([]string, err
 		}
 		projects = append(projects, sp)
 	}
-	return status.RenderAll(ctx, root, projects, time.Now(), pipeline), nil
+	return status.LoadOverview(ctx, root, projects, time.Now(), pipeline), nil
 }
 
 // runTUI opens the TUI in a terminal inside a vteam project, and prints help everywhere else.
@@ -322,7 +317,7 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	}
 	return tui.Run(cmd.Context(), tui.Deps{
 		Project:      loadProject(cmd.Context(), dir, p),
-		RenderStatus: renderAllStatus,
+		RenderStatus: loadAllStatus,
 		Agents:       func(now time.Time) []tui.Agent { return tui.LoadAgents(dir, p.Dir(), now) },
 		LoadConfig:   func() (*config.Config, error) { return config.Load(dir) },
 		SchedulerPID: func() int { return schedule.ReadPID(p.Root) },
@@ -383,10 +378,11 @@ func statusCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var lines []string
 			if all {
-				var err error
-				if lines, err = renderAllStatus(cmd.Context(), 0); err != nil {
+				o, err := loadAllStatus(cmd.Context(), 0)
+				if err != nil {
 					return err
 				}
+				lines = o.Lines()
 			} else {
 				dir, err := cwd()
 				if err != nil {

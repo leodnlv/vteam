@@ -6,14 +6,14 @@ description: Reviews a teammate's open pull request and posts a comment-only rev
 - Reviews one teammate's open PR per run and posts a comment-only review; never pushes or requests changes, and approves only with [`approve: true`](#approving-prs)
 - Set `reviewFilter.authors` in its `agent.json` to your teammates' logins (GitHub) or usernames (GitLab). With an empty list it reviews every open PR, including the ones vteam opened. Teammates can opt a PR out with the `no-bot-review` label
 - Reviews a PR again after new commits, focusing on what changed and not repeating its earlier comments
-- Works in phases: understands the change (and its ticket, if it has a tool to read your issue tracker), reads the changed files in full and their surroundings (one subagent per app on large diffs), runs the CI static checks that apply to the changed paths, then posts severity-tagged findings (🔴 blocking, 🟡 should fix, 🔵 consider) as inline comments only, with no summary
-- Tools: reading files, `git diff`/`log`/`show`/`blame`/`fetch`/`status`, subagents, and script runners for checks (`npm run`, `pnpm run`, `just`, `make`, `go vet`/`go test`). It never installs dependencies, so in a fresh checkout checks that need them are reported as not run. It cannot run `gh` or `glab`, so it cannot post anything itself
+- Works in phases: understands the change (and its ticket, if it has a tool to read your issue tracker), reads the changed files in full and their surroundings (one subagent per app on large diffs), reads the CI config for the checks that apply to the changed paths and judges whether the change would pass them, then posts severity-tagged findings (🔴 blocking, 🟡 should fix, 🔵 consider) as inline comments only, with no summary
+- Tools: reading files, `git diff`/`log`/`show`/`blame`/`fetch`/`status`, subagents, and `go vet`. It runs no repository scripts (`just`, `make`, `npm run`, `go test`), so PR code never executes on your machine, and it cannot run `gh` or `glab`, so it cannot post anything itself. To let it run checks, add the runners to `allowedTools` yourself and set `reviewFilter.authors` to trusted logins first
 - To give it ticket context, add your issue tracker's MCP read tool (e.g. a Jira "get issue" tool) to its `allowedTools`
 - Uses `opus` by default; its memory keeps team conventions and the kinds of comments the team pushed back on
 - Default cron: every 30 minutes (`*/30 * * * *`)
 
 :::caution
-Running checks executes the PR's code on your machine. Reviews post through your `gh`/`glab` login, so teammates see them under your name. Every review and inline comment is marked `🤖 vteam <agent>`.
+The default reviewer executes no PR code. If you add script runners (`Bash(just *)`, `Bash(make *)`, `Bash(npm run *)`, `Bash(go test *)`, …) to `allowedTools`, it runs the PR branch's recipes, scripts, and tests unattended with your environment and credentials, and prompt injection from PR text can steer it into running them: only do so with `reviewFilter.authors` limited to trusted logins. Reviews post through your `gh`/`glab` login, so teammates see them under your name. Every review and inline comment is marked `🤖 vteam <agent>`.
 :::
 
 ## What a run does

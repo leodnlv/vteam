@@ -13,6 +13,7 @@ import (
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/output"
+	"github.com/leodnlv/vteam/internal/tasks"
 )
 
 type Parts struct {
@@ -64,7 +65,11 @@ func Build(in Input) (Parts, error) {
 	if len(in.Existing) > 0 && !reviewing {
 		lines := make([]string, len(in.Existing))
 		for i, t := range in.Existing {
-			lines[i] = fmt.Sprintf("- [%s] %s | %s", t.Status, t.Severity, t.Title)
+			status := string(t.Status)
+			if tasks.InReview(t) {
+				status = "in review"
+			}
+			lines[i] = fmt.Sprintf("- [%s] %s | %s", status, t.Severity, t.Title)
 		}
 		sections = append(sections, "## Existing Tasks\n\nDo not report issues that already appear in this list.\n\n"+strings.Join(lines, "\n"))
 	}

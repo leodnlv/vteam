@@ -52,7 +52,7 @@ type OrphanSweep struct {
 	Sessions []model.Task
 }
 
-// ReleaseOrphaned returns active tasks claimed on this host by a dead process to todo.
+// ReleaseOrphaned returns active tasks claimed on this host by a dead process to todo. Tasks in review hold no claim and are skipped.
 func ReleaseOrphaned(ctx context.Context, m Manager, isAlive func(int) bool, host string) (OrphanSweep, error) {
 	var sweep OrphanSweep
 	idx, err := m.GetIndex(ctx)
@@ -62,6 +62,7 @@ func ReleaseOrphaned(ctx context.Context, m Manager, isAlive func(int) bool, hos
 	for _, t := range idx.ByStatus[model.StatusActive] {
 		pid := ClaimedPID(t)
 		switch {
+		case InReview(t):
 		case HeldBySession(t):
 			sweep.Sessions = append(sweep.Sessions, t)
 		case pid == 0:

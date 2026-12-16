@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/status"
 )
 
 var fixedNow = time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
@@ -18,14 +19,25 @@ var fixedNow = time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
 func newTestModel(t *testing.T, render func(context.Context) ([]string, error)) Model {
 	t.Helper()
 	m := New(context.Background(), Deps{
-		Project:      Project{Name: "my-app", FromAven: true, Label: "vteam", Branch: "main"},
-		RenderStatus: func(ctx context.Context, _ time.Duration) ([]string, error) { return render(ctx) },
+		Project: Project{Name: "my-app", FromAven: true, Label: "vteam", Branch: "main"},
+		RenderStatus: func(ctx context.Context, _ time.Duration) (status.Overview, error) {
+			lines, err := render(ctx)
+			return overviewOf(lines), err
+		},
 		Agents:       func(time.Time) []Agent { return nil },
 		LoadConfig:   func() (*config.Config, error) { return nil, errors.New("no config") },
 		SchedulerPID: func() int { return 0 },
 		Now:          func() time.Time { return fixedNow },
 	})
 	return update(t, m, tea.WindowSizeMsg{Width: 100, Height: 20})
+}
+
+// overviewOf splits rendered status lines into an Overview without a board: a banner and the sections after it.
+func overviewOf(lines []string) status.Overview {
+	if len(lines) == 0 {
+		return status.Overview{}
+	}
+	return status.Overview{Banner: lines[0], Sections: lines[1:]}
 }
 
 func overviewModel(t *testing.T, render func(context.Context) ([]string, error)) Model {
@@ -95,7 +107,7 @@ func TestHeaderShowsTabsAndProject(t *testing.T) {
 
 func TestViewFillsTheTerminalExactly(t *testing.T) {
 	m := newTestModel(t, nil)
-	m = update(t, m, statusMsg{lines: statusLines(50), started: fixedNow})
+	m = update(t, m, statusMsg{overview: overviewOf(statusLines(50)), started: fixedNow})
 	lines := strings.Split(screen(m), "\n")
 	if len(lines) != 20 {
 		t.Fatalf("got %d lines, want 20", len(lines))
@@ -109,7 +121,7 @@ func TestViewFillsTheTerminalExactly(t *testing.T) {
 
 func TestOverviewDropsBannerAndShowsStatus(t *testing.T) {
 	m := overviewModel(t, nil)
-	m = update(t, m, statusMsg{lines: []string{"vteam ▸ status", "\n▍ Running  ───", "  · nothing running"}, started: fixedNow})
+	m = update(t, m, statusMsg{overview: overviewOf([]string{"vteam ▸ status", "\n▍ Running  ───", "  · nothing running"}), started: fixedNow})
 	out := screen(m)
 	if strings.Contains(out, "vteam ▸ status") {
 		t.Error("status banner should be dropped; the header replaces it")
@@ -121,7 +133,7 @@ func TestOverviewDropsBannerAndShowsStatus(t *testing.T) {
 
 func TestRefreshErrorKeepsLastFrame(t *testing.T) {
 	m := overviewModel(t, nil)
-	m = update(t, m, statusMsg{lines: statusLines(3), started: fixedNow})
+	m = update(t, m, statusMsg{overview: overviewOf(statusLines(3)), started: fixedNow})
 	m = update(t, m, statusMsg{err: errors.New("aven exploded\nstack"), started: fixedNow})
 	out := screen(m)
 	if !strings.Contains(out, "line 2") || !strings.Contains(out, "✗ aven exploded") || strings.Contains(out, "stack") {
@@ -162,7 +174,7 @@ func TestTabTogglesAgentsFocus(t *testing.T) {
 
 func TestOverviewScrollingClampsAndSupportsVimKeys(t *testing.T) {
 	m := overviewModel(t, nil)
-	m = update(t, m, statusMsg{lines: statusLines(50), started: fixedNow})
+	m = update(t, m, statusMsg{overview: overviewOf(statusLines(50)), started: fixedNow})
 	maxOffset := 50 - m.bodyHeight()
 
 	m = press(t, m, "j", "j")
@@ -250,7 +262,7 @@ func TestViewEnablesMouseWheel(t *testing.T) {
 
 func TestMouseWheelScrollsTheActiveTab(t *testing.T) {
 	m := overviewModel(t, nil)
-	m = update(t, m, statusMsg{lines: statusLines(50), started: fixedNow})
+	m = update(t, m, statusMsg{overview: overviewOf(statusLines(50)), started: fixedNow})
 	m = wheel(t, m, tea.MouseWheelDown, 2)
 	if m.overview.view.YOffset() != 6 {
 		t.Fatalf("two wheel notches down offset = %d, want 6", m.overview.view.YOffset())
@@ -263,7 +275,7 @@ func TestMouseWheelScrollsTheActiveTab(t *testing.T) {
 
 func TestMouseWheelScrollsTheHelpOverlayNotTheTab(t *testing.T) {
 	m := overviewModel(t, nil)
-	m = update(t, m, statusMsg{lines: statusLines(50), started: fixedNow})
+	m = update(t, m, statusMsg{overview: overviewOf(statusLines(50)), started: fixedNow})
 	m = wheel(t, press(t, m, "?"), tea.MouseWheelDown, 1)
 	if m.helpView.YOffset() != 3 || m.overview.view.YOffset() != 0 {
 		t.Fatalf("help offset = %d, overview offset = %d", m.helpView.YOffset(), m.overview.view.YOffset())
@@ -273,9 +285,9 @@ func TestMouseWheelScrollsTheHelpOverlayNotTheTab(t *testing.T) {
 func TestOverviewWindowKeyCyclesThePipelineWindow(t *testing.T) {
 	var windows []time.Duration
 	m := newTestModel(t, nil)
-	m.deps.RenderStatus = func(_ context.Context, w time.Duration) ([]string, error) {
+	m.deps.RenderStatus = func(_ context.Context, w time.Duration) (status.Overview, error) {
 		windows = append(windows, w)
-		return []string{"banner", fmt.Sprintf("window %s", w)}, nil
+		return overviewOf([]string{"banner", fmt.Sprintf("window %s", w)}), nil
 	}
 	m = press(t, m, "2")
 
@@ -303,7 +315,7 @@ func TestOverviewDropsResultsOfARetiredRefreshLoop(t *testing.T) {
 	stale := m.fetchStatus().(statusMsg)
 	m, _ = m.restartStatus()
 
-	next, cmd := m.Update(statusMsg{gen: stale.gen, lines: []string{"banner", "stale"}, started: fixedNow})
+	next, cmd := m.Update(statusMsg{gen: stale.gen, overview: overviewOf([]string{"banner", "stale"}), started: fixedNow})
 	if cmd != nil || strings.Contains(screen(next.(Model)), "stale") {
 		t.Error("a result from before the restart should be dropped without scheduling another tick")
 	}

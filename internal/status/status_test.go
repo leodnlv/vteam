@@ -22,6 +22,7 @@ import (
 	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/statedir"
+	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
 )
 
@@ -64,6 +65,12 @@ func task(ref, title string, status model.TaskStatus, sev model.Severity, meta m
 	return model.Task{Ref: ref, Title: title, Status: status, Severity: sev, Metadata: meta, CreatedAt: "2026-01-01T00:00:00Z"}
 }
 
+func inReview(ref, title string, sev model.Severity, prURL string) model.Task {
+	t := task(ref, title, model.StatusActive, sev, map[string]string{model.MetaPRURL: prURL})
+	t.Labels = []string{"vteam", tasks.ReviewLabel}
+	return t
+}
+
 func TestRenderEverything(t *testing.T) {
 	cwd := t.TempDir()
 	now := time.Now()
@@ -87,7 +94,7 @@ func TestRenderEverything(t *testing.T) {
 		task("APP-2", "Next up", "todo", "critical", map[string]string{"found-by": "improver", "pr-url": "u2"}),
 		task("APP-3", "Nobody wants me", "todo", "low", map[string]string{"found-by": "human"}),
 		exhausted,
-		task("APP-5", "Awaiting", "done", "low", map[string]string{"pr-url": "https://github.com/o/r/pull/5"}),
+		inReview("APP-5", "Awaiting", "low", "https://github.com/o/r/pull/5"),
 		task("APP-6", "Merged", "done", "low", map[string]string{"pr-url": "u6", "merged": "true"}),
 		task("APP-7", "Inbox one", "inbox", "low", nil),
 		task("APP-8", "Hand-set active", "active", "low", nil),
@@ -239,7 +246,7 @@ func TestRenderAllMergesProjectsIntoOneSetOfSections(t *testing.T) {
 	now := time.Now()
 	appTasks := taskstest.New(
 		task("APP-1", "Old finding", "inbox", "low", nil),
-		task("APP-2", "In review", "done", "low", map[string]string{"pr-url": "https://github.com/o/app/pull/2"}),
+		inReview("APP-2", "In review", "low", "https://github.com/o/app/pull/2"),
 	)
 	blogInbox := task("BLOG-1", "Older finding", "inbox", "high", nil)
 	blogInbox.CreatedAt = "2025-12-01T00:00:00Z"
@@ -274,6 +281,33 @@ func TestRenderAllMergesProjectsIntoOneSetOfSections(t *testing.T) {
 	}
 }
 
+func TestLoadOverviewRendersEachProjectsOwnSections(t *testing.T) {
+	app, blog := t.TempDir(), t.TempDir()
+	agent(t, app, "coder", `{"input":"task"}`)
+	agent(t, blog, "coder", `{"input":"task"}`)
+	now := time.Now()
+	appTasks := taskstest.New(inReview("APP-2", "In review", "low", "https://github.com/o/app/pull/2"))
+	appDeps, blogDeps := deps(app, appTasks, now, nil), deps(blog, taskstest.New(), now, nil)
+	blogDeps.Project.Name, blogDeps.Project.Key = "blog", "blog"
+	blogDeps.Project.Root = appDeps.Project.Root
+	projects := []Project{{Name: "app", Deps: appDeps}, {Name: "blog", Deps: blogDeps}, {Name: "broken", Err: errors.New("invalid vteam.config.json")}}
+
+	o := LoadOverview(context.Background(), appDeps.Project.Root, projects, now, 0)
+	sections := map[string]string{}
+	for _, p := range o.Board.Projects {
+		sections[p.Name] = ansi.Strip(strings.Join(p.Sections, "\n"))
+	}
+	if s := sections["app"]; !strings.Contains(s, "Awaiting merge (1)") || !strings.Contains(s, "  • app     APP-2 In review") || !strings.Contains(s, "  • app     coder  nothing ready") {
+		t.Errorf("app's sections should be its own, rows tagged:\n%s", s)
+	}
+	if s := sections["blog"]; strings.Contains(s, "APP-2") || strings.Contains(s, "Awaiting merge") || strings.Contains(s, "broken") {
+		t.Errorf("blog's sections should leave out the other projects:\n%s", s)
+	}
+	if s := sections["broken"]; !strings.Contains(s, "  ✗ broken  invalid vteam.config.json") || strings.Contains(s, "APP-2") {
+		t.Errorf("broken's sections:\n%s", s)
+	}
+}
+
 func TestRenderAllOmitsTheTagForOneProject(t *testing.T) {
 	cwd := t.TempDir()
 	agent(t, cwd, "coder", `{"input":"task"}`)
@@ -302,7 +336,7 @@ func TestRenderAllListsEveryProjectFirst(t *testing.T) {
 	stuck.RetryCount = 3
 	appTasks := taskstest.New(
 		task("APP-1", "Finding", "inbox", "low", nil),
-		task("APP-2", "In review", "done", "low", map[string]string{"pr-url": "u2"}),
+		inReview("APP-2", "In review", "low", "u2"),
 		stuck,
 	)
 	appDeps, blogDeps := deps(app, appTasks, now, nil), deps(blog, taskstest.New(), now, nil)
@@ -318,9 +352,9 @@ func TestRenderAllListsEveryProjectFirst(t *testing.T) {
 	want := []string{
 		"vteam ▸ status   3 projects",
 		log.FormatSection("Projects (3)"),
-		"  ! app     /src/app          1 problems · 1 to triage · 1 PRs open",
-		"  • blog    /src/blog         idle",
-		"  ✗ broken  /src/broken-repo  failed to load",
+		"  ! ▌app     /src/app          ████████▒▒▒▒▒▒▒▒████████  1 problems · 1 to triage · 1 PRs open",
+		"  • ▌blog    /src/blog         ░░░░░░░░░░░░░░░░░░░░░░░░  idle",
+		"  ✗ ▌broken  /src/broken-repo  failed to load",
 		log.FormatSection("Running"),
 	}
 	if diff := cmp.Diff(want, lines[:len(want)]); diff != "" {

@@ -43,6 +43,7 @@ type avenDetail struct {
 		Title     string           `json:"title"`
 		Status    model.TaskStatus `json:"status"`
 		Priority  string           `json:"priority"`
+		Labels    []string         `json:"labels"`
 		CreatedAt string           `json:"created_at"`
 	} `json:"task"`
 	Description string            `json:"description"`
@@ -74,6 +75,7 @@ func (d avenDetail) toTask() model.Task {
 		Severity:    severity,
 		RetryCount:  retries,
 		Metadata:    metadata,
+		Labels:      d.Task.Labels,
 		Description: d.Description,
 		Notes:       notes,
 		CreatedAt:   d.Task.CreatedAt,
@@ -96,8 +98,12 @@ func (a *Aven) ListReady(ctx context.Context) ([]model.Task, error) {
 	return a.list(ctx, "--status", "todo", "--ready")
 }
 
-func (a *Aven) ListDone(ctx context.Context) ([]model.Task, error) {
-	return a.list(ctx, "--status", "done")
+func (a *Aven) ListInReview(ctx context.Context) ([]model.Task, error) {
+	active, err := a.list(ctx, "--status", "active")
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(active, func(t model.Task) bool { return !InReview(t) }), nil
 }
 
 func (a *Aven) GetIndex(ctx context.Context) (Index, error) {
@@ -160,11 +166,14 @@ func (a *Aven) Update(ctx context.Context, ref string, u Update) error {
 	for _, k := range u.RemoveMetadata {
 		args = append(args, "--remove-metadata", k)
 	}
-	if err := a.createLabels(ctx, u.AddLabels); err != nil {
+	if err := a.createLabels(ctx, slices.Concat(u.AddLabels, u.RemoveLabels)); err != nil {
 		return err
 	}
 	for _, l := range u.AddLabels {
 		args = append(args, "--label", l)
+	}
+	for _, l := range u.RemoveLabels {
+		args = append(args, "--remove-label", l)
 	}
 	_, err := a.aven(ctx, "", args...)
 	return err
@@ -175,7 +184,7 @@ func (a *Aven) AddNote(ctx context.Context, ref, text string) error {
 	return err
 }
 
-// createLabels creates each label first, because aven edit --label rejects unknown labels.
+// createLabels creates each label first, because aven edit --label and --remove-label reject unknown labels.
 func (a *Aven) createLabels(ctx context.Context, labels []string) error {
 	for _, l := range labels {
 		if _, err := a.aven(ctx, "", "label", "create", l); err != nil {

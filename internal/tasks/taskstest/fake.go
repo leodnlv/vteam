@@ -63,6 +63,7 @@ func (f *Fake) Add(t model.Task) {
 
 func clone(t model.Task) model.Task {
 	t.Metadata = maps.Clone(t.Metadata)
+	t.Labels = slices.Clone(t.Labels)
 	t.Notes = slices.Clone(t.Notes)
 	return t
 }
@@ -87,8 +88,8 @@ func (f *Fake) ListReady(context.Context) ([]model.Task, error) {
 	return ready, nil
 }
 
-func (f *Fake) ListDone(context.Context) ([]model.Task, error) {
-	return f.filter(func(t model.Task) bool { return t.Status == model.StatusDone }), nil
+func (f *Fake) ListInReview(context.Context) ([]model.Task, error) {
+	return f.filter(tasks.InReview), nil
 }
 
 func (f *Fake) GetIndex(context.Context) (tasks.Index, error) {
@@ -105,7 +106,7 @@ func (f *Fake) Create(_ context.Context, body model.TaskContentBody, foundBy str
 	f.created = append(f.created, Created{Ref: ref, Body: body, FoundBy: foundBy, Labels: labels})
 	f.tasks = append(f.tasks, model.Task{
 		Ref: ref, Title: body.Title, Status: model.StatusInbox, Severity: body.Severity,
-		Metadata: map[string]string{model.MetaFoundBy: foundBy}, Description: tasks.FormatDescription(body),
+		Metadata: map[string]string{model.MetaFoundBy: foundBy}, Labels: slices.Clone(labels), Description: tasks.FormatDescription(body),
 	})
 	return ref, nil
 }
@@ -139,6 +140,12 @@ func (f *Fake) Update(ctx context.Context, ref string, u tasks.Update) error {
 		for _, k := range u.RemoveMetadata {
 			delete(t.Metadata, k)
 		}
+		for _, l := range u.AddLabels {
+			if !slices.Contains(t.Labels, l) {
+				t.Labels = append(t.Labels, l)
+			}
+		}
+		t.Labels = slices.DeleteFunc(t.Labels, func(l string) bool { return slices.Contains(u.RemoveLabels, l) })
 	}
 	return nil
 }

@@ -59,9 +59,11 @@ type projectStatus struct {
 	ready   []model.Task
 	loaded  loadedAgents
 	running []runningJob
-	// issues are the project's problems lines (see problems), found once per render.
-	issues []string
+	// issues are the project's problems (see problems), found once and tagged when rendered.
+	issues []issue
 }
+
+type issue struct{ glyph, text string }
 
 func load(ctx context.Context, d Deps) (projectStatus, error) {
 	ps := projectStatus{d: d}
@@ -107,16 +109,38 @@ type Project struct {
 
 var projectColors = []func(string) string{ansi.Cron, ansi.Tool, ansi.Accent, ansi.Live, ansi.Info}
 
+// Overview is vteam status --all split for the TUI: the Projects section, every section after it, and the board
+// the TUI draws its pipeline from (with each project's own sections, for when the TUI is scoped to it).
+type Overview struct {
+	Banner   string
+	Projects []string
+	Sections []string
+	Board    Board
+}
+
+func (o Overview) Lines() []string {
+	lines := append([]string{o.Banner}, o.Projects...)
+	return append(lines, o.Sections...)
+}
+
 // RenderAll renders every project in one set of sections, each row tagged with its project (when there is more
 // than one) and the waiting tasks merged oldest first. Projects that fail to load are listed under Waiting on you.
 // A non-zero pipeline adds the pipeline sections over all projects together.
 func RenderAll(ctx context.Context, root string, projects []Project, now time.Time, pipeline time.Duration) []string {
-	lines := []string{log.FormatBanner("status", fmt.Sprintf("%d projects", len(projects)))}
+	return LoadOverview(ctx, root, projects, now, pipeline).Lines()
+}
+
+// LoadOverview loads every project once and renders vteam status --all from it, keeping the board for the TUI.
+func LoadOverview(ctx context.Context, root string, projects []Project, now time.Time, pipeline time.Duration) Overview {
+	o := Overview{
+		Banner: log.FormatBanner("status", fmt.Sprintf("%d projects", len(projects))),
+		Board:  Board{SchedulerRunning: schedule.ReadPID(root) > 0},
+	}
 	scheduler := schedule.RenderScheduler(root, nil, now)
 	if len(projects) == 0 {
-		lines = append(lines, scheduler...)
-		lines = append(lines, log.FormatSection("Projects"))
-		return append(lines, log.FormatListItem(ansi.Muted("·"), ansi.Dim("no projects (run a vteam command in one to register it)")))
+		o.Projects = []string{log.FormatSection("Projects"), log.FormatListItem(ansi.Muted("·"), ansi.Dim("no projects (run a vteam command in one to register it)"))}
+		o.Sections = scheduler
+		return o
 	}
 
 	loaded := make([]projectStatus, len(projects))
@@ -135,31 +159,47 @@ func RenderAll(ctx context.Context, root string, projects []Project, now time.Ti
 		repoWidth = max(repoWidth, len([]rune(statedir.Short(repoOf(p)))))
 	}
 	r := report{now: now, limit: allWaitingLimit}
-	list := []string{log.FormatSection(fmt.Sprintf("Projects (%d)", len(projects)))}
+	o.Projects = []string{log.FormatSection(fmt.Sprintf("Projects (%d)", len(projects)))}
 	for i, p := range projects {
-		name := projectColors[i%len(projectColors)](ansi.Bold(log.PadEnd(p.Name, width)))
+		paint := projectColors[i%len(projectColors)]
 		tag := ""
 		if len(projects) > 1 {
-			tag = name + "  "
+			tag = paint(ansi.Bold(log.PadEnd(p.Name, width))) + "  "
 		}
-		repo := ansi.Muted(log.PadEnd(statedir.Short(repoOf(p)), repoWidth))
+		head := paint("▌") + ansi.Bold(log.PadEnd(p.Name, width)) + "  " + ansi.Muted(log.PadEnd(statedir.Short(repoOf(p)), repoWidth)) + "  "
+		var row, bar string
+		own := report{now: now, limit: waitingLimit}
 		if errs[i] != nil {
-			list = append(list, log.FormatListItem(ansi.Fail("✗"), name+"  "+repo+"  "+ansi.Fail("failed to load")))
+			row = log.FormatListItem(ansi.Fail("✗"), head+ansi.Fail("failed to load"))
 			text := errs[i].Error()
 			if tag == "" {
 				text = p.Name + ": " + text
 			}
-			r.broken = append(r.broken, log.FormatListItem(ansi.Fail("✗"), tag+text))
-			continue
+			own.broken = []string{log.FormatListItem(ansi.Fail("✗"), tag+text)}
+			r.broken = append(r.broken, own.broken...)
+		} else {
+			ps := loaded[i]
+			ps.tag = tag
+			ps.issues = ps.problems(ctx)
+			glyph, summary := ps.summary()
+			bar = ps.projectBar()
+			row = log.FormatListItem(glyph, head+bar+"  "+summary)
+			r.projects = append(r.projects, ps)
+			o.Board.Agents = append(o.Board.Agents, ps.boardAgents(p.Name, now)...)
+			o.Board.Tasks = append(o.Board.Tasks, ps.boardTasks(p.Name, now, pipeline)...)
+			own.projects = []projectStatus{ps}
 		}
-		loaded[i].tag = tag
-		loaded[i].issues = loaded[i].problems(ctx)
-		glyph, summary := loaded[i].summary()
-		list = append(list, log.FormatListItem(glyph, name+"  "+repo+"  "+summary))
-		r.projects = append(r.projects, loaded[i])
+		var sections []string
+		if p.Err == nil {
+			sections = own.render(schedule.RenderScheduler(root, &p.Deps.Project, now), pipeline)
+		} else {
+			sections = own.renderWaitingOnYou()
+		}
+		o.Projects = append(o.Projects, row)
+		o.Board.Projects = append(o.Board.Projects, BoardProject{Name: p.Name, Row: row, Bar: bar, Paint: paint, Sections: sections})
 	}
-	lines = append(lines, list...)
-	return append(lines, r.render(scheduler, pipeline)...)
+	o.Sections = r.render(scheduler, pipeline)
+	return o
 }
 
 func repoOf(p Project) string {
@@ -367,8 +407,8 @@ func describeNextPick(a *config.Agent, ready []model.Task, cfg *config.Config) s
 func (r report) renderAwaitingMerge() []string {
 	var rows []string
 	for _, ps := range r.projects {
-		for _, t := range ps.idx.ByStatus[model.StatusDone] {
-			if t.Metadata[model.MetaPRURL] != "" && t.Metadata[model.MetaMerged] != "true" {
+		for _, t := range ps.idx.ByStatus[model.StatusActive] {
+			if tasks.InReview(t) {
 				rows = append(rows, log.FormatListItem(ansi.Info("•"), ps.tag+ansi.Bold(t.Ref)+" "+t.Title+"  "+ansi.Muted(t.Metadata[model.MetaPRURL])))
 			}
 		}
@@ -385,7 +425,9 @@ func (r report) renderWaitingOnYou() []string {
 	items := slices.Clone(r.broken)
 	var waiting []waitingTask
 	for _, ps := range r.projects {
-		items = append(items, ps.issues...)
+		for _, is := range ps.issues {
+			items = append(items, log.FormatListItem(is.glyph, ps.tag+is.text))
+		}
 		waiting = append(waiting, collectWaiting(ps.tag, ps.idx.All, r.now)...)
 	}
 	items = append(items, renderWaiting(waiting, r.limit)...)
@@ -397,11 +439,11 @@ func (r report) renderWaitingOnYou() []string {
 
 // problems lists what is broken in the project: agents that fail to load, tasks no agent will pick, stuck claims,
 // leftover worktrees, and memory that needs pruning.
-func (ps projectStatus) problems(ctx context.Context) []string {
+func (ps projectStatus) problems(ctx context.Context) []issue {
 	d := ps.d
-	var items []string
-	warning := func(text string) { items = append(items, log.FormatListItem(ansi.Warn("!"), ps.tag+text)) }
-	failure := func(text string) { items = append(items, log.FormatListItem(ansi.Fail("✗"), ps.tag+text)) }
+	var items []issue
+	warning := func(text string) { items = append(items, issue{ansi.Warn("!"), text}) }
+	failure := func(text string) { items = append(items, issue{ansi.Fail("✗"), text}) }
 
 	for _, e := range ps.loaded.errors {
 		failure(e)
@@ -433,7 +475,7 @@ func (ps projectStatus) problems(ctx context.Context) []string {
 		ref := ansi.Bold(t.Ref)
 		pid := tasks.ClaimedPID(t)
 		switch {
-		case tasks.HeldBySession(t):
+		case tasks.HeldBySession(t), tasks.InReview(t):
 		case pid == 0:
 			warning(ref + " is active without a vteam claim " + ansi.Muted("(reset it by hand if it is stuck)"))
 		case t.Metadata[model.MetaClaimedHost] == d.Host && !d.IsAlive(pid):

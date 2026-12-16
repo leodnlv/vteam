@@ -166,6 +166,15 @@ func TestBuild(t *testing.T) {
 			"## Task Notes", "### t1\n\nfirst", "### t2\n\nsecond", "## Output Format", `"memoryUpdate"`, `"memoryFacts"`)
 	})
 
+	t.Run("lists a task waiting on its pull request as in review", func(t *testing.T) {
+		existing := []model.Task{
+			{Status: "active", Severity: "high", Title: "Reviewed", Metadata: map[string]string{"pr-url": "u"}, Labels: []string{"review"}},
+			{Status: "active", Severity: "low", Title: "Worked on"},
+		}
+		p := build(t, Input{Agent: &config.Agent{Name: "improver"}, Existing: existing})
+		requireOrder(t, p.UserPrompt, "- [in review] high | Reviewed", "- [active] low | Worked on")
+	})
+
 	t.Run("shows only the memory parts that exist", func(t *testing.T) {
 		agent := &config.Agent{Name: "coder", Memory: &config.Subagent{}}
 		p := build(t, Input{Agent: agent, MemoryFacts: "- a fact"})

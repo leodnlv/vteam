@@ -54,22 +54,21 @@ var stages = []stage{
 	stageRejected: {"rejected", "░", ansi.Muted},
 }
 
-// graphWidth is how wide the bars of Tasks created and the bar plus sparkline of Activity are, so the two
-// sections line up.
+// graphWidth is the longest bar of Tasks created and of Activity, so the two sections line up.
 const graphWidth = 40
 
 func stageOf(t model.Task) int {
 	hasPR := t.Metadata[model.MetaPRURL] != ""
 	switch t.Status {
 	case model.StatusDone:
-		switch {
-		case t.Metadata[model.MetaMerged] == "true":
+		if t.Metadata[model.MetaMerged] == "true" {
 			return stageMerged
-		case hasPR:
-			return stagePROpen
 		}
 		return stageDone
 	case model.StatusActive:
+		if tasks.InReview(t) {
+			return stagePROpen
+		}
 		return stageActive
 	case model.StatusBacklog:
 		return stageBacklog
@@ -87,7 +86,7 @@ func stageOf(t model.Task) int {
 func renderPipeline(p pipelineData, window time.Duration, now time.Time) []string {
 	since := now.Add(-window)
 	in := func(t time.Time) bool { return t.After(since) && !t.After(now) }
-	label := "last " + windowLabel(window)
+	label := "last " + WindowLabel(window)
 	width := len("sent back")
 	for _, t := range p.tasks {
 		if created, ok := parseTime(t.CreatedAt); ok && in(created) {
@@ -99,7 +98,7 @@ func renderPipeline(p pipelineData, window time.Duration, now time.Time) []strin
 	return append(lines, renderLeadTime(p, in, label, now)...)
 }
 
-func windowLabel(window time.Duration) string {
+func WindowLabel(window time.Duration) string {
 	if window >= 48*time.Hour && window%(24*time.Hour) == 0 {
 		return fmt.Sprintf("%dd", window/(24*time.Hour))
 	}
@@ -289,47 +288,16 @@ func renderActivity(p pipelineData, since time.Time, window time.Duration, label
 	for _, r := range rows {
 		most = max(most, len(r.times))
 	}
-	buckets := 12
-	if window > 48*time.Hour {
-		buckets = 14
-	}
-	barWidth := graphWidth - 2 - buckets
 	lines := []string{log.FormatSection("Activity · " + label)}
 	for _, r := range rows {
 		line := "  " + ansi.Bold(log.PadEnd(r.name, width)) + fmt.Sprintf("  %4d  ", len(r.times)) +
-			r.paint(log.PadEnd(hbar(len(r.times), most, barWidth), barWidth)) + "  " +
-			r.paint(spark(bucketize(r.times, since, window, buckets)))
+			r.paint(log.PadEnd(hbar(len(r.times), most, graphWidth), graphWidth))
 		if r.note != "" {
 			line += "  " + ansi.Muted(r.note)
 		}
 		lines = append(lines, line)
 	}
 	return lines
-}
-
-func bucketize(times []time.Time, since time.Time, window time.Duration, n int) []int {
-	out := make([]int, n)
-	for _, t := range times {
-		i := int(float64(t.Sub(since)) / float64(window) * float64(n))
-		out[min(max(i, 0), n-1)]++
-	}
-	return out
-}
-
-const sparkTicks = "▁▂▃▄▅▆▇█"
-
-func spark(values []int) string {
-	ticks := []rune(sparkTicks)
-	most := slices.Max(values)
-	var b strings.Builder
-	for _, v := range values {
-		if v == 0 {
-			b.WriteRune(' ')
-			continue
-		}
-		b.WriteRune(ticks[int(math.Ceil(float64(v)/float64(most)*float64(len(ticks))))-1])
-	}
-	return b.String()
 }
 
 const barPartials = " ▏▎▍▌▋▊▉"

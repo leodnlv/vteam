@@ -29,11 +29,13 @@ type Update struct {
 	Metadata       map[string]string
 	RemoveMetadata []string
 	AddLabels      []string
+	RemoveLabels   []string
 }
 
 type Manager interface {
 	ListReady(ctx context.Context) ([]model.Task, error)
-	ListDone(ctx context.Context) ([]model.Task, error)
+	// ListInReview returns the tasks whose pull request is waiting for review and merge (see InReview).
+	ListInReview(ctx context.Context) ([]model.Task, error)
 	GetIndex(ctx context.Context) (Index, error)
 	Create(ctx context.Context, body model.TaskContentBody, foundBy string, labels []string) (string, error)
 	Update(ctx context.Context, ref string, u Update) error

@@ -10,7 +10,7 @@ description: Adds tests for one under-tested function or feature per run.
 - Runs tests, type-check, and lint before reporting completion
 - Does not modify source code; only adds or updates test files
 - Does not commit or push; the orchestrator handles all git operations
-- Each PR it opens is recorded as a `done` task (`found-by: test-writer`), so the [merge ensurer](/reference/commands/ensure-merge/) tracks it and the [coder](/agents/coder/) applies review feedback when it is reopened
+- Each PR it opens is recorded as a task in review (`active` with the `review` label, `found-by: test-writer`), so the [merge ensurer](/reference/commands/ensure-merge/) tracks it and the [coder](/agents/coder/) applies review feedback when it is reopened
 - Default cron: every 2 hours at half past (`30 */2 * * *`)
 
 ```bash
