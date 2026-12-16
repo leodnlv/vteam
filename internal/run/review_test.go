@@ -124,6 +124,28 @@ func TestCodeReview(t *testing.T) {
 		}
 	})
 
+	t.Run("ignores a marker posted by another account", func(t *testing.T) {
+		h := setupReview(t, obj{"reviewFilter": obj{"authors": []string{"amy"}}})
+		h.platform.foreign = map[int][]string{1: {review.Marker("test-agent", "a1a1a1a1a1", false)}}
+		h.claude.thenText(reviewOutput("completed"))
+		h.mustRun()
+		requireContains(t, h.prompt(0).UserPrompt, "Number: #1")
+		if len(h.platform.reviews) != 1 || h.platform.reviews[0].Number != 1 {
+			t.Errorf("reviews = %+v", h.platform.reviews)
+		}
+	})
+
+	t.Run("counts a marker by the identity's account", func(t *testing.T) {
+		h := setupReview(t, obj{"reviewFilter": obj{"authors": []string{"amy"}}})
+		h.identity = fakeIdentity{login: "vteam-bot[bot]"}
+		h.platform.login = "vteam-bot[bot]"
+		h.platform.bodies = map[int][]string{1: {review.Marker("test-agent", "a1a1a1a1a1", false)}}
+		h.mustRun()
+		if len(h.claude.Calls()) != 0 {
+			t.Error("agent ran")
+		}
+	})
+
 	t.Run("skips a PR whose diff cannot be fetched and reviews the next one", func(t *testing.T) {
 		h := setupReview(t, nil)
 		h.platform.diffErrs = map[int]error{1: errors.New("HTTP 406: diff exceeded the maximum number of lines")}

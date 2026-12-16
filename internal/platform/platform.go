@@ -35,8 +35,10 @@ type Platform interface {
 	CreatePR(ctx context.Context, req PRRequest) (string, error)
 	// OpenPRs lists every open pull request, for code review agents to pick from.
 	OpenPRs(ctx context.Context) ([]model.OpenPR, error)
-	// ReviewBodies returns the text of the PR's reviews (GitHub) or notes (GitLab), oldest first.
-	ReviewBodies(ctx context.Context, number int) ([]string, error)
+	// ReviewBodies returns the PR's reviews (GitHub) or notes (GitLab) with their authors, oldest first.
+	ReviewBodies(ctx context.Context, number int) ([]model.ReviewBody, error)
+	// CurrentLogin returns the login of the account the platform CLI acts as, which is the author of the reviews it posts.
+	CurrentLogin(ctx context.Context) (string, error)
 	// PRDiff returns the PR's diff as the platform shows it and the commits a review comment is anchored to.
 	PRDiff(ctx context.Context, pr model.OpenPR) (model.PRDiff, error)
 	// PostReview posts a review, which approves refs.Head when review.Approve is set and is a comment otherwise. An
@@ -44,8 +46,8 @@ type Platform interface {
 	// went up.
 	PostReview(ctx context.Context, number int, refs model.DiffRefs, review model.CodeReview) (failed []int, err error)
 	// WithdrawApproval takes back the account's approval of the PR. On GitHub it dismisses the approving reviews whose
-	// body mine accepts, with message; GitLab has one approval per user and ignores both.
-	WithdrawApproval(ctx context.Context, number int, message string, mine func(body string) bool) error
+	// author and body mine accepts, with message; GitLab has one approval per user and ignores both.
+	WithdrawApproval(ctx context.Context, number int, message string, mine func(author, body string) bool) error
 }
 
 // New returns the client for p, or one that detects the platform from the origin remote when p is empty.

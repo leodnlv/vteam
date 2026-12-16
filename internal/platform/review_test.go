@@ -40,9 +40,10 @@ func TestGitHubOpenPRsNamesAppBotsByLogin(t *testing.T) {
 }
 
 func TestGitHubReviewBodiesReadsEveryPage(t *testing.T) {
-	r := responder(map[string]string{"gh api --paginate repos/{owner}/{repo}/pulls/4/reviews": `[{"body":"one"}][{"body":"two"}]`})
+	r := responder(map[string]string{"gh api --paginate repos/{owner}/{repo}/pulls/4/reviews": `[{"body":"one","user":{"login":"amy"}}][{"body":"two","user":{"login":"bot[bot]"}}]`})
 	bodies, err := (&GitHub{Exec: r}).ReviewBodies(ctx, 4)
-	if err != nil || !cmp.Equal([]string{"one", "two"}, bodies) {
+	want := []model.ReviewBody{{Author: "amy", Body: "one"}, {Author: "bot[bot]", Body: "two"}}
+	if err != nil || !cmp.Equal(want, bodies) {
 		t.Errorf("bodies %v err %v", bodies, err)
 	}
 }
@@ -105,9 +106,9 @@ func TestGitLabOpenPRs(t *testing.T) {
 }
 
 func TestGitLabReviewBodiesSkipsSystemNotes(t *testing.T) {
-	r := responder(map[string]string{"glab api --paginate projects/:id/merge_requests/7/notes": `[{"body":"added 1 commit","system":true},{"body":"review"}]`})
+	r := responder(map[string]string{"glab api --paginate projects/:id/merge_requests/7/notes": `[{"body":"added 1 commit","system":true},{"body":"review","author":{"username":"amy"}}]`})
 	bodies, err := (&GitLab{Exec: r}).ReviewBodies(ctx, 7)
-	if err != nil || !cmp.Equal([]string{"review"}, bodies) {
+	if err != nil || !cmp.Equal([]model.ReviewBody{{Author: "amy", Body: "review"}}, bodies) {
 		t.Errorf("bodies %v err %v", bodies, err)
 	}
 	if args := strings.Join(r.Args()[0], " "); !strings.Contains(args, "sort=asc") {
@@ -196,11 +197,12 @@ func TestGitHubPostReviewApproves(t *testing.T) {
 
 func TestGitHubWithdrawApprovalDismissesOnlyItsOwnApprovals(t *testing.T) {
 	r := responder(map[string]string{"gh api --paginate repos/{owner}/{repo}/pulls/4/reviews": `[
-		{"id":1,"state":"APPROVED","body":"mine"},
+		{"id":1,"state":"APPROVED","body":"mine","user":{"login":"Bot"}},
+			{"id":5,"state":"APPROVED","body":"mine","user":{"login":"mallory"}},
 		{"id":2,"state":"COMMENTED","body":"mine"},
 		{"id":3,"state":"APPROVED","body":"someone else"},
 		{"id":4,"state":"DISMISSED","body":"mine"}]`})
-	err := (&GitHub{Exec: r}).WithdrawApproval(ctx, 4, "not anymore", func(body string) bool { return body == "mine" })
+	err := (&GitHub{Exec: r}).WithdrawApproval(ctx, 4, "not anymore", func(author, body string) bool { return body == "mine" && author == "Bot" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,5 +253,16 @@ func TestGitLabWithdrawApproval(t *testing.T) {
 		if unapproved != approved || (!approved && len(args) != 1) {
 			t.Errorf("approved %t: calls = %v", approved, args)
 		}
+	}
+}
+
+func TestCurrentLogin(t *testing.T) {
+	gh, err := (&GitHub{Exec: responder(map[string]string{"gh api user --jq .login": "amy\n"})}).CurrentLogin(ctx)
+	if err != nil || gh != "amy" {
+		t.Errorf("github login %q err %v", gh, err)
+	}
+	gl, err := (&GitLab{Exec: responder(map[string]string{"glab api user": `{"username":"bob"}`})}).CurrentLogin(ctx)
+	if err != nil || gl != "bob" {
+		t.Errorf("gitlab login %q err %v", gl, err)
 	}
 }

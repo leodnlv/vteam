@@ -232,6 +232,8 @@ type fakePlatform struct {
 
 	openPRs     []model.OpenPR
 	bodies      map[int][]string
+	foreign     map[int][]string
+	login       string
 	diff        model.PRDiff
 	reviewErrs  []error
 	diffErrs    map[int]error
@@ -248,10 +250,26 @@ type postedReview struct {
 }
 
 func (f *fakePlatform) OpenPRs(context.Context) ([]model.OpenPR, error) { return f.openPRs, nil }
-func (f *fakePlatform) ReviewBodies(_ context.Context, number int) ([]string, error) {
+func (f *fakePlatform) ReviewBodies(_ context.Context, number int) ([]model.ReviewBody, error) {
 	f.bodyLookups = append(f.bodyLookups, number)
-	return f.bodies[number], nil
+	var out []model.ReviewBody
+	for _, b := range f.foreign[number] {
+		out = append(out, model.ReviewBody{Author: "mallory", Body: b})
+	}
+	for _, b := range f.bodies[number] {
+		out = append(out, model.ReviewBody{Author: f.currentLogin(), Body: b})
+	}
+	return out, nil
 }
+
+func (f *fakePlatform) currentLogin() string {
+	if f.login == "" {
+		return "vteam-reviewer"
+	}
+	return f.login
+}
+
+func (f *fakePlatform) CurrentLogin(context.Context) (string, error) { return f.currentLogin(), nil }
 func (f *fakePlatform) PRDiff(_ context.Context, pr model.OpenPR) (model.PRDiff, error) {
 	if err := f.diffErrs[pr.Number]; err != nil {
 		return model.PRDiff{}, err
@@ -278,9 +296,9 @@ func (f *fakePlatform) PostReview(_ context.Context, number int, refs model.Diff
 	return failed, nil
 }
 
-func (f *fakePlatform) WithdrawApproval(_ context.Context, number int, _ string, mine func(string) bool) error {
+func (f *fakePlatform) WithdrawApproval(_ context.Context, number int, _ string, mine func(author, body string) bool) error {
 	for _, body := range f.bodies[number] {
-		if mine(body) {
+		if mine(f.currentLogin(), body) {
 			f.withdrawn = append(f.withdrawn, number)
 			return nil
 		}

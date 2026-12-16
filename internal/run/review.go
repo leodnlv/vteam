@@ -12,6 +12,40 @@ import (
 	"github.com/leodnlv/vteam/internal/review"
 )
 
+// reviewerLogin is the login the agent's reviews are posted under: its identity's bot or token user, else the
+// platform CLI's own account. Only reviews by it count as the agent's earlier reviews.
+func (r *runner) reviewerLogin() (string, error) {
+	if r.Identity != nil {
+		login, err := r.Identity.Login(r.ctx)
+		if err != nil {
+			return "", fmt.Errorf("identity %q: %w", r.agent.Identity, err)
+		}
+		if fields := strings.Fields(login); len(fields) > 0 {
+			return fields[0], nil
+		}
+	}
+	login, err := r.Platform.CurrentLogin(r.ctx)
+	if err != nil {
+		return "", fmt.Errorf("look up the reviewing account: %w", err)
+	}
+	if login == "" {
+		return "", errors.New("look up the reviewing account: the platform returned no login")
+	}
+	return login, nil
+}
+
+// ownBodies keeps the review texts written by login. The marker is plain text anyone can post, so a marker from
+// another account must not mark a PR as reviewed.
+func ownBodies(bodies []model.ReviewBody, login string) []string {
+	var own []string
+	for _, b := range bodies {
+		if strings.EqualFold(b.Author, login) {
+			own = append(own, b.Body)
+		}
+	}
+	return own
+}
+
 // pickPRToReview returns the oldest open PR the agent's reviewFilter accepts whose head it has not reviewed yet,
 // or nil when there is none. Earlier reviews are found by the marker they end with, so the platform is the record.
 func (r *runner) pickPRToReview() (*model.CodeReviewContext, error) {
@@ -20,6 +54,12 @@ func (r *runner) pickPRToReview() (*model.CodeReviewContext, error) {
 		return nil, err
 	}
 	candidates := review.Candidates(open, r.agent.ReviewFilter)
+	var login string
+	if len(candidates) > 0 {
+		if login, err = r.reviewerLogin(); err != nil {
+			return nil, err
+		}
+	}
 	var failures []error
 	skip := func(pr model.OpenPR, err error) error {
 		if ctxErr := r.ctx.Err(); ctxErr != nil {
@@ -40,7 +80,7 @@ func (r *runner) pickPRToReview() (*model.CodeReviewContext, error) {
 			}
 			continue
 		}
-		reviewed := review.Reviewed(bodies, r.agent.Name)
+		reviewed := review.Reviewed(ownBodies(bodies, login), r.agent.Name)
 		head := strings.ToLower(pr.HeadSHA)
 		if slices.ContainsFunc(reviewed, func(rec review.Record) bool { return rec.SHA == head }) {
 			continue
@@ -203,7 +243,14 @@ func (r *runner) postReview(out model.AgentOutput) error {
 func (r *runner) withdrawApproval() {
 	cr := r.codeReview
 	message := fmt.Sprintf("🤖 vteam %s: the review of %s does not approve it", r.agent.Name, short(cr.Refs.Head))
-	mine := func(body string) bool { return review.IsMarkedBy(body, r.agent.Name) }
+	login, err := r.reviewerLogin()
+	if err != nil {
+		r.Log.Warn(fmt.Sprintf("failed to withdraw the approval of %s: %s", short(cr.PreviousSHA), err))
+		return
+	}
+	mine := func(author, body string) bool {
+		return strings.EqualFold(author, login) && review.IsMarkedBy(body, r.agent.Name)
+	}
 	if err := r.Platform.WithdrawApproval(r.ctx, cr.PR.Number, message, mine); err != nil {
 		r.Log.Warn(fmt.Sprintf("failed to withdraw the approval of %s: %s", short(cr.PreviousSHA), err))
 		return

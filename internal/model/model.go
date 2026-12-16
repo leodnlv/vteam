@@ -95,6 +95,12 @@ type ReviewComment struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+// ReviewBody is the text of one review (GitHub) or note (GitLab) and the login of the account that wrote it.
+type ReviewBody struct {
+	Author string
+	Body   string
+}
+
 type ReviewablePR struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`

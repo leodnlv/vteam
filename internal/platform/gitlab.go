@@ -300,7 +300,21 @@ func (g *GitLab) OpenPRs(ctx context.Context) ([]model.OpenPR, error) {
 	return prs, nil
 }
 
-func (g *GitLab) ReviewBodies(ctx context.Context, number int) ([]string, error) {
+func (g *GitLab) CurrentLogin(ctx context.Context) (string, error) {
+	out, err := g.glab(ctx, "api", "user")
+	if err != nil {
+		return "", err
+	}
+	var user struct {
+		Username string `json:"username"`
+	}
+	if err := decode(out, "glab user", &user); err != nil {
+		return "", err
+	}
+	return user.Username, nil
+}
+
+func (g *GitLab) ReviewBodies(ctx context.Context, number int) ([]model.ReviewBody, error) {
 	out, err := g.glab(ctx, "api", "--paginate", g.mrPath(number, "/notes?per_page=100&sort=asc&order_by=created_at"))
 	if err != nil {
 		return nil, err
@@ -309,10 +323,10 @@ func (g *GitLab) ReviewBodies(ctx context.Context, number int) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	var bodies []string
+	var bodies []model.ReviewBody
 	for _, n := range notes {
 		if !n.System {
-			bodies = append(bodies, n.Body)
+			bodies = append(bodies, model.ReviewBody{Author: n.Author.Username, Body: n.Body})
 		}
 	}
 	return bodies, nil
@@ -423,7 +437,7 @@ func (g *GitLab) approve(ctx context.Context, number int, sha string) error {
 	return err
 }
 
-func (g *GitLab) WithdrawApproval(ctx context.Context, number int, _ string, _ func(string) bool) error {
+func (g *GitLab) WithdrawApproval(ctx context.Context, number int, _ string, _ func(author, body string) bool) error {
 	approved, err := g.hasApproved(ctx, number)
 	if err != nil || !approved {
 		return err

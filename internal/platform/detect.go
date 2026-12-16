@@ -191,12 +191,20 @@ func (a *auto) OpenPRs(ctx context.Context) ([]model.OpenPR, error) {
 	return p.OpenPRs(ctx)
 }
 
-func (a *auto) ReviewBodies(ctx context.Context, number int) ([]string, error) {
+func (a *auto) ReviewBodies(ctx context.Context, number int) ([]model.ReviewBody, error) {
 	p, err := a.resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return p.ReviewBodies(ctx, number)
+}
+
+func (a *auto) CurrentLogin(ctx context.Context) (string, error) {
+	p, err := a.resolve(ctx)
+	if err != nil {
+		return "", err
+	}
+	return p.CurrentLogin(ctx)
 }
 
 func (a *auto) PRDiff(ctx context.Context, pr model.OpenPR) (model.PRDiff, error) {
@@ -215,7 +223,7 @@ func (a *auto) PostReview(ctx context.Context, number int, refs model.DiffRefs, 
 	return p.PostReview(ctx, number, refs, review)
 }
 
-func (a *auto) WithdrawApproval(ctx context.Context, number int, message string, mine func(string) bool) error {
+func (a *auto) WithdrawApproval(ctx context.Context, number int, message string, mine func(author, body string) bool) error {
 	p, err := a.resolve(ctx)
 	if err != nil {
 		return err
