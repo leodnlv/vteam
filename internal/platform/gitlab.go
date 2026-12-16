@@ -437,7 +437,7 @@ func (g *GitLab) approve(ctx context.Context, number int, sha string) error {
 	return err
 }
 
-func (g *GitLab) WithdrawApproval(ctx context.Context, number int, _ string, _ func(string) bool) error {
+func (g *GitLab) WithdrawApproval(ctx context.Context, number int, _ string, _ func(author, body string) bool) error {
 	approved, err := g.hasApproved(ctx, number)
 	if err != nil || !approved {
 		return err

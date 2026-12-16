@@ -442,13 +442,13 @@ func (g *GitHub) PostReview(ctx context.Context, number int, refs model.DiffRefs
 	return nil, err
 }
 
-func (g *GitHub) WithdrawApproval(ctx context.Context, number int, message string, mine func(body string) bool) error {
+func (g *GitHub) WithdrawApproval(ctx context.Context, number int, message string, mine func(author, body string) bool) error {
 	reviews, err := g.reviews(ctx, number)
 	if err != nil {
 		return err
 	}
 	for _, r := range reviews {
-		if r.State != "APPROVED" || !mine(r.Body) {
+		if r.State != "APPROVED" || !mine(r.User.Login, r.Body) {
 			continue
 		}
 		if _, err := g.gh(ctx, "api", "-X", "PUT", fmt.Sprintf("repos/{owner}/{repo}/pulls/%d/reviews/%d/dismissals", number, r.ID),

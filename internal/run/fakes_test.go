@@ -296,9 +296,9 @@ func (f *fakePlatform) PostReview(_ context.Context, number int, refs model.Diff
 	return failed, nil
 }
 
-func (f *fakePlatform) WithdrawApproval(_ context.Context, number int, _ string, mine func(string) bool) error {
+func (f *fakePlatform) WithdrawApproval(_ context.Context, number int, _ string, mine func(author, body string) bool) error {
 	for _, body := range f.bodies[number] {
-		if mine(body) {
+		if mine(f.currentLogin(), body) {
 			f.withdrawn = append(f.withdrawn, number)
 			return nil
 		}

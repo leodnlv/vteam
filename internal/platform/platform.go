@@ -46,8 +46,8 @@ type Platform interface {
 	// went up.
 	PostReview(ctx context.Context, number int, refs model.DiffRefs, review model.CodeReview) (failed []int, err error)
 	// WithdrawApproval takes back the account's approval of the PR. On GitHub it dismisses the approving reviews whose
-	// body mine accepts, with message; GitLab has one approval per user and ignores both.
-	WithdrawApproval(ctx context.Context, number int, message string, mine func(body string) bool) error
+	// author and body mine accepts, with message; GitLab has one approval per user and ignores both.
+	WithdrawApproval(ctx context.Context, number int, message string, mine func(author, body string) bool) error
 }
 
 // New returns the client for p, or one that detects the platform from the origin remote when p is empty.

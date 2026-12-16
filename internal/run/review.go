@@ -243,7 +243,14 @@ func (r *runner) postReview(out model.AgentOutput) error {
 func (r *runner) withdrawApproval() {
 	cr := r.codeReview
 	message := fmt.Sprintf("🤖 vteam %s: the review of %s does not approve it", r.agent.Name, short(cr.Refs.Head))
-	mine := func(body string) bool { return review.IsMarkedBy(body, r.agent.Name) }
+	login, err := r.reviewerLogin()
+	if err != nil {
+		r.Log.Warn(fmt.Sprintf("failed to withdraw the approval of %s: %s", short(cr.PreviousSHA), err))
+		return
+	}
+	mine := func(author, body string) bool {
+		return strings.EqualFold(author, login) && review.IsMarkedBy(body, r.agent.Name)
+	}
 	if err := r.Platform.WithdrawApproval(r.ctx, cr.PR.Number, message, mine); err != nil {
 		r.Log.Warn(fmt.Sprintf("failed to withdraw the approval of %s: %s", short(cr.PreviousSHA), err))
 		return

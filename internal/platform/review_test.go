@@ -197,11 +197,12 @@ func TestGitHubPostReviewApproves(t *testing.T) {
 
 func TestGitHubWithdrawApprovalDismissesOnlyItsOwnApprovals(t *testing.T) {
 	r := responder(map[string]string{"gh api --paginate repos/{owner}/{repo}/pulls/4/reviews": `[
-		{"id":1,"state":"APPROVED","body":"mine"},
+		{"id":1,"state":"APPROVED","body":"mine","user":{"login":"Bot"}},
+			{"id":5,"state":"APPROVED","body":"mine","user":{"login":"mallory"}},
 		{"id":2,"state":"COMMENTED","body":"mine"},
 		{"id":3,"state":"APPROVED","body":"someone else"},
 		{"id":4,"state":"DISMISSED","body":"mine"}]`})
-	err := (&GitHub{Exec: r}).WithdrawApproval(ctx, 4, "not anymore", func(body string) bool { return body == "mine" })
+	err := (&GitHub{Exec: r}).WithdrawApproval(ctx, 4, "not anymore", func(author, body string) bool { return body == "mine" && author == "Bot" })
 	if err != nil {
 		t.Fatal(err)
 	}
