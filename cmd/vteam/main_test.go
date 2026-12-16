@@ -176,6 +176,8 @@ func fakeGH() {
 func fakeGHAPI(dir, args string) {
 	posted := filepath.Join(dir, "gh-review-post.json")
 	switch {
+	case strings.HasPrefix(args, "user"):
+		fmt.Println("e2e-reviewer")
 	case strings.HasPrefix(args, "graphql"):
 		fmt.Println(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`)
 	case strings.Contains(args, "-X POST") && strings.Contains(args, "/reviews"):
@@ -188,7 +190,7 @@ func fakeGHAPI(dir, args string) {
 		}
 		reviews := []any{}
 		if data, err := os.ReadFile(posted); err == nil && json.Unmarshal(data, &review) == nil {
-			reviews = append(reviews, map[string]string{"body": review.Body})
+			reviews = append(reviews, map[string]any{"body": review.Body, "user": map[string]string{"login": "e2e-reviewer"}})
 		}
 		data, _ := json.Marshal(reviews)
 		fmt.Println(string(data))

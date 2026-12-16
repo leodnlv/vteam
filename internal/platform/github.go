@@ -377,6 +377,9 @@ type ghReview struct {
 	ID    int64  `json:"id"`
 	State string `json:"state"`
 	Body  string `json:"body"`
+	User  struct {
+		Login string `json:"login"`
+	} `json:"user"`
 }
 
 func (g *GitHub) reviews(ctx context.Context, number int) ([]ghReview, error) {
@@ -387,16 +390,24 @@ func (g *GitHub) reviews(ctx context.Context, number int) ([]ghReview, error) {
 	return decodeList[ghReview](out, "gh api pull reviews")
 }
 
-func (g *GitHub) ReviewBodies(ctx context.Context, number int) ([]string, error) {
+func (g *GitHub) ReviewBodies(ctx context.Context, number int) ([]model.ReviewBody, error) {
 	reviews, err := g.reviews(ctx, number)
 	if err != nil {
 		return nil, err
 	}
-	bodies := make([]string, len(reviews))
+	bodies := make([]model.ReviewBody, len(reviews))
 	for i, r := range reviews {
-		bodies[i] = r.Body
+		bodies[i] = model.ReviewBody{Author: r.User.Login, Body: r.Body}
 	}
 	return bodies, nil
+}
+
+func (g *GitHub) CurrentLogin(ctx context.Context) (string, error) {
+	out, err := g.gh(ctx, "api", "user", "--jq", ".login")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
 }
 
 func (g *GitHub) PRDiff(ctx context.Context, pr model.OpenPR) (model.PRDiff, error) {
