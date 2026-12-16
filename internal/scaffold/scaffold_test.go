@@ -113,3 +113,23 @@ func TestInitReportsWriteFailures(t *testing.T) {
 		t.Error("missing template found")
 	}
 }
+
+func TestReviewerTemplateRunsNoPRControlledScripts(t *testing.T) {
+	cwd, _ := initProject(t)
+	agent, err := config.ResolveAgent("reviewer", cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runners := []string{"just", "make", "npm", "pnpm", "yarn", "go test"}
+	for _, tool := range agent.AllowedTools {
+		rest, ok := strings.CutPrefix(tool, "Bash(")
+		if !ok {
+			continue
+		}
+		for _, runner := range runners {
+			if strings.HasPrefix(rest, runner+" ") {
+				t.Errorf("reviewer template allows %q, which runs PR-controlled code", tool)
+			}
+		}
+	}
+}

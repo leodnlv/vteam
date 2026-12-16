@@ -23,14 +23,7 @@
     "Bash(git blame *)",
     "Bash(git fetch *)",
     "Bash(git status *)",
-    "Bash(npm run *)",
-    "Bash(npm --prefix *)",
-    "Bash(pnpm run *)",
-    "Bash(pnpm -C *)",
-    "Bash(just *)",
-    "Bash(make *)",
-    "Bash(go vet *)",
-    "Bash(go test *)"
+    "Bash(go vet *)"
   ],
   "memory": {
     "model": "haiku"

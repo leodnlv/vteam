@@ -318,7 +318,7 @@ vteam run coder --focus "the issue about XYZ"
 | **security-analyst** | Scans for one security finding per run (dependencies, injection, data leaks, missing mechanisms) | Any language; read-only plus dependency audits (`npm/pnpm/yarn audit`, `govulncheck`, `pip-audit`, `cargo audit`, `bundle-audit`, `osv-scanner`; fix modes disallowed), `output: task`, no worktree, `cron: "15 */4 * * *"` |
 | **coder**            | Picks a task and implements a fix | `input: task`, `worktree: true`, `autoPR: true`, `taskFilter: { "found-by": ["improver", "security-analyst", "test-writer", null] }`, `cron: "*/5 * * * *"` |
 | **test-writer**      | Adds tests for untested code; each PR is recorded as a task in review | `worktree: true`, `autoPR: true`, `cron: "30 */2 * * *"` |
-| **reviewer**         | Reviews teammates' open PRs and posts a comment-only review, once per head commit | `input: review`, `worktree: true`, `readOnly: true`, `model: opus`, phased review (ticket, full files, CI checks without installing deps, 🔴/🟡/🔵 findings, verdict + checks table), read/git/`Agent`/script-runner tools, `reviewFilter.authors` to fill in, `skipLabels: ["no-bot-review"]`, `cron: "*/30 * * * *"` |
+| **reviewer**         | Reviews teammates' open PRs and posts a comment-only review, once per head commit | `input: review`, `worktree: true`, `readOnly: true`, `model: opus`, phased review (ticket, full files, CI config read without running scripts, 🔴/🟡/🔵 findings, verdict + checks table), read/git/`Agent` tools and no script runners (they would execute PR code), `reviewFilter.authors` to fill in, `skipLabels: ["no-bot-review"]`, `cron: "*/30 * * * *"` |
 
 ## Creating a custom agent
 
