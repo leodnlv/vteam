@@ -94,8 +94,7 @@ func renderPipeline(p pipelineData, window time.Duration, now time.Time) []strin
 		}
 	}
 	lines := renderCreated(p, in, label, width)
-	lines = append(lines, renderActivity(p, since, window, label, width)...)
-	return append(lines, renderLeadTime(p, in, label, now)...)
+	return append(lines, renderActivity(p, since, window, label, width)...)
 }
 
 func WindowLabel(window time.Duration) string {
@@ -312,59 +311,6 @@ func hbar(v, most, width int) string {
 		bar += string([]rune(barPartials)[rem])
 	}
 	return bar
-}
-
-func renderLeadTime(p pipelineData, in func(time.Time) bool, label string, now time.Time) []string {
-	var toPR, work, inbox, review []time.Duration
-	for _, t := range p.tasks {
-		created, createdOK := parseTime(t.CreatedAt)
-		pr, prOK := firstPR(t)
-		// A PR receipt task (see recordPRTask) is created with its PR already open; it never waited for anything.
-		if createdOK && prOK && in(pr) && pr.Sub(created) >= time.Minute {
-			toPR = append(toPR, pr.Sub(created))
-		}
-		switch stageOf(t) {
-		case stageInbox:
-			if createdOK {
-				inbox = append(inbox, now.Sub(created))
-			}
-		case stagePROpen:
-			if prOK {
-				review = append(review, now.Sub(pr))
-			}
-		}
-	}
-	for _, r := range p.runs {
-		start, startOK := parseTime(r.StartedAt)
-		end, endOK := parseTime(r.CompletedAt)
-		if r.TaskRef != "" && r.CommitSHA != "" && r.Status == model.RunCompleted && startOK && endOK && in(start) {
-			work = append(work, end.Sub(start))
-		}
-	}
-	lines := []string{
-		log.FormatSection("Lead time"),
-		"  " + strings.Repeat(" ", 26) + ansi.Muted(log.PadEnd("median", 10)+log.PadEnd("p90", 10)),
-	}
-	row := func(name string, ds []time.Duration, unit string) string {
-		head := "  " + log.PadEnd(name, 26)
-		if len(ds) == 0 {
-			return head + ansi.Dim(log.PadEnd("—", 10)+log.PadEnd("—", 10)) + ansi.Muted("0 "+unit)
-		}
-		return head + ansi.Bold(log.PadEnd(log.FormatAge(quantile(ds, 0.5)), 10)) +
-			log.PadEnd(log.FormatAge(quantile(ds, 0.9)), 10) + ansi.Muted(fmt.Sprintf("%d %s", len(ds), unit))
-	}
-	return append(lines,
-		row("created → first PR", toPR, "PRs · "+label),
-		row("picked → pushed", work, "runs · "+label),
-		row("waiting in inbox", inbox, "tasks · now"),
-		row("open PRs waiting", review, "PRs · now"),
-	)
-}
-
-func quantile(ds []time.Duration, q float64) time.Duration {
-	sorted := slices.Clone(ds)
-	slices.Sort(sorted)
-	return sorted[min(len(sorted)-1, int(q*float64(len(sorted))))]
 }
 
 // wrapJoined joins items with sep into lines no wider than width visible columns.

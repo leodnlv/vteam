@@ -106,27 +106,6 @@ func TestPipelineCountsTheLast24Hours(t *testing.T) {
 	}
 }
 
-func TestPipelineLeadTimes(t *testing.T) {
-	lines := renderPipeline(pipelineFixture(), 24*time.Hour, pipelineNow)
-
-	toPR := field(t, lines, "created → first PR")
-	if got := strings.Join(toPR[:5], " "); got != "5h 0m 5h 0m 2" {
-		t.Errorf("created → first PR = %q, want T-OPEN (5h) and T-CLOSED (2h), without the receipt task", got)
-	}
-	work := field(t, lines, "picked → pushed")
-	if work[0] != "20m" || work[1] != "20m" || work[2] != "2" {
-		t.Errorf("picked → pushed = %v, want 20m, 20m over the 2 pushing runs in the window", work)
-	}
-	inbox := field(t, lines, "waiting in inbox")
-	if strings.Join(inbox[:4], " ") != "2h 0m 2h 0m" {
-		t.Errorf("waiting in inbox = %v", inbox)
-	}
-	review := field(t, lines, "open PRs waiting")
-	if strings.Join(review[:2], " ") != "5h 0m" {
-		t.Errorf("open PR age counts from the first PR note: %v", review)
-	}
-}
-
 func TestWaitingTasksAreOldestFirstAndCapped(t *testing.T) {
 	all := pipelineFixture().tasks
 	for i := range 5 {
@@ -170,9 +149,6 @@ func TestPipelineWithNoTasks(t *testing.T) {
 
 	if !strings.Contains(out, "no tasks created") {
 		t.Errorf("want a placeholder:\n%s", out)
-	}
-	if !strings.Contains(out, "—         —         0 PRs") {
-		t.Errorf("empty lead times show dashes:\n%s", out)
 	}
 }
 
