@@ -35,7 +35,7 @@ type Deps struct {
 	IsAlive func(pid int) bool
 	// Orphans lists worktrees under worktreeDir (absolute) that no path in inUse refers to.
 	Orphans func(ctx context.Context, repoRoot, worktreeDir string, inUse []string) ([]string, error)
-	// Pipeline is the window of the pipeline sections (tasks created, activity, lead time)
+	// Pipeline is the window of the pipeline sections (tasks created, activity)
 	// added after the rest; zero leaves them out.
 	Pipeline time.Duration
 }
