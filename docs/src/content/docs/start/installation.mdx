@@ -11,6 +11,7 @@ description: Prerequisites and how to install the vteam binary.
 - **aven**: the local-first task manager CLI. `aven` must be installed and on your PATH; vteam stores all tasks in it.
 - **`gh`** (GitHub CLI) or **`glab`** (GitLab CLI): required for automatic pull request creation. Without it, branches are pushed but PRs must be created manually.
 - **workmux** and **tmux**: only for [interactive runs](/guides/interactive-mode/).
+- **terminal-notifier** (macOS, optional): gives [desktop notifications](/configuration/notifications/) their own icon and makes PR notifications clickable. Without it they fall back to `osascript`.
 
 | Tool     | Required   | Purpose                                  |
 | -------- | ---------- | ---------------------------------------- |
@@ -19,6 +20,7 @@ description: Prerequisites and how to install the vteam binary.
 | `aven`   | Yes        | Task storage and lifecycle               |
 | `gh`     | For GitHub | Pull request creation (`gh pr create`)   |
 | `glab`   | For GitLab | Pull request creation (`glab mr create`) |
+| `terminal-notifier` | Optional (macOS) | Notification icon and clickable PR links |
 
 ## Install
 
