@@ -254,7 +254,7 @@ Place alongside AGENT.md; its content is the curation agent's system prompt and 
 1. Injects the durable facts (`memory/<agent-name>/facts.md` in the project state directory) and the rolling log (`store.md`) into the agent's prompt before each run, as `### Durable Facts` and `### Recent Runs`
 2. Appends the agent's `memoryFacts` to `facts.md` (one `- ` line each, exact duplicates skipped). No LLM rewrites that file; humans prune it, and `vteam status` warns past 50 lines
 3. Appends the agent's `memoryUpdate` to `store.md` under a heading it builds itself (date, status, task, reviewed PR and author, PR URL, tasks created, focus), so the agent should leave those out
-4. When the log has more non-blank lines than `maxLines`, spawns a curation agent that compacts it per the MEMORY.md rules (it never sees the facts) and returns `{ log }` through `--json-schema`. The old log is kept in `store.md.prev`; an empty compaction or one under a quarter of the earlier log is rejected and the appended log stays
+4. When the log has more non-blank lines than `maxLines`, spawns a curation agent that compacts it per the MEMORY.md rules (it never sees the facts) and returns `{ log }` through `--json-schema`. The old log is kept in `store.md.prev`; an empty compaction or one with under a quarter of the earlier log's non-blank lines is rejected and the appended log stays
 
 MEMORY.md only governs the log:
 

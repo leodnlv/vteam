@@ -98,7 +98,7 @@ func TestReplaceLogKeepsThePreviousLog(t *testing.T) {
 }
 
 func TestCheckCompacted(t *testing.T) {
-	previous := strings.Repeat("- entry\n", 20)
+	previous := strings.Repeat("- "+strings.Repeat("a long entry ", 20)+"\n", 20)
 	for name, c := range map[string]struct {
 		compacted string
 		ok        bool
@@ -107,6 +107,8 @@ func TestCheckCompacted(t *testing.T) {
 		"empty":                     {"  \n", false},
 		"only the newest entry":     {"- entry", false},
 		"anything for an empty log": {"- entry", true},
+		"long lines summarized":     {strings.Repeat("- e\n", 5), true},
+		"blank lines do not count":  {strings.Repeat("- entry\n\n\n", 4), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			prev := previous

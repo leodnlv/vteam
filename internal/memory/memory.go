@@ -62,16 +62,16 @@ func ReplaceLog(state, agent, content string) error {
 	return write(LogPath(state, agent), strings.TrimSpace(content)+"\n")
 }
 
-// CheckCompacted rejects a compaction that cannot be a rewrite of the log: an empty one, or one under a quarter of the
-// log as it was before this run's entry, which means the curation agent dropped the log (returning only the new
-// entry, say).
+// CheckCompacted rejects a compaction that cannot be a rewrite of the log: an empty one, or one with under a quarter of
+// the non-blank lines of the log as it was before this run's entry, which means the curation agent dropped the log
+// (returning only the new entry, say). It counts lines, not bytes, like the budget the compaction aims for: a faithful
+// summary shortens long lines far more than it removes them.
 func CheckCompacted(previous, compacted string) error {
-	compacted = strings.TrimSpace(compacted)
-	if compacted == "" {
+	if strings.TrimSpace(compacted) == "" {
 		return errors.New("the compacted log is empty")
 	}
-	if len(compacted)*4 < len(strings.TrimSpace(previous)) {
-		return fmt.Errorf("the compacted log is %d bytes, under a quarter of the previous %d", len(compacted), len(previous))
+	if got, was := Lines(compacted), Lines(previous); got*4 < was {
+		return fmt.Errorf("the compacted log has %d lines, under a quarter of the previous %d", got, was)
 	}
 	return nil
 }

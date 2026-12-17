@@ -9,6 +9,7 @@
     "Grep"
   ],
   "memory": {
-    "model": "haiku"
+    "model": "haiku",
+    "maxLines": 60
   }
 }

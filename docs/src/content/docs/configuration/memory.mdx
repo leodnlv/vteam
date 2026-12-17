@@ -23,7 +23,7 @@ The curation agent's model and tools go in the `memory` section of `agent.json`,
 2. The agent may include `memoryFacts` (a list of strings) and `memoryUpdate` (a string) in its structured JSON output
 3. After the run, the orchestrator appends the new facts to `facts.md`
 4. If there is a `memoryUpdate`, the orchestrator appends it to `store.md` under a heading such as `### 2026-12-02 14:03 · completed · task "Fix login" · PR https://…`
-5. If the log now has more non-blank lines than `maxLines`, a small curation agent compacts it according to the `MEMORY.md` rules (it never sees the facts). vteam keeps the previous log in `store.md.prev`, and refuses a compaction that is empty or drops most of the log
+5. If the log now has more non-blank lines than `maxLines`, a small curation agent compacts it according to the `MEMORY.md` rules (it never sees the facts). vteam keeps the previous log in `store.md.prev`, and refuses a compaction that is empty or keeps under a quarter of the log's lines
 
 Memory files live in the project's state directory, not in the repository; they are local workflow state. A curation agent failure is non-fatal and does not affect the agent run's exit status.
 
