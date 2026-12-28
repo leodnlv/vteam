@@ -19,7 +19,7 @@ Copies the skills that ship inside the vteam binary into your coding agent's ski
 
 Each installed skill has a `.vteam-skill` file with a hash of what vteam wrote. While the files still match it, vteam updates the skill. If you edited the skill, or vteam did not install it, vteam keeps your version and says so, unless you pass `--force`.
 
-Older versions of vteam installed symlinks to a checkout. Installing replaces those with copies and leaves the checkout alone.
+Older versions of vteam installed symlinks to a checkout. Installing replaces those with copies and leaves the checkout alone. A symlink to anywhere else, such as your own version of a skill in a dotfiles directory, is kept unless you pass `--force`.
 
 ### Keeping the skills in git
 
@@ -32,6 +32,6 @@ vteam skill uninstall
 vteam skill uninstall --pi
 ```
 
-Removes the skills, including symlinks from older versions. It takes the same flags, and also keeps skills you changed unless you pass `--force`.
+Removes the skills, including symlinks to a checkout from older versions. It takes the same flags, and also keeps skills you changed unless you pass `--force`.
 
 See [Claude Code skills](/reference/claude-code-skills/) for what each skill does.

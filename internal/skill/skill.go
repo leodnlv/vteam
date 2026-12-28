@@ -77,8 +77,8 @@ func Discover(source fs.FS) ([]Skill, error) {
 	return skills, nil
 }
 
-// Install copies every skill in source into target. Symlinks, which older versions of vteam created, are replaced;
-// directories vteam did not write, or that were changed since, are only replaced with force.
+// Install copies every skill in source into target. Symlinks to a checkout, which older versions of vteam created, are
+// replaced; anything else vteam did not write, or that was changed since, is only replaced with force.
 func Install(source fs.FS, target string, force bool, out io.Writer) error {
 	skills, err := Discover(source)
 	if err != nil {
@@ -123,7 +123,7 @@ func Install(source fs.FS, target string, force bool, out io.Writer) error {
 	return nil
 }
 
-// Uninstall removes the skills in source from target, keeping the same directories Install would keep.
+// Uninstall removes the skills in source from target, keeping whatever Install would keep.
 func Uninstall(source fs.FS, target string, force bool, out io.Writer) error {
 	skills, err := Discover(source)
 	if err != nil {
@@ -179,7 +179,10 @@ func inspect(dest, want string) (state, string, error) {
 		return missing, "", err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return symlink, "", nil
+		if linksToCheckout(dest) {
+			return symlink, "", nil
+		}
+		return foreign, "", nil
 	}
 	if !info.IsDir() {
 		return foreign, "", nil
@@ -192,6 +195,24 @@ func inspect(dest, want string) (state, string, error) {
 		return managed, got, nil
 	}
 	return foreign, got, nil
+}
+
+// linksToCheckout recognizes the links older versions of vteam created: absolute, to skills/<name> in a vteam checkout
+// that may have been moved or deleted since.
+func linksToCheckout(link string) bool {
+	target, err := os.Readlink(link)
+	if err != nil || !filepath.IsAbs(target) {
+		return false
+	}
+	skillsDir := filepath.Dir(target)
+	if filepath.Base(target) != filepath.Base(link) || filepath.Base(skillsDir) != "skills" {
+		return false
+	}
+	if _, err := os.Stat(target); os.IsNotExist(err) {
+		return true
+	}
+	_, err = os.Stat(filepath.Join(filepath.Dir(skillsDir), "cmd", "vteam"))
+	return err == nil
 }
 
 func readMarker(dir string) string {

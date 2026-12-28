@@ -75,14 +75,21 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-func symlinkedSkill(t *testing.T, target string) (sourceFile string) {
+func linkSkill(t *testing.T, source, target string) {
 	t.Helper()
-	checkout := filepath.Join(t.TempDir(), "vteam")
-	sourceFile = filepath.Join(checkout, "SKILL.md")
-	writeFile(t, sourceFile, "checkout")
-	if err := os.Symlink(checkout, filepath.Join(target, "vteam")); err != nil {
+	if err := os.Symlink(source, filepath.Join(target, "vteam")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func symlinkedSkill(t *testing.T, target string) (sourceFile string) {
+	t.Helper()
+	checkout := t.TempDir()
+	writeFile(t, filepath.Join(checkout, "cmd", "vteam", "main.go"), "package main")
+	source := filepath.Join(checkout, "skills", "vteam")
+	sourceFile = filepath.Join(source, "SKILL.md")
+	writeFile(t, sourceFile, "checkout")
+	linkSkill(t, source, target)
 	return sourceFile
 }
 
@@ -136,9 +143,9 @@ func TestInstall(t *testing.T) {
 		wantFile(t, sourceFile, "checkout")
 	})
 
-	t.Run("replaces a dangling symlink", func(t *testing.T) {
+	t.Run("replaces a symlink to a checkout that is gone", func(t *testing.T) {
 		target := t.TempDir()
-		_ = os.Symlink("/does/not/exist", filepath.Join(target, "vteam"))
+		linkSkill(t, "/does/not/exist/skills/vteam", target)
 		install(t, source("v1"), target, false)
 		wantFile(t, filepath.Join(target, "vteam", "SKILL.md"), "v1")
 	})
@@ -214,6 +221,29 @@ func TestUninstall(t *testing.T) {
 		uninstall(t, source("v1"), target, true)
 		wantMissing(t, filepath.Join(target, "vteam"))
 	})
+}
+
+func TestKeepsSymlinksVteamDidNotCreate(t *testing.T) {
+	personal := filepath.Join(t.TempDir(), "skills", "vteam")
+	writeFile(t, filepath.Join(personal, "SKILL.md"), "mine")
+	for name, linked := range map[string]string{
+		"skill outside a checkout": personal,
+		"dangling elsewhere":       "/does/not/exist",
+		"relative":                 "../../dotfiles/skills/vteam",
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := t.TempDir()
+			linkSkill(t, linked, target)
+			wantOutput(t, install(t, source("v1"), target, false), "! vteam kept")
+			wantOutput(t, uninstall(t, source("v1"), target, false), "! vteam kept")
+			if got, _ := os.Readlink(filepath.Join(target, "vteam")); got != linked {
+				t.Errorf("link = %q, want %q", got, linked)
+			}
+			wantOutput(t, install(t, source("v1"), target, true), "✓ vteam overwritten")
+			wantFile(t, filepath.Join(target, "vteam", "SKILL.md"), "v1")
+		})
+	}
+	wantFile(t, filepath.Join(personal, "SKILL.md"), "mine")
 }
 
 func TestTargets(t *testing.T) {
