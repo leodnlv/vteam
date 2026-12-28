@@ -1,0 +1,29 @@
+# vteam skill install writes the embedded skills as plain files, from any directory.
+exec vteam skill install
+stdout 'vteam ▸ skill install   ~/\.claude/skills'
+stdout '✓ vteam-submit installed'
+exists $HOME/.claude/skills/vteam/SKILL.md $HOME/.claude/skills/create-vteam-agent/SKILL.md $HOME/.claude/skills/vteam-submit/SKILL.md
+! exists $HOME/.pi
+
+# --pi targets pi's configuration directory.
+exec vteam skill install --pi
+stdout 'vteam ▸ skill install   ~/\.pi/agent/skills'
+exists $HOME/.pi/agent/skills/vteam/SKILL.md
+env PI_CODING_AGENT_DIR=$WORK/pi
+exec vteam skill install --pi
+exists $WORK/pi/skills/vteam/SKILL.md
+
+# Edited skills survive unless forced.
+cp mine.md $WORK/pi/skills/vteam/SKILL.md
+exec vteam skill install --pi
+stdout '! vteam kept'
+cmp $WORK/pi/skills/vteam/SKILL.md mine.md
+exec vteam skill uninstall --pi
+stdout '! vteam kept'
+stdout '✓ vteam-submit removed'
+exec vteam skill uninstall --pi --force
+! exists $WORK/pi/skills/vteam
+exists $HOME/.claude/skills/vteam/SKILL.md
+
+-- mine.md --
+my own version

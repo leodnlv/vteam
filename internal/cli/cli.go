@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -35,6 +36,7 @@ import (
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tui"
 	"github.com/leodnlv/vteam/internal/workmux"
+	"github.com/leodnlv/vteam/skills"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -582,23 +584,28 @@ func cronEnable(out io.Writer, dir string, p statedir.Project, args []string) er
 }
 
 func skillCmd() *cobra.Command {
-	cmd := &cobra.Command{Use: "skill", Short: "Manage Claude Code skills from this project"}
-	action := func(fn func(cwd, target string, out io.Writer) error) func(*cobra.Command, []string) error {
-		return func(cmd *cobra.Command, _ []string) error {
-			dir, err := cwd()
-			if err != nil {
-				return err
-			}
-			target, err := skill.DefaultTarget()
-			if err != nil {
-				return err
-			}
-			return fn(dir, target, cmd.OutOrStdout())
-		}
-	}
+	cmd := &cobra.Command{Use: "skill", Short: "Install vteam's skills for Claude Code or pi"}
 	cmd.AddCommand(
-		&cobra.Command{Use: "install", Short: "Symlink skills from skills/ into ~/.claude/skills/", Args: cobra.NoArgs, RunE: action(skill.Install)},
-		&cobra.Command{Use: "uninstall", Short: "Remove skill symlinks from ~/.claude/skills/", Args: cobra.NoArgs, RunE: action(skill.Uninstall)},
+		skillActionCmd("install", "Copy vteam's skills into ~/.claude/skills/", "overwrite skills that were changed by hand or not installed by vteam", skill.Install),
+		skillActionCmd("uninstall", "Remove vteam's skills from ~/.claude/skills/", "remove skills even when they were changed by hand or not installed by vteam", skill.Uninstall),
 	)
+	return cmd
+}
+
+func skillActionCmd(use, short, forceUsage string, action func(source fs.FS, target string, force bool, out io.Writer) error) *cobra.Command {
+	var pi, force bool
+	cmd := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		targetDir := skill.ClaudeDir
+		if pi {
+			targetDir = skill.PiDir
+		}
+		target, err := targetDir()
+		if err != nil {
+			return err
+		}
+		return action(skills.FS, target, force, cmd.OutOrStdout())
+	}}
+	cmd.Flags().BoolVar(&pi, "pi", false, "use pi's skills directory (~/.pi/agent/skills/, or under $PI_CODING_AGENT_DIR)")
+	cmd.Flags().BoolVar(&force, "force", false, forceUsage)
 	return cmd
 }

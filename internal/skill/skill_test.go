@@ -2,170 +2,263 @@ package skill
 
 import (
 	"bytes"
-	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/leodnlv/vteam/skills"
 )
 
-func repoWithSkills(t *testing.T, names ...string) string {
-	t.Helper()
-	cwd := t.TempDir()
-	for _, n := range names {
-		_ = os.MkdirAll(filepath.Join(cwd, "skills", n), 0o755)
-		_ = os.WriteFile(filepath.Join(cwd, "skills", n, "SKILL.md"), []byte("# "+n), 0o644)
+func source(content string) fstest.MapFS {
+	return fstest.MapFS{
+		"SETUP.md":           {Data: []byte("not a skill")},
+		"empty/notes.md":     {Data: []byte("not a skill")},
+		"vteam/SKILL.md":     {Data: []byte(content)},
+		"vteam/refs/more.md": {Data: []byte("more")},
 	}
-	return cwd
 }
 
-func link(t *testing.T, path string) string {
+func install(t *testing.T, src fs.FS, target string, force bool) string {
 	t.Helper()
-	target, err := os.Readlink(path)
+	var out bytes.Buffer
+	if err := Install(src, target, force, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+func uninstall(t *testing.T, src fs.FS, target string, force bool) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := Uninstall(src, target, force, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+func wantOutput(t *testing.T, out, want string) {
+	t.Helper()
+	if !strings.Contains(out, want) {
+		t.Errorf("missing %q in:\n%s", want, out)
+	}
+}
+
+func wantFile(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return target
+	if string(got) != want {
+		t.Errorf("%s = %q, want %q", path, got, want)
+	}
 }
 
-func TestDiscover(t *testing.T) {
-	t.Run("returns nothing without a skills directory", func(t *testing.T) {
-		if s := Discover(t.TempDir()); len(s) != 0 {
-			t.Errorf("skills = %v", s)
-		}
-	})
-	t.Run("ignores directories without SKILL.md and plain files", func(t *testing.T) {
-		cwd := repoWithSkills(t, "real")
-		_ = os.MkdirAll(filepath.Join(cwd, "skills", "empty"), 0o755)
-		_ = os.WriteFile(filepath.Join(cwd, "skills", "SETUP.md"), []byte("x"), 0o644)
-		want := []Skill{{Name: "real", Source: filepath.Join(cwd, "skills", "real")}}
-		if diff := cmp.Diff(want, Discover(cwd)); diff != "" {
-			t.Error(diff)
-		}
-	})
+func wantMissing(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("%s exists (err %v)", path, err)
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func linkSkill(t *testing.T, source, target string) {
+	t.Helper()
+	if err := os.Symlink(source, filepath.Join(target, "vteam")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func symlinkedSkill(t *testing.T, target string) (sourceFile string) {
+	t.Helper()
+	checkout := t.TempDir()
+	writeFile(t, filepath.Join(checkout, "cmd", "vteam", "main.go"), "package main")
+	source := filepath.Join(checkout, "skills", "vteam")
+	sourceFile = filepath.Join(source, "SKILL.md")
+	writeFile(t, sourceFile, "checkout")
+	linkSkill(t, source, target)
+	return sourceFile
+}
+
+func TestEmbeddedSkills(t *testing.T) {
+	found, err := Discover(skills.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range found {
+		names = append(names, s.Name)
+	}
+	if diff := cmp.Diff([]string{"create-vteam-agent", "vteam", "vteam-submit"}, names); diff != "" {
+		t.Error(diff)
+	}
 }
 
 func TestInstall(t *testing.T) {
-	t.Run("creates symlinks, creating the target directory", func(t *testing.T) {
-		cwd := repoWithSkills(t, "vteam", "create-vteam-agent")
+	t.Run("writes plain files, creating the target directory", func(t *testing.T) {
 		target := filepath.Join(t.TempDir(), "nested", "skills")
-		var out bytes.Buffer
-		if err := Install(cwd, target, &out); err != nil {
-			t.Fatal(err)
-		}
-		for _, n := range []string{"vteam", "create-vteam-agent"} {
-			if got := link(t, filepath.Join(target, n)); got != filepath.Join(cwd, "skills", n) {
-				t.Errorf("%s -> %s", n, got)
-			}
-		}
-		if !strings.Contains(out.String(), "Installed 2 skill(s).") {
-			t.Errorf("output:\n%s", out.String())
+		wantOutput(t, install(t, source("v1"), target, false), "✓ vteam installed")
+		wantFile(t, filepath.Join(target, "vteam", "SKILL.md"), "v1")
+		wantFile(t, filepath.Join(target, "vteam", "refs", "more.md"), "more")
+		entries, _ := os.ReadDir(target)
+		if len(entries) != 1 {
+			t.Errorf("entries = %v", entries)
 		}
 	})
 
-	t.Run("skips already-installed skills", func(t *testing.T) {
-		cwd := repoWithSkills(t, "vteam")
+	t.Run("is idempotent", func(t *testing.T) {
 		target := t.TempDir()
-		_ = Install(cwd, target, &bytes.Buffer{})
-		var out bytes.Buffer
-		_ = Install(cwd, target, &out)
-		if !strings.Contains(out.String(), "vteam — already installed") || !strings.Contains(out.String(), "All skills already installed.") {
-			t.Errorf("output:\n%s", out.String())
-		}
+		install(t, source("v1"), target, false)
+		wantOutput(t, install(t, source("v1"), target, false), "• vteam up to date")
 	})
 
-	t.Run("updates symlinks pointing elsewhere", func(t *testing.T) {
-		cwd := repoWithSkills(t, "vteam")
+	t.Run("updates an untouched copy and drops files the new version lacks", func(t *testing.T) {
 		target := t.TempDir()
-		_ = os.Symlink("/somewhere/else", filepath.Join(target, "vteam"))
-		var out bytes.Buffer
-		_ = Install(cwd, target, &out)
-		if link(t, filepath.Join(target, "vteam")) != filepath.Join(cwd, "skills", "vteam") || !strings.Contains(out.String(), "updating (was linked to /somewhere/else)") {
-			t.Errorf("output:\n%s", out.String())
-		}
+		install(t, source("v1"), target, false)
+		next := source("v2")
+		delete(next, "vteam/refs/more.md")
+		wantOutput(t, install(t, next, target, false), "✓ vteam updated")
+		wantFile(t, filepath.Join(target, "vteam", "SKILL.md"), "v2")
+		wantMissing(t, filepath.Join(target, "vteam", "refs"))
 	})
 
-	t.Run("leaves non-symlink entries alone", func(t *testing.T) {
-		cwd := repoWithSkills(t, "vteam")
+	t.Run("replaces a symlink without touching what it points at", func(t *testing.T) {
 		target := t.TempDir()
-		_ = os.Mkdir(filepath.Join(target, "vteam"), 0o755)
-		var out bytes.Buffer
-		_ = Install(cwd, target, &out)
-		if info, _ := os.Lstat(filepath.Join(target, "vteam")); info.Mode()&os.ModeSymlink != 0 || !strings.Contains(out.String(), "is not a symlink") {
-			t.Errorf("output:\n%s", out.String())
-		}
+		sourceFile := symlinkedSkill(t, target)
+		wantOutput(t, install(t, source("v1"), target, false), "✓ vteam installed, replacing a symlink")
+		wantFile(t, filepath.Join(target, "vteam", "SKILL.md"), "v1")
+		wantFile(t, sourceFile, "checkout")
 	})
 
-	t.Run("fails when no skills are found", func(t *testing.T) {
-		if err := Install(t.TempDir(), t.TempDir(), &bytes.Buffer{}); !errors.Is(err, ErrNoSkills) {
-			t.Errorf("err = %v", err)
-		}
+	t.Run("replaces a symlink to a checkout that is gone", func(t *testing.T) {
+		target := t.TempDir()
+		linkSkill(t, "/does/not/exist/skills/vteam", target)
+		install(t, source("v1"), target, false)
+		wantFile(t, filepath.Join(target, "vteam", "SKILL.md"), "v1")
+	})
+
+	t.Run("keeps an edited copy unless forced", func(t *testing.T) {
+		target := t.TempDir()
+		install(t, source("v1"), target, false)
+		file := filepath.Join(target, "vteam", "SKILL.md")
+		writeFile(t, file, "mine")
+		wantOutput(t, install(t, source("v2"), target, false), "! vteam kept")
+		wantFile(t, file, "mine")
+		wantOutput(t, install(t, source("v2"), target, true), "✓ vteam overwritten")
+		wantFile(t, file, "v2")
+	})
+
+	t.Run("keeps a copy with an added file", func(t *testing.T) {
+		target := t.TempDir()
+		install(t, source("v1"), target, false)
+		added := filepath.Join(target, "vteam", "notes.md")
+		writeFile(t, added, "mine")
+		wantOutput(t, install(t, source("v2"), target, false), "! vteam kept")
+		wantFile(t, added, "mine")
+	})
+
+	t.Run("ignores .DS_Store files", func(t *testing.T) {
+		target := t.TempDir()
+		install(t, source("v1"), target, false)
+		writeFile(t, filepath.Join(target, "vteam", ".DS_Store"), "finder")
+		wantOutput(t, install(t, source("v2"), target, false), "✓ vteam updated")
+	})
+
+	t.Run("keeps a directory it did not write", func(t *testing.T) {
+		target := t.TempDir()
+		file := filepath.Join(target, "vteam", "SKILL.md")
+		writeFile(t, file, "someone else's")
+		wantOutput(t, install(t, source("v1"), target, false), "! vteam kept")
+		wantFile(t, file, "someone else's")
+	})
+
+	t.Run("adopts an identical copy without a marker", func(t *testing.T) {
+		target := t.TempDir()
+		install(t, source("v1"), target, false)
+		_ = os.Remove(filepath.Join(target, "vteam", MarkerFile))
+		wantOutput(t, install(t, source("v1"), target, false), "✓ vteam updated")
+		wantOutput(t, install(t, source("v2"), target, false), "✓ vteam updated")
 	})
 }
 
 func TestUninstall(t *testing.T) {
-	t.Run("removes symlinks and reports missing ones", func(t *testing.T) {
-		cwd := repoWithSkills(t, "vteam", "other")
+	t.Run("removes installed skills, also from an older version", func(t *testing.T) {
 		target := t.TempDir()
-		_ = os.Symlink(filepath.Join(cwd, "skills", "vteam"), filepath.Join(target, "vteam"))
-		var out bytes.Buffer
-		if err := Uninstall(cwd, target, &out); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Lstat(filepath.Join(target, "vteam")); !os.IsNotExist(err) {
-			t.Error("symlink left")
-		}
-		for _, want := range []string{"vteam — removed", "other — not installed", "Removed 1 skill(s)."} {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("missing %q in:\n%s", want, out.String())
-			}
-		}
-		if _, err := os.Stat(filepath.Join(cwd, "skills", "vteam", "SKILL.md")); err != nil {
-			t.Error("source removed")
-		}
+		install(t, source("v1"), target, false)
+		wantOutput(t, uninstall(t, source("v2"), target, false), "✓ vteam removed")
+		wantMissing(t, filepath.Join(target, "vteam"))
+		wantOutput(t, uninstall(t, source("v2"), target, false), "· vteam not installed")
 	})
 
-	t.Run("skips non-symlink entries", func(t *testing.T) {
-		cwd := repoWithSkills(t, "vteam")
+	t.Run("removes a symlink without touching what it points at", func(t *testing.T) {
 		target := t.TempDir()
-		_ = os.Mkdir(filepath.Join(target, "vteam"), 0o755)
-		var out bytes.Buffer
-		_ = Uninstall(cwd, target, &out)
-		if !strings.Contains(out.String(), "is not a symlink") || !strings.Contains(out.String(), "No installed skills to remove.") {
-			t.Errorf("output:\n%s", out.String())
-		}
+		sourceFile := symlinkedSkill(t, target)
+		wantOutput(t, uninstall(t, source("v1"), target, false), "✓ vteam symlink removed")
+		wantMissing(t, filepath.Join(target, "vteam"))
+		wantFile(t, sourceFile, "checkout")
 	})
 
-	t.Run("skips symlinks pointing elsewhere", func(t *testing.T) {
-		cwd := repoWithSkills(t, "vteam")
+	t.Run("keeps an edited copy unless forced", func(t *testing.T) {
 		target := t.TempDir()
-		_ = os.Symlink("/somewhere/else", filepath.Join(target, "vteam"))
-		var out bytes.Buffer
-		if err := Uninstall(cwd, target, &out); err != nil {
-			t.Fatal(err)
-		}
-		if got := link(t, filepath.Join(target, "vteam")); got != "/somewhere/else" {
-			t.Errorf("link now -> %s", got)
-		}
-		for _, want := range []string{"points to /somewhere/else", "No installed skills to remove."} {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("missing %q in:\n%s", want, out.String())
-			}
-		}
-	})
-
-	t.Run("fails when no skills are found", func(t *testing.T) {
-		if err := Uninstall(t.TempDir(), t.TempDir(), &bytes.Buffer{}); !errors.Is(err, ErrNoSkills) {
-			t.Errorf("err = %v", err)
-		}
+		install(t, source("v1"), target, false)
+		file := filepath.Join(target, "vteam", "SKILL.md")
+		writeFile(t, file, "mine")
+		wantOutput(t, uninstall(t, source("v1"), target, false), "! vteam kept")
+		wantFile(t, file, "mine")
+		uninstall(t, source("v1"), target, true)
+		wantMissing(t, filepath.Join(target, "vteam"))
 	})
 }
 
-func TestDefaultTarget(t *testing.T) {
+func TestKeepsSymlinksVteamDidNotCreate(t *testing.T) {
+	personal := filepath.Join(t.TempDir(), "skills", "vteam")
+	writeFile(t, filepath.Join(personal, "SKILL.md"), "mine")
+	for name, linked := range map[string]string{
+		"skill outside a checkout": personal,
+		"dangling elsewhere":       "/does/not/exist",
+		"relative":                 "../../dotfiles/skills/vteam",
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := t.TempDir()
+			linkSkill(t, linked, target)
+			wantOutput(t, install(t, source("v1"), target, false), "! vteam kept")
+			wantOutput(t, uninstall(t, source("v1"), target, false), "! vteam kept")
+			if got, _ := os.Readlink(filepath.Join(target, "vteam")); got != linked {
+				t.Errorf("link = %q, want %q", got, linked)
+			}
+			wantOutput(t, install(t, source("v1"), target, true), "✓ vteam overwritten")
+			wantFile(t, filepath.Join(target, "vteam", "SKILL.md"), "v1")
+		})
+	}
+	wantFile(t, filepath.Join(personal, "SKILL.md"), "mine")
+}
+
+func TestTargets(t *testing.T) {
 	t.Setenv("HOME", "/home/me")
-	if got, _ := DefaultTarget(); got != "/home/me/.claude/skills" {
-		t.Errorf("got %q", got)
+	if got, _ := ClaudeDir(); got != "/home/me/.claude/skills" {
+		t.Errorf("claude = %q", got)
+	}
+	for env, want := range map[string]string{
+		"":           "/home/me/.pi/agent/skills",
+		"/custom/pi": "/custom/pi/skills",
+		"~/dots/pi":  "/home/me/dots/pi/skills",
+	} {
+		t.Setenv("PI_CODING_AGENT_DIR", env)
+		if got, _ := PiDir(); got != want {
+			t.Errorf("pi with %q = %q, want %q", env, got, want)
+		}
 	}
 }

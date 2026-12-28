@@ -1,24 +1,37 @@
 ---
 title: vteam skill
-description: Install or remove vteam's Claude Code skills.
+description: Install or remove vteam's skills for Claude Code or pi.
 ---
 
 ## `vteam skill install`
 
 ```bash
-vteam skill install
+vteam skill install          # Claude Code: ~/.claude/skills/
+vteam skill install --pi     # pi: ~/.pi/agent/skills/
 ```
 
-Symlinks all Claude Code skills from the project's `skills/` directory into `~/.claude/skills/`, making them available globally. Each subdirectory of `skills/` that contains a `SKILL.md` file is treated as a skill. Run it from the root of a vteam checkout.
+Copies the skills that ship inside the vteam binary into your coding agent's skills directory, making them available in every project. It works from any directory and needs no checkout of vteam. Run it again after upgrading vteam to update the copies.
 
-Idempotent: re-running updates stale symlinks and skips already-installed ones.
+| Flag | Effect |
+|---|---|
+| `--pi` | Use pi's skills directory: `$PI_CODING_AGENT_DIR/skills/`, or `~/.pi/agent/skills/` when that is not set |
+| `--force` | Overwrite skills you changed, or that vteam did not install |
+
+Each installed skill has a `.vteam-skill` file with a hash of what vteam wrote. While the files still match it, vteam updates the skill. If you edited the skill, or vteam did not install it, vteam keeps your version and says so, unless you pass `--force`.
+
+Older versions of vteam installed symlinks to a checkout. Installing replaces those with copies and leaves the checkout alone. A symlink to anywhere else, such as your own version of a skill in a dotfiles directory, is kept unless you pass `--force`.
+
+### Keeping the skills in git
+
+The installed skills are plain files, so you can commit them with the rest of your configuration, for example when `~/.pi/agent` is a git repository. Commit the `.vteam-skill` files too: without them, vteam cannot tell its own older copies from your edits.
 
 ## `vteam skill uninstall`
 
 ```bash
 vteam skill uninstall
+vteam skill uninstall --pi
 ```
 
-Removes the symlinks created by `vteam skill install`. Only removes symlinks; the source files in the repo are untouched.
+Removes the skills, including symlinks to a checkout from older versions. It takes the same flags, and also keeps skills you changed unless you pass `--force`.
 
 See [Claude Code skills](/reference/claude-code-skills/) for what each skill does.

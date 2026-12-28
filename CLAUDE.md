@@ -223,7 +223,7 @@ Its `model`, `allowedTools`, and `disallowedTools` go in the `memory` section of
 
 ## Claude Code skills
 
-Skills live in `skills/` and are symlinked into `~/.claude/skills/` via `vteam skill install`. See `skills/SETUP.md` for setup.
+Skills live in `skills/` and are embedded in the binary (`skills/skills.go`, `go:embed *`; a new directory with a `SKILL.md` is picked up automatically). `vteam skill install` (`internal/skill`) copies them as plain files into `~/.claude/skills/`, or with `--pi` into the pi coding agent's skills directory (`$PI_CODING_AGENT_DIR/skills`, default `~/.pi/agent/skills`), so they can be committed with the rest of a configuration. Each copy has a `.vteam-skill` file with the hash of the files vteam wrote: a copy that still matches it is updated or uninstalled, anything else (edited, or not written by vteam) is kept unless `--force`. Symlinks older versions created (absolute, to `skills/<name>` in a directory with `cmd/vteam`, or one that no longer exists) are replaced or removed; any other symlink is kept unless `--force`. A symlink's target is never touched. Re-run the install after upgrading vteam. After editing a skill, `just dev skill install` installs the edited version. See `skills/SETUP.md` for setup.
 
 ### `/vteam` — context injection
 
@@ -248,6 +248,7 @@ An interactive skill (`skills/create-vteam-agent/SKILL.md`) that scaffolds new v
 
 ```
 skills/
+├── skills.go                     Embeds the skill directories into the binary
 ├── vteam/
 │   └── SKILL.md                  Context injection skill — loads vteam knowledge into any session
 ├── create-vteam-agent/
@@ -292,7 +293,7 @@ internal/
 ├── clean/                        vteam clean — remove unused worktrees, stale locks, orphaned active tasks
 ├── scaffold/                     vteam init — scaffold vteam/ in any project
 │   └── templates/                Embedded templates: <agent>.agent.json/.agent.md/.memory.md for the five default agents, vteam.config.json
-├── skill/                        vteam skill install/uninstall — manage Claude Code skill symlinks
+├── skill/                        vteam skill install/uninstall — copy the embedded skills into Claude Code's or pi's skills directory
 ├── slugify/
 ├── statedir/                     State root, per-project state directories, the projects.json registry (Open, List, Prune)
 └── golden/                       Loads testdata/golden/*.json in tests
@@ -341,8 +342,8 @@ vteam cron disable <agent>              # disable it
 vteam cron start                        # start the one scheduler for the enabled crons of every project (foreground, works anywhere)
 vteam projects                          # list registered projects, their repositories, and state directories
 vteam projects prune                    # forget projects whose repository is gone and delete their state
-vteam skill install                     # symlink skills from skills/ into ~/.claude/skills/
-vteam skill uninstall                   # remove skill symlinks from ~/.claude/skills/
+vteam skill install                     # copy vteam's skills into ~/.claude/skills/ (--pi: pi's skills directory; --force: overwrite edited ones)
+vteam skill uninstall                   # remove them again (same flags)
 ```
 
 `run` and `ensure-merge` are `Hidden` cobra commands: the TUI is the front door, but the scheduler and the TUI spawn them as subprocesses (`schedule.JobCommand`, `schedule.SpawnRun`), and scripts, system cron, and the e2e tests call them directly, so they must keep working. `vteam status` also covers what `cron status` used to show (the `Scheduler` section).
