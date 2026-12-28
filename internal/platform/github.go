@@ -26,7 +26,7 @@ func (g *GitHub) FindReviewablePR(ctx context.Context, labels []string) (*model.
 	if len(labels) > 0 {
 		parts := make([]string, len(labels))
 		for i, l := range labels {
-			parts[i] = "label:" + l
+			parts[i] = `label:"` + l + `"`
 		}
 		search = strings.Join(parts, " ")
 	}
