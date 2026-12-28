@@ -29,7 +29,12 @@ func Write(dir string, state model.RunState) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(runs, state.RunID+".json"), data, 0o644)
+	path := filepath.Join(runs, state.RunID+".json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 type LiveRun struct {

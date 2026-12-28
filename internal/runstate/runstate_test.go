@@ -87,3 +87,20 @@ func TestFindLive(t *testing.T) {
 		t.Error("runs found without a locks directory")
 	}
 }
+
+func TestWriteReplacesAtomically(t *testing.T) {
+	cwd := t.TempDir()
+	write(t, cwd, model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z"})
+	write(t, cwd, model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z", WorktreePath: "/wt"})
+
+	entries, err := os.ReadDir(RunsDir(cwd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "20260101-120000-coder.json" {
+		t.Errorf("entries = %v, want only the state file", entries)
+	}
+	if s := FindLatest(cwd, "coder", time.Now()); s == nil || s.WorktreePath != "/wt" {
+		t.Errorf("got %+v", s)
+	}
+}
