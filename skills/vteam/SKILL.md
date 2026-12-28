@@ -40,8 +40,8 @@ vteam ensure-merge                      # mark tasks in review done when their P
 vteam cron enable <agent> [expr]        # enable an agent's cron (or merge-ensurer's); expr defaults to the agent.json cron
 vteam cron disable <agent>              # disable it
 vteam cron start                        # start the one scheduler for the enabled crons of every project (foreground, any directory)
-vteam skill install                     # symlink skills from skills/ into ~/.claude/skills/
-vteam skill uninstall                   # remove skill symlinks from ~/.claude/skills/
+vteam skill install                     # copy vteam's skills into ~/.claude/skills/ (--pi: pi's skills directory; --force: overwrite edited ones)
+vteam skill uninstall                   # remove them again (same flags)
 ```
 
 ## Project structure after `vteam init`

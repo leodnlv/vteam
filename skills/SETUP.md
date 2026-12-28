@@ -1,40 +1,34 @@
-# Setting up Claude Code skills from this repo
+# Installing vteam's skills
 
-Skills in `skills/` (e.g. `create-vteam-agent`) need to be available as **user-scoped** Claude Code skills so they work from any project.
-
-## Install
-
-From the root of this repo:
+The skills in this directory are embedded in the `vteam` binary. Install them as user-scoped skills so they work from any project:
 
 ```bash
-vteam skill install
+vteam skill install          # Claude Code: ~/.claude/skills/
+vteam skill install --pi     # pi: ~/.pi/agent/skills/, or $PI_CODING_AGENT_DIR/skills/
 ```
 
-This symlinks every skill directory under `skills/` into `~/.claude/skills/`. Claude Code follows symlinks, so changes you make here are immediately available everywhere.
+The skills are copied as plain files, so you can commit them with the rest of your configuration (include the `.vteam-skill` files). Run the command again after upgrading vteam.
 
 ## Verify
 
-From any project directory, run Claude Code and type `/<skill-name>` (e.g. `/create-vteam-agent`). The skill should appear in the skill list.
+From any project, type `/<skill-name>` in Claude Code (e.g. `/create-vteam-agent`), or `/skill:<skill-name>` in pi.
 
-## How it works
+## Editing a skill
 
-- `~/.claude/skills/` is where Claude Code loads user-scoped skills from
-- Each skill is a directory containing a `SKILL.md` file
-- The symlink makes Claude Code see `~/.claude/skills/<skill-name>/SKILL.md` which points to the real file in this repo
-- Edits in this repo are reflected immediately — no copy step, no rebuild
-
-## If you move this repo
-
-The symlinks use absolute paths. If you relocate the repo, re-run:
+Edit it here, not in the installed copy, then install it from this checkout:
 
 ```bash
-vteam skill install
+just dev skill install
 ```
 
-## Removing skills
+vteam keeps installed copies that were edited by hand. Pass `--force` to overwrite them.
+
+## Adding a skill
+
+Create `skills/<name>/SKILL.md`. It is embedded on the next build. Add the name to `TestEmbeddedSkills` in `internal/skill/skill_test.go`.
+
+## Removing the skills
 
 ```bash
-vteam skill uninstall
+vteam skill uninstall        # add --pi for pi
 ```
-
-This only removes the symlinks — the source files in this repo are untouched.

@@ -64,7 +64,7 @@ cd vteam
 just install        # installs vteam into $(go env GOBIN), usually ~/go/bin; put that on your PATH
 ```
 
-Run `vteam skill install` from the root of a checkout: it symlinks the `skills/` directory there into `~/.claude/skills/`, so keep the clone if you want the skills.
+Run `vteam skill install` to copy vteam's skills into `~/.claude/skills/`, or `vteam skill install --pi` for the [pi](https://pi.dev) coding agent. Run it again after upgrading vteam.
 
 ## Quick start
 

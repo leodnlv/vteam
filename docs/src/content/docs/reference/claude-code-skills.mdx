@@ -3,13 +3,19 @@ title: Claude Code skills
 description: Skills that teach Claude Code about vteam, scaffold agents, and submit interactive sessions.
 ---
 
-Skills live in `skills/` in the vteam repository and are symlinked into `~/.claude/skills/` so they work from any project. Install with:
+The skills ship inside the vteam binary and are copied into `~/.claude/skills/`, so they work from any project. Install with:
 
 ```bash
 vteam skill install
 ```
 
-See `skills/SETUP.md` in the repository for details, and [`vteam skill`](/reference/commands/skill/) for the command.
+Run it again after upgrading vteam to update them. See [`vteam skill`](/reference/commands/skill/) for the details.
+
+## Using them in pi
+
+`vteam skill install --pi` installs the same skills for the [pi](https://pi.dev) coding agent, where you invoke them as `/skill:vteam`, `/skill:create-vteam-agent`, and `/skill:vteam-submit`. They are plain files, so you can commit them if you keep your pi configuration in git.
+
+vteam itself still runs its agents and interactive sessions with Claude Code, so install the skills there too if you use `/vteam-submit`.
 
 ## `/vteam`
 
