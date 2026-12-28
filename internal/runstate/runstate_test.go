@@ -87,3 +87,37 @@ func TestFindLive(t *testing.T) {
 		t.Error("runs found without a locks directory")
 	}
 }
+
+func TestWriteLeavesNoTempFile(t *testing.T) {
+	cwd := t.TempDir()
+	write(t, cwd, model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z"})
+	write(t, cwd, model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z", WorktreePath: "/wt"})
+
+	entries, err := os.ReadDir(RunsDir(cwd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "20260101-120000-coder.json" {
+		t.Errorf("entries = %v, want only the state file", entries)
+	}
+	if s := FindLatest(cwd, "coder", time.Now()); s == nil || s.WorktreePath != "/wt" {
+		t.Errorf("got %+v", s)
+	}
+}
+
+func TestWriteKeepsStateWhenTempFileFails(t *testing.T) {
+	cwd := t.TempDir()
+	state := model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z", WorktreePath: "/wt/old"}
+	write(t, cwd, state)
+	if err := os.Mkdir(filepath.Join(RunsDir(cwd), state.RunID+".json.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	state.WorktreePath = "/wt/new"
+	if err := Write(cwd, state); err == nil {
+		t.Error("Write succeeded without its temp file")
+	}
+	if s := FindLatest(cwd, "coder", time.Now()); s == nil || s.WorktreePath != "/wt/old" {
+		t.Errorf("got %+v", s)
+	}
+}
