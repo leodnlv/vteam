@@ -93,7 +93,7 @@ func TestGitLabReviewStatus(t *testing.T) {
 func TestGitHubFindReviewablePR(t *testing.T) {
 	fake := responder(map[string]string{"gh pr list": `[{"number":7,"title":"T","headRefName":"feat","url":"u7"},{"number":8}]`})
 	gh := &GitHub{Exec: fake, Dir: "/repo"}
-	pr, err := gh.FindReviewablePR(ctx, []string{"needs-work", "vteam"})
+	pr, err := gh.FindReviewablePR(ctx, []string{"needs changes", "vteam"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestGitHubFindReviewablePR(t *testing.T) {
 		t.Error(diff)
 	}
 	c := fake.Calls()[0]
-	want := []string{"pr", "list", "--search", "label:needs-work label:vteam", "--json", "number,title,headRefName,url", "--limit", "10"}
+	want := []string{"pr", "list", "--search", `label:"needs changes" label:"vteam"`, "--json", "number,title,headRefName,url", "--limit", "10"}
 	if diff := cmp.Diff(want, c.Args); diff != "" || c.Dir != "/repo" {
 		t.Errorf("call %+v\n%s", c, diff)
 	}
