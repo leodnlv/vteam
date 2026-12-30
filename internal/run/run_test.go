@@ -1250,6 +1250,62 @@ func TestRunWritesState(t *testing.T) {
 	}
 }
 
+func TestRunMarksItsWorktreeInUseBeforeCreatingIt(t *testing.T) {
+	liveWorktrees := func(h *harness) []string { return runstate.LiveWorktreePaths(runstate.FindLive(h.state)) }
+
+	t.Run("a new task branch", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		seedTask(h, model.Task{})
+		var created string
+		var inUse []string
+		h.git.onAdd = func(path string) error {
+			created, inUse = path, liveWorktrees(h)
+			return nil
+		}
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, inUse); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("a PR follow-up, also while its base is merged", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		seedDoneTaskReopened(h)
+		mockPR(h, "open", "conflicting")
+		var created string
+		var duringAdd, duringMerge []string
+		h.git.onAdd = func(path string) error {
+			created, duringAdd = path, liveWorktrees(h)
+			return nil
+		}
+		h.git.onMerge = func() { duringMerge = liveWorktrees(h) }
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, duringAdd); diff != "" {
+			t.Error(diff)
+		}
+		if diff := cmp.Diff([]string{created}, duringMerge); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("a review", func(t *testing.T) {
+		h := setupReview(t, nil)
+		var created string
+		var inUse []string
+		h.git.onAdd = func(path string) error {
+			created, inUse = path, liveWorktrees(h)
+			return nil
+		}
+		h.claude.thenText(reviewOutput("completed"))
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, inUse); diff != "" {
+			t.Error(diff)
+		}
+	})
+}
+
 func (h *harness) runState() model.RunState {
 	h.t.Helper()
 	states := runstate.List(h.state)
@@ -1320,6 +1376,36 @@ func TestFailedAndStoppedRunsKeepTheirContext(t *testing.T) {
 		}
 		requireContext(t, h, model.RunStopped, "VTM-ABCD")
 	})
+
+	for name, tc := range map[string]struct {
+		stop   bool
+		status model.RunStatus
+		err    error
+	}{
+		"failed while creating the worktree":  {false, model.RunFailed, ErrFailed},
+		"stopped while creating the worktree": {true, model.RunStopped, log.ErrStopped},
+	} {
+		t.Run(name+", which is gone by then", func(t *testing.T) {
+			h := setup(t, project{agent: worktreeTask})
+			seedTask(h, model.Task{})
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			h.git.onAdd = func(string) error {
+				if tc.stop {
+					cancel()
+				}
+				return errors.New("worktree add failed")
+			}
+			agent, _ := config.ResolveAgent("test-agent", h.cwd)
+			if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v", err)
+			}
+			state := h.runState()
+			if state.Status != tc.status || state.TaskRef != "VTM-ABCD" || state.CompletedAt == "" || state.WorktreePath != "" || state.BranchName != "" {
+				t.Errorf("state = %+v", state)
+			}
+		})
+	}
 }
 
 func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
@@ -1388,6 +1474,33 @@ func TestStop(t *testing.T) {
 			t.Error(diff)
 		}
 	})
+
+	for name, cause := range map[string]error{"stopped": context.Canceled, "stopped with ErrStopKeepWorktree": ErrStopKeepWorktree} {
+		t.Run("leaves no review directory when "+name+" while the worktree is created", func(t *testing.T) {
+			h := setupReview(t, nil)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			t.Cleanup(func() { cancel(nil) })
+			var reviewDir string
+			h.git.onAdd = func(path string) error {
+				reviewDir = filepath.Dir(path)
+				if err := os.MkdirAll(reviewDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				cancel(cause)
+				return ctx.Err()
+			}
+			agent, _ := config.ResolveAgent("test-agent", h.cwd)
+			if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+				t.Fatalf("err = %v", err)
+			}
+			if _, err := os.Stat(reviewDir); !os.IsNotExist(err) {
+				t.Errorf("%s left behind (%v)", reviewDir, err)
+			}
+			if _, err := os.Stat(statedir.WorktreesDir(h.state)); err != nil {
+				t.Errorf("worktrees directory: %v", err)
+			}
+		})
+	}
 
 	t.Run("writes a stopped run state", func(t *testing.T) {
 		h := setup(t, project{})

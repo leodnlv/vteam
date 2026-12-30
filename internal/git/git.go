@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,8 @@ type Session struct {
 }
 
 type Worktree struct {
-	Path   string
+	Path string
+	// Branch is "" when the worktree's HEAD is detached.
 	Branch string
 }
 
@@ -62,12 +64,18 @@ func requireAbs(worktreeDir string) error {
 	return nil
 }
 
+// TaskBranch is the branch CreateWorktree creates for taskSlug.
+func TaskBranch(taskSlug string) string { return "vteam/" + slugify.Slugify(taskSlug) }
+
+// WorktreePath is where CreateWorktree and CheckoutWorktree put the worktree of branch.
+func WorktreePath(worktreeDir, branch string) string { return filepath.Join(worktreeDir, branch) }
+
 func (g *Git) CreateWorktree(ctx context.Context, repoRoot, taskSlug, baseBranch, worktreeDir string) (Session, error) {
 	if err := requireAbs(worktreeDir); err != nil {
 		return Session{}, err
 	}
-	branch := "vteam/" + slugify.Slugify(taskSlug)
-	path := filepath.Join(worktreeDir, branch)
+	branch := TaskBranch(taskSlug)
+	path := WorktreePath(worktreeDir, branch)
 	if err := g.ensureCleanPath(ctx, repoRoot, path); err != nil {
 		return Session{}, err
 	}
@@ -76,6 +84,7 @@ func (g *Git) CreateWorktree(ctx context.Context, repoRoot, taskSlug, baseBranch
 		return Session{}, err
 	}
 	if _, err := g.run(ctx, repoRoot, "worktree", "add", "--no-track", "-b", branch, path, "origin/"+baseBranch); err != nil {
+		g.RemoveWorktree(context.WithoutCancel(ctx), repoRoot, path)
 		return Session{}, err
 	}
 	return Session{Path: path, Branch: branch}, nil
@@ -85,7 +94,7 @@ func (g *Git) CheckoutWorktree(ctx context.Context, repoRoot, remoteBranch, work
 	if err := requireAbs(worktreeDir); err != nil {
 		return Session{}, err
 	}
-	path := filepath.Join(worktreeDir, remoteBranch)
+	path := WorktreePath(worktreeDir, remoteBranch)
 	if err := g.ensureCleanPath(ctx, repoRoot, path); err != nil {
 		return Session{}, err
 	}
@@ -93,10 +102,13 @@ func (g *Git) CheckoutWorktree(ctx context.Context, repoRoot, remoteBranch, work
 		return Session{}, err
 	}
 	if _, err := g.run(ctx, repoRoot, "worktree", "add", "--detach", path, "origin/"+remoteBranch); err != nil {
+		g.RemoveWorktree(context.WithoutCancel(ctx), repoRoot, path)
 		return Session{}, err
 	}
-	sha, err := g.CommitSHA(ctx, path)
+	// The worktree is complete, so a stop from here on is the caller's to handle: it may want to keep it.
+	sha, err := g.CommitSHA(context.WithoutCancel(ctx), path)
 	if err != nil {
+		g.RemoveWorktree(context.WithoutCancel(ctx), repoRoot, path)
 		return Session{}, err
 	}
 	return Session{Path: path, Branch: remoteBranch, RemoteSHA: sha}, nil
@@ -149,12 +161,22 @@ func FindUnresolvedConflicts(worktree string, files []string) []string {
 	return unresolved
 }
 
+// ensureCleanPath removes the worktree at path, or whatever else is there. An interrupted `git worktree add` leaves its
+// worktree locked, which takes a second -f to remove, and prune never drops a locked registration.
 func (g *Git) ensureCleanPath(ctx context.Context, repoRoot, path string) error {
-	if _, err := g.run(ctx, repoRoot, "worktree", "remove", "--force", path); err == nil {
+	remove := func() error {
+		_, err := g.run(ctx, repoRoot, "worktree", "remove", "-f", "-f", path)
+		return err
+	}
+	if remove() == nil {
 		return nil
 	}
 	if err := os.RemoveAll(path); err != nil {
 		return err
+	}
+	// git refuses a damaged worktree, but drops the registration of a missing one.
+	if remove() == nil {
+		return nil
 	}
 	_, err := g.run(ctx, repoRoot, "worktree", "prune")
 	return err
@@ -167,73 +189,103 @@ func (g *Git) DeleteBranch(ctx context.Context, repoRoot, branch string) error {
 }
 
 func (g *Git) RemoveWorktree(ctx context.Context, repoRoot, path string) {
-	if _, err := g.run(ctx, repoRoot, "worktree", "remove", path, "--force"); err == nil {
-		return
-	}
-	if _, err := os.Stat(path); err == nil {
-		_ = os.RemoveAll(path)
-		_, _ = g.run(ctx, repoRoot, "worktree", "prune")
-	}
+	_ = g.ensureCleanPath(ctx, repoRoot, path)
 }
 
+// ListWorktrees lists every worktree of the repository, the main checkout first.
 func (g *Git) ListWorktrees(ctx context.Context, repoRoot string) ([]Worktree, error) {
 	out, err := g.run(ctx, repoRoot, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
 	var worktrees []Worktree
-	var current string
 	for _, line := range strings.Split(out, "\n") {
 		if path, ok := strings.CutPrefix(line, "worktree "); ok {
-			current = path
-		} else if branch, ok := strings.CutPrefix(line, "branch "); ok {
-			worktrees = append(worktrees, Worktree{Path: current, Branch: branch})
+			worktrees = append(worktrees, Worktree{Path: path})
+		} else if branch, ok := strings.CutPrefix(line, "branch "); ok && len(worktrees) > 0 {
+			worktrees[len(worktrees)-1].Branch = branch
 		}
 	}
 	return worktrees, nil
 }
 
+// canonicalPath resolves symlinks in the part of path that exists.
 func canonicalPath(path string) string {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
+	abs, _ := filepath.Abs(path)
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
 		return real
 	}
-	abs, _ := filepath.Abs(path)
+	if parent := filepath.Dir(abs); parent != abs {
+		return filepath.Join(canonicalPath(parent), filepath.Base(abs))
+	}
 	return abs
 }
 
-// FindOrphaned lists worktrees under worktreeDir (an absolute path) that no path in inUse refers to. Paths compare by real path.
+func contains(dir, path string) bool {
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+// overlapsAny reports whether path is, contains, or is inside one of paths.
+func overlapsAny(path string, paths []string) bool {
+	path = canonicalPath(path)
+	return slices.ContainsFunc(paths, func(p string) bool {
+		if p == "" {
+			return false
+		}
+		p = canonicalPath(p)
+		return contains(p, path) || contains(path, p)
+	})
+}
+
+// FindOrphaned lists worktrees under worktreeDir (an absolute path) that no path in inUse refers to. Paths compare by
+// real path. A worktree that contains one in use, or is inside one, counts as in use too, and the main checkout is
+// never listed.
 func (g *Git) FindOrphaned(ctx context.Context, repoRoot, worktreeDir string, inUse []string) ([]string, error) {
 	if err := requireAbs(worktreeDir); err != nil {
 		return nil, err
 	}
 	base := canonicalPath(worktreeDir) + string(filepath.Separator)
-	kept := map[string]bool{}
-	for _, p := range inUse {
-		kept[canonicalPath(p)] = true
-	}
 	worktrees, err := g.ListWorktrees(ctx, repoRoot)
 	if err != nil {
 		return nil, err
 	}
 	var orphaned []string
-	for _, wt := range worktrees {
-		real := canonicalPath(wt.Path)
-		if strings.HasPrefix(real, base) && !kept[real] {
+	for _, wt := range worktrees[min(1, len(worktrees)):] {
+		if strings.HasPrefix(canonicalPath(wt.Path), base) && !overlapsAny(wt.Path, inUse) {
 			orphaned = append(orphaned, wt.Path)
 		}
 	}
 	return orphaned, nil
 }
 
-func (g *Git) CleanupOrphaned(ctx context.Context, repoRoot, worktreeDir string, inUse []string) ([]string, error) {
-	orphaned, err := g.FindOrphaned(ctx, repoRoot, worktreeDir, inUse)
+// CleanupOrphaned removes the worktrees FindOrphaned lists, with the parent directories that leaves empty, and returns
+// the worktrees. It calls inUse again before each removal,
+// because a run may start on the path of a leftover (PR branches reuse theirs) while earlier ones are removed.
+func (g *Git) CleanupOrphaned(ctx context.Context, repoRoot, worktreeDir string, inUse func() []string) ([]string, error) {
+	candidates, err := g.FindOrphaned(ctx, repoRoot, worktreeDir, nil)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range orphaned {
+	var removed []string
+	for _, p := range candidates {
+		if overlapsAny(p, inUse()) {
+			continue
+		}
+		real := canonicalPath(p)
 		g.RemoveWorktree(ctx, repoRoot, p)
+		removeEmptyParents(real, canonicalPath(worktreeDir))
+		removed = append(removed, p)
 	}
-	return orphaned, nil
+	return removed, nil
+}
+
+// removeEmptyParents deletes the empty directories from path's parent up to, but not including, root.
+func removeEmptyParents(path, root string) {
+	for dir := filepath.Dir(path); dir != root && contains(root, dir); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil {
+			return
+		}
+	}
 }
 
 var transientPushError = regexp.MustCompile(`(?i)connection reset|broken pipe|remote end hung up|unexpected disconnect|early EOF|RPC failed|timed out|could not resolve host|connection closed by|kex_exchange_identification`)
