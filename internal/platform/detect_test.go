@@ -186,3 +186,16 @@ func TestReadOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoListsOpenPRsWithTheirBranch(t *testing.T) {
+	for origin, list := range map[string]string{
+		"https://github.com/o/r.git": `[{"number":3,"headRefName":"vteam/x","url":"u"}]`,
+		"https://gitlab.com/g/r.git": `[{"iid":3,"source_branch":"vteam/x","web_url":"u","source_project_id":1,"target_project_id":1}]`,
+	} {
+		a := &auto{exec: responder(map[string]string{"git remote get-url origin": origin, "gh pr list": list, "glab api": list}), dir: "/r"}
+		prs, err := a.OpenPRs(ctx)
+		if err != nil || len(prs) != 1 || prs[0].Branch != "vteam/x" || prs[0].URL != "u" || prs[0].Fork {
+			t.Errorf("%s: prs %+v err %v", origin, prs, err)
+		}
+	}
+}

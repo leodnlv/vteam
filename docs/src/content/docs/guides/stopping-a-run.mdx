@@ -10,6 +10,8 @@ Stop a running agent from the TUI (`x` on the Agents tab), or send its process a
 | `SIGTERM` or `Ctrl+C` | stops the run and removes its worktree |
 | `SIGUSR1` | stops the run and keeps the worktree so you can look at what the agent did ([`vteam clean`](/reference/commands/clean/) removes it later) |
 
+A worktree that is still being created when the signal arrives is incomplete, so it is removed either way.
+
 Claude is stopped, the task goes back to `todo` with a note, and the on-finish hook and memory curation are skipped.
 
 If Claude has already answered, vteam finishes committing, pushing, and opening the PR first, so a stop never leaves a pushed branch without its PR.

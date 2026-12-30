@@ -43,7 +43,8 @@ type LiveRun struct {
 	State *model.RunState
 }
 
-// FindLive turns live agent locks into running jobs, each with its newest run state started before the lock.
+// FindLive turns live agent locks into running jobs, each with its newest run state started before the lock. The state
+// is nil while that is still an earlier run's, because the lock's own run has not written one yet.
 func FindLive(dir string) []LiveRun {
 	entries, err := os.ReadDir(LocksDir(dir))
 	if err != nil {
@@ -59,9 +60,18 @@ func FindLive(dir string) []LiveRun {
 		if !ok {
 			continue
 		}
-		runs = append(runs, LiveRun{Name: name, Lock: info, State: FindLatest(dir, name, info.Time())})
+		state := FindLatest(dir, name, info.Time())
+		if state != nil && endedBefore(*state, info.Time()) {
+			state = nil
+		}
+		runs = append(runs, LiveRun{Name: name, Lock: info, State: state})
 	}
 	return runs
+}
+
+func endedBefore(state model.RunState, t time.Time) bool {
+	ended, err := time.Parse(time.RFC3339Nano, state.CompletedAt)
+	return err == nil && ended.Before(t)
 }
 
 func LiveWorktreePaths(runs []LiveRun) []string {
@@ -97,6 +107,61 @@ func FindLatest(dir, agent string, startedBefore time.Time) *model.RunState {
 		}
 	}
 	return nil
+}
+
+// Failing returns the newest failed run of each of the agents whose last n runs all failed. Stopped, unfinished, and
+// unreadable runs are skipped: they neither count nor end a streak. It reads files newest first and stops at the
+// first run that settles an agent, so the number of old runs does not matter.
+func Failing(dir string, agents []string, n int) map[string]model.RunState {
+	entries, err := os.ReadDir(RunsDir(dir))
+	if err != nil {
+		return nil
+	}
+	undecided := map[string]bool{}
+	for _, agent := range agents {
+		undecided[agent] = true
+	}
+	failures := map[string]int{}
+	latest := map[string]model.RunState{}
+	failing := map[string]model.RunState{}
+	for _, e := range slices.Backward(entries) {
+		if len(undecided) == 0 {
+			break
+		}
+		agent := agentOf(e.Name())
+		if !undecided[agent] {
+			continue
+		}
+		state, ok := read(filepath.Join(RunsDir(dir), e.Name()))
+		if !ok {
+			continue
+		}
+		switch state.Status {
+		case model.RunStopped, model.RunStarted, model.RunClaudeRunning, model.RunProcessing:
+		case model.RunFailed:
+			if failures[agent] == 0 {
+				latest[agent] = state
+			}
+			failures[agent]++
+			if failures[agent] == n {
+				failing[agent] = latest[agent]
+				delete(undecided, agent)
+			}
+		default:
+			delete(undecided, agent)
+		}
+	}
+	return failing
+}
+
+// agentOf is the agent in a state file name, "<date>-<time>-<agent>.json", or "" for any other file.
+func agentOf(file string) string {
+	id, isState := strings.CutSuffix(file, ".json")
+	parts := strings.SplitN(id, "-", 3)
+	if !isState || len(parts) < 3 {
+		return ""
+	}
+	return parts[2]
 }
 
 func read(path string) (model.RunState, bool) {

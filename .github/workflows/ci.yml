@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.recipe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [test, lint, build]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: go.mod
+          cache: false
+      # setup-go's own cache key is the same for every recipe, so the first job to finish would decide what is cached.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ matrix.recipe }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-${{ matrix.recipe }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+      - uses: extractions/setup-just@v4
+      # Without aven on PATH the e2e scripts and the aven round-trip test skip silently.
+      - name: Install aven
+        if: matrix.recipe == 'test'
+        env:
+          AVEN_VERSION: v0.1.51
+          AVEN_SHA256: 7f8cfc42e7308745a9cb66953b7fb7c752fd5d9863781e2be7d6b2b01ba7a757
+        run: |
+          archive="$RUNNER_TEMP/aven.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/raine/aven/releases/download/$AVEN_VERSION/aven-linux-amd64.tar.gz"
+          echo "$AVEN_SHA256  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" aven
+          "$RUNNER_TEMP/bin/aven" --version
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: just ${{ matrix.recipe }}

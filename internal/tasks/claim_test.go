@@ -112,6 +112,27 @@ func TestReleaseOrphanedPropagatesErrors(t *testing.T) {
 	}
 }
 
+func TestPRCreationFailed(t *testing.T) {
+	pushed := map[string]string{"branch": "vteam/x"}
+	for _, c := range []struct {
+		name string
+		task model.Task
+		want bool
+	}{
+		{"backlog with a pushed branch", model.Task{Status: model.StatusBacklog, Metadata: pushed}, true},
+		{"backlog without a branch", model.Task{Status: model.StatusBacklog}, false},
+		{"backlog with a merged or closed PR", model.Task{Status: model.StatusBacklog, Metadata: map[string]string{"branch": "vteam/x", "pr-url": "u", "completed": "2026-01-01T00:00:00Z"}}, false},
+		{"finished without a PR, then moved to backlog", model.Task{Status: model.StatusBacklog, Metadata: map[string]string{"branch": "vteam/x", "completed": "2026-01-01T00:00:00Z"}}, false},
+		{"put in review by hand", model.Task{Status: model.StatusActive, Metadata: map[string]string{"branch": "vteam/x", "pr-url": "u"}}, false},
+		{"moved to todo", model.Task{Status: model.StatusTodo, Metadata: pushed}, false},
+		{"canceled", model.Task{Status: model.StatusCanceled, Metadata: pushed}, false},
+	} {
+		if got := tasks.PRCreationFailed(c.task); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}
+
 func TestInReview(t *testing.T) {
 	pr := map[string]string{"pr-url": "https://example.com/pr/1"}
 	review := []string{"vteam", tasks.ReviewLabel}

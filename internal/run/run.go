@@ -204,6 +204,8 @@ type runner struct {
 	submitted      *session.Session
 	sessionCommits bool
 
+	// locked means the run got the agent lock; one that never did did no work and leaves no run state.
+	locked     bool
 	runID      string
 	startedAt  string
 	task       *model.Task
@@ -227,6 +229,7 @@ func Run(ctx context.Context, d Deps, agent *config.Agent, opts Options) error {
 	r := &runner{Deps: d, ctx: ctx, stopCtx: ctx, agent: agent, focus: opts.Focus, chosenTask: opts.Task, interactive: opts.Interactive, logPath: opts.LogPath}
 	r.runID = RunID(agent.Name, d.Now())
 	r.startedAt = model.ISOTime(d.Now())
+	r.state = model.RunState{RunID: r.runID, Agent: agent.Name, StartedAt: r.startedAt}
 	if err := os.MkdirAll(LocksDir(d.State), 0o755); err != nil {
 		return err
 	}
@@ -283,7 +286,21 @@ func (r *runner) branch() string {
 }
 
 func (r *runner) stop() {
-	r.state = model.RunState{RunID: r.runID, Agent: r.agent.Name, Status: model.RunStopped, StartedAt: r.startedAt, Error: "stopped"}
+	r.endState(model.RunStopped, model.ISOTime(r.Now()), "stopped")
+}
+
+// endState fills in the task and worktree itself, because a run can end after claiming or creating them but before recording them.
+func (r *runner) endState(status model.RunStatus, endedAt, reason string) {
+	if !r.locked {
+		return
+	}
+	r.state.Status, r.state.CompletedAt, r.state.Error = status, endedAt, reason
+	if r.task != nil {
+		r.state.TaskRef = r.task.Ref
+	}
+	if r.worktree != nil {
+		r.state.WorktreePath, r.state.BranchName = r.worktree.Path, r.worktree.Branch
+	}
 	r.writeState()
 }
 
@@ -293,8 +310,7 @@ func (r *runner) keepWorktree() bool {
 
 func (r *runner) fail(err error) {
 	failedAt := model.ISOTime(r.Now())
-	r.state = model.RunState{RunID: r.runID, Agent: r.agent.Name, Status: model.RunFailed, StartedAt: r.startedAt, Error: err.Error()}
-	r.writeState()
+	r.endState(model.RunFailed, failedAt, err.Error())
 	r.outcome = &model.RunOutcome{
 		Agent: r.agent.Name, Status: "failed", StartedAt: r.startedAt, CompletedAt: failedAt, Error: err.Error(),
 		Focus: r.focus, Task: r.taskRef(), Branch: r.branch(), ReviewedPR: r.reviewedPR(),
@@ -308,16 +324,20 @@ func (r *runner) execute() (*lock.Lock, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.locked = true
 	r.Log.Step("lock acquired")
 	if err := r.logIdentity(); err != nil {
 		return agentLock, err
 	}
 
 	if done, err := r.pickWork(); done || err != nil {
+		if err == nil {
+			r.recordRecovery()
+		}
 		return agentLock, err
 	}
 
-	r.state = model.RunState{RunID: r.runID, Agent: r.agent.Name, Status: model.RunStarted, StartedAt: r.startedAt}
+	r.state.Status = model.RunStarted
 	if r.task != nil {
 		r.state.TaskRef = r.task.Ref
 	}
@@ -345,6 +365,16 @@ func (r *runner) execute() (*lock.Lock, error) {
 	// A stop from here on would cut a push off from its PR and task update, so the output is applied in full.
 	r.ctx = context.WithoutCancel(r.stopCtx)
 	return agentLock, r.applyOutput(out)
+}
+
+// recordRecovery ends a streak of failures when a run got as far as finding no work, which otherwise leaves no
+// state, so an agent with an empty queue is not reported as failing forever.
+func (r *runner) recordRecovery() {
+	if len(runstate.Failing(r.State, []string{r.agent.Name}, 1)) == 0 {
+		return
+	}
+	r.state.Status, r.state.CompletedAt = model.RunIdle, model.ISOTime(r.Now())
+	r.writeState()
 }
 
 func (r *runner) logIdentity() error {
@@ -498,26 +528,33 @@ func (r *runner) parkTaskWithClosedPR(pr model.PullRequestInfo) error {
 func (r *runner) prepareWorktree() error {
 	var session git.Session
 	var err error
+	dir := statedir.WorktreesDir(r.State)
 	switch {
 	case r.review != nil:
 		r.Log.Step("checking out PR branch " + r.review.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.review.PR.Branch, statedir.WorktreesDir(r.State))
+		r.markWorktreeInUse(dir, r.review.PR.Branch)
+		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.review.PR.Branch, dir)
 	case r.followUp != nil:
 		r.Log.Step("checking out PR branch " + r.followUp.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.followUp.PR.Branch, statedir.WorktreesDir(r.State))
+		r.markWorktreeInUse(dir, r.followUp.PR.Branch)
+		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.followUp.PR.Branch, dir)
 	case r.codeReview != nil:
 		// A directory of its own, because a coder follow-up may have this branch checked out at the shared path.
 		r.Log.Step("checking out PR branch " + r.codeReview.PR.Branch)
-		r.reviewDir = filepath.Join(statedir.WorktreesDir(r.State), "review-"+r.runID)
+		r.reviewDir = filepath.Join(dir, "review-"+r.runID)
+		r.markWorktreeInUse(r.reviewDir, r.codeReview.PR.Branch)
 		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.codeReview.PR.Branch, r.reviewDir)
 	default:
 		slug := r.agent.Name + "-" + r.runID
 		if r.task != nil {
 			slug = r.task.Title + "-" + r.runID
 		}
-		session, err = r.Git.CreateWorktree(r.ctx, r.Cwd, slug, r.Config.BaseBranch, statedir.WorktreesDir(r.State))
+		r.markWorktreeInUse(dir, git.TaskBranch(slug))
+		session, err = r.Git.CreateWorktree(r.ctx, r.Cwd, slug, r.Config.BaseBranch, dir)
 	}
 	if err != nil {
+		removeEmptyParents(r.state.WorktreePath, r.reviewDir)
+		r.state.WorktreePath = ""
 		return err
 	}
 	r.worktree = &session
@@ -526,6 +563,12 @@ func (r *runner) prepareWorktree() error {
 	}
 	r.worktreeReady()
 	return nil
+}
+
+// markWorktreeInUse records the worktree's path before it exists, so `vteam clean` leaves it alone while it is created.
+func (r *runner) markWorktreeInUse(worktreeDir, branch string) {
+	r.state.WorktreePath = git.WorktreePath(worktreeDir, branch)
+	r.writeState()
 }
 
 func (r *runner) worktreeReady() {
@@ -594,7 +637,11 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 		return model.AgentOutput{}, err
 	}
 	if res.ExitCode != 0 {
-		return model.AgentOutput{}, fmt.Errorf("claude exited with code %d", res.ExitCode)
+		err := fmt.Errorf("claude exited with code %d", res.ExitCode)
+		if message := res.FailureMessage(); message != "" {
+			err = fmt.Errorf("%w: %s", err, message)
+		}
+		return model.AgentOutput{}, err
 	}
 	answer := res.StructuredOutput
 	if answer == "" {
@@ -769,6 +816,7 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 		r.removeTriggerLabel(number)
 	}
 
+	var prErr error
 	switch {
 	case r.followUp != nil:
 		r.Log.OK("updated PR " + r.followUp.PR.URL)
@@ -779,9 +827,12 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 			r.Log.Step(note)
 		}
 	case r.agent.AutoPR:
-		r.createPR(out)
+		prErr = r.createPR(out)
 	}
 
+	if r.task != nil && prErr != nil {
+		return r.parkTaskWithoutPR(prErr)
+	}
 	if r.task != nil {
 		u := tasks.Update{
 			Status:         model.StatusDone,
@@ -850,7 +901,9 @@ func (r *runner) notifyPublished(line string) {
 
 var vteamPrefix = regexp.MustCompile(`(?i)^vteam:\s*`)
 
-func (r *runner) createPR(out model.AgentOutput) {
+// createPR opens a PR for the pushed branch, or takes over the open one it already has (from an earlier submit of the
+// same session, or a create call that failed halfway).
+func (r *runner) createPR(out model.AgentOutput) error {
 	body := fmt.Sprintf("Automated by vteam (%s).", r.agent.Name)
 	if r.task != nil {
 		body += "\n\nTask: " + r.task.Title
@@ -871,13 +924,62 @@ func (r *runner) createPR(out model.AgentOutput) {
 	url, err := r.Platform.CreatePR(r.ctx, platform.PRRequest{
 		Branch: r.worktree.Branch, BaseBranch: r.Config.BaseBranch, Title: title, Body: body, Labels: r.agent.PRCreateLabels,
 	})
+	if err == nil && url == "" {
+		err = errors.New("the platform returned no PR URL")
+	}
 	if err != nil {
+		if existing := r.openPRForBranch(r.worktree.Branch); existing != "" {
+			r.prURL = existing
+			r.Log.OK("found the open PR " + existing)
+			return nil
+		}
 		r.Log.Warn("PR creation failed: " + err.Error())
 		r.Log.Warn("the branch was pushed, create the PR manually")
-		return
+		return err
 	}
 	r.prURL = url
 	r.Log.OK("created PR " + url)
+	return nil
+}
+
+func (r *runner) openPRForBranch(branch string) string {
+	prs, err := r.Platform.OpenPRs(r.ctx)
+	if err != nil {
+		r.Log.Warn("failed to look for an open PR: " + err.Error())
+		return ""
+	}
+	for _, pr := range prs {
+		if pr.Branch == branch && !pr.Fork {
+			return pr.URL
+		}
+	}
+	return ""
+}
+
+// parkTaskWithoutPR moves the task to backlog, not todo, because a retry would redo the pushed work on a new branch.
+func (r *runner) parkTaskWithoutPR(prErr error) error {
+	branch := r.worktree.Branch
+	remove := slices.Clone(r.claimKeys())
+	if r.task.Metadata[model.MetaCompleted] != "" {
+		remove = append(remove, model.MetaCompleted)
+	}
+	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
+		Status:         model.StatusBacklog,
+		Metadata:       map[string]string{model.MetaBranch: branch},
+		RemoveMetadata: remove,
+	}); err != nil {
+		return err
+	}
+	r.settled = true
+	r.Log.Warn(fmt.Sprintf("task %s moved to backlog", r.task.Ref))
+	reason := prErr.Error()
+	var cmdErr *execx.Error
+	if errors.As(prErr, &cmdErr) {
+		reason = cmdErr.Output()
+	}
+	r.extraNotes = append(r.extraNotes, tasks.PRFailedParagraph(branch, reason),
+		"Open the PR by hand, then set the pr-url metadata to its URL and the status to active, so the merge ensurer tracks it. Moving the task to todo without a pr-url starts over on a new branch.")
+	return nil
 }
 
 func (r *runner) recordNoChanges(out model.AgentOutput, unresolved []string) error {

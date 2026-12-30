@@ -12,9 +12,14 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/leodnlv/vteam/internal/git"
+	"github.com/leodnlv/vteam/internal/git/gittest"
 	"github.com/leodnlv/vteam/internal/lock"
+	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/runstate"
+	"github.com/leodnlv/vteam/internal/session"
+	"github.com/leodnlv/vteam/internal/statedir"
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
 )
@@ -51,8 +56,8 @@ func TestRun(t *testing.T) {
 	var out bytes.Buffer
 	Run(context.Background(), Deps{
 		Cwd: cwd, State: state, Out: &out, Host: "box", IsAlive: lock.IsProcessAlive,
-		Cleanup: func(_ context.Context, _, dir string, inUse []string) ([]string, error) {
-			calls = append(calls, cleanupCall{dir, inUse})
+		Cleanup: func(_ context.Context, _, dir string, inUse func() []string) ([]string, error) {
+			calls = append(calls, cleanupCall{dir, inUse()})
 			return []string{filepath.Join(dir, "idle")}, nil
 		},
 		Tasks: func() (tasks.Manager, error) { return fake, nil },
@@ -96,7 +101,7 @@ func TestRunOnAQuietProject(t *testing.T) {
 	var out bytes.Buffer
 	Run(context.Background(), Deps{
 		Cwd: cwd, State: state, Out: &out, IsAlive: lock.IsProcessAlive,
-		Cleanup: func(_ context.Context, _, dir string, _ []string) ([]string, error) {
+		Cleanup: func(_ context.Context, _, dir string, _ func() []string) ([]string, error) {
 			if dir != filepath.Join(state, "worktrees") {
 				t.Errorf("default worktree dir = %q", dir)
 			}
@@ -114,7 +119,7 @@ func TestRunWithoutGitOrConfig(t *testing.T) {
 	var out bytes.Buffer
 	Run(context.Background(), Deps{
 		Cwd: t.TempDir(), Out: &out, IsAlive: lock.IsProcessAlive,
-		Cleanup: func(context.Context, string, string, []string) ([]string, error) {
+		Cleanup: func(context.Context, string, string, func() []string) ([]string, error) {
 			return nil, errors.New("not a git repo")
 		},
 		Tasks: func() (tasks.Manager, error) { return nil, errors.New("vteam.config.json not found") },
@@ -122,5 +127,47 @@ func TestRunWithoutGitOrConfig(t *testing.T) {
 	want := "=== vteam clean ===\n\nNo worktrees to clean (or not a git repo).\nSkipped task cleanup: vteam.config.json not found\n\nDone.\n"
 	if diff := cmp.Diff(want, out.String()); diff != "" {
 		t.Error(diff)
+	}
+}
+
+func TestRunRemovesOnlyUnusedDetachedWorktrees(t *testing.T) {
+	ctx := context.Background()
+	g := git.New(log.Discard())
+	repo, _ := gittest.InitWithOrigin(t)
+	state := t.TempDir()
+	checkout := func(name string) string {
+		t.Helper()
+		wt, err := g.CheckoutWorktree(ctx, repo, "feature-branch", filepath.Join(statedir.WorktreesDir(state), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wt.Path
+	}
+	leftover, live, open, abandoned := checkout("review-old"), checkout("review-live"), checkout("open"), checkout("abandoned")
+	outside := filepath.Join(t.TempDir(), "outside")
+	gittest.Run(t, repo, "worktree", "add", "-q", "--detach", outside)
+
+	writeLock(t, state, "reviewer", os.Getpid())
+	if err := runstate.Write(state, model.RunState{RunID: "20200101-000000-reviewer", Agent: "reviewer", StartedAt: "2020-01-01T00:00:00Z", WorktreePath: live}); err != nil {
+		t.Fatal(err)
+	}
+	for path, status := range map[string]session.Status{open: session.Open, abandoned: session.Abandoned} {
+		if err := session.Save(state, session.Session{RunID: "run-" + string(status), Agent: "coder", Status: status, WorktreePath: path}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	Run(ctx, Deps{
+		Cwd: repo, State: state, Out: &bytes.Buffer{}, IsAlive: lock.IsProcessAlive, Cleanup: g.CleanupOrphaned,
+		Tasks: func() (tasks.Manager, error) { return taskstest.New(), nil },
+	})
+
+	if gittest.Exists(leftover) {
+		t.Error("leftover worktree was kept")
+	}
+	for _, path := range []string{live, open, abandoned, outside} {
+		if !gittest.Exists(filepath.Join(path, "file.txt")) {
+			t.Errorf("%s was removed", path)
+		}
 	}
 }

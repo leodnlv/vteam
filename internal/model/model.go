@@ -401,6 +401,8 @@ const (
 	RunStopped       RunStatus = "stopped"
 	// RunInteractive is a run handed off to an interactive session, settled later by `vteam submit`.
 	RunInteractive RunStatus = "interactive"
+	// RunIdle is a run that found no work. It is recorded only after a failure, to show that the agent recovered.
+	RunIdle RunStatus = "idle"
 )
 
 type RunState struct {

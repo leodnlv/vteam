@@ -19,10 +19,12 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/leodnlv/vteam/internal/claude"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/execx"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/prompt"
+	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/statedir"
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
@@ -1122,6 +1124,102 @@ func TestThreadReplies(t *testing.T) {
 	})
 }
 
+func TestPRCreationFailsForATask(t *testing.T) {
+	const branch = "vteam/test-agent-run"
+	runTask := func(t *testing.T, h *harness) {
+		seedTask(h, model.Task{RetryCount: 1})
+		agentEditing(h, nil, true)
+		h.mustRun()
+	}
+
+	t.Run("moves the task to backlog with a note naming the pushed branch", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = execx.Failure(execx.Cmd{Name: "gh", Args: []string{"pr", "create", "--body", "the whole body"}}, "HTTP 502")
+		runTask(t, h)
+		want := tasks.Update{Status: model.StatusBacklog, Metadata: map[string]string{"branch": branch}, RemoveMetadata: tasks.ClaimKeys}
+		if diff := cmp.Diff(want, h.lastUpdate()); diff != "" {
+			t.Error(diff)
+		}
+		if len(h.git.pushes) != 1 || len(h.tasks.Notes()) != 1 {
+			t.Fatalf("pushes %+v notes %+v", h.git.pushes, h.tasks.Notes())
+		}
+		note := h.tasks.Notes()[0].Text
+		requireContains(t, note, "test-agent: completed", "`"+branch+"`", "HTTP 502")
+		requireNotContains(t, note, "the whole body")
+		if tasks.HasPRParagraph(note) {
+			t.Errorf("note claims a PR:\n%s", note)
+		}
+		if !tasks.HasPRFailedParagraph(note, branch) {
+			t.Errorf("status cannot date the task's PR from the note:\n%s", note)
+		}
+		if sent := h.notifier.Sent(); len(sent) != 0 {
+			t.Errorf("sent = %v", sent)
+		}
+		requireNotContains(t, h.out.String(), "task VTM-ABCD done")
+		if !tasks.PRCreationFailed(h.tasks.Task("VTM-ABCD")) {
+			t.Errorf("status will not list the task: %+v", h.tasks.Task("VTM-ABCD"))
+		}
+	})
+
+	t.Run("drops completed left from an earlier run, so status lists the task", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = errors.New("gh failed")
+		h.tasks.Add(model.Task{Ref: "VTM-OLD1", Title: "Start over", Status: "todo", Severity: "high",
+			Metadata: map[string]string{"completed": "2026-01-01T00:00:00Z", "branch": "vteam/old"}})
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if got := h.tasks.Task("VTM-OLD1"); !tasks.PRCreationFailed(got) || got.Metadata["branch"] != branch {
+			t.Errorf("task = %+v", got)
+		}
+	})
+
+	t.Run("a task parked for its closed PR is not one whose PR creation failed", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		seedDoneTaskReopened(h)
+		mockPR(h, "closed", "mergeable")
+		h.mustRun()
+		for _, task := range h.tasks.Updates() {
+			if got := h.tasks.Task(task.Ref); got.Status != model.StatusBacklog || tasks.PRCreationFailed(got) {
+				t.Errorf("task = %+v", got)
+			}
+		}
+	})
+
+	t.Run("uses the branch's open PR when there is one", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = errors.New("already exists")
+		h.platform.openPRs = []model.OpenPR{
+			{ReviewablePR: model.ReviewablePR{Number: 1, Branch: "other", URL: "https://github.com/org/repo/pull/1"}},
+			{ReviewablePR: model.ReviewablePR{Number: 2, Branch: branch, URL: "https://github.com/org/repo/pull/2"}, Fork: true},
+			{ReviewablePR: model.ReviewablePR{Number: 3, Branch: branch, URL: "https://github.com/org/repo/pull/3"}},
+		}
+		runTask(t, h)
+		if last := h.lastUpdate(); !inReview(last) || last.Metadata["pr-url"] != "https://github.com/org/repo/pull/3" {
+			t.Errorf("last = %+v", last)
+		}
+	})
+
+	t.Run("moves the task to backlog when open PRs cannot be listed either", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = errors.New("gh failed")
+		h.platform.openPRsErr = errors.New("gh is down")
+		runTask(t, h)
+		if last := h.lastUpdate(); last.Status != model.StatusBacklog {
+			t.Errorf("last = %+v", last)
+		}
+		requireContains(t, h.tasks.Notes()[0].Text, branch, "gh failed")
+		requireContains(t, h.out.String(), "gh is down")
+	})
+
+	t.Run("still marks the task done when the agent opens no PRs", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		runTask(t, h)
+		if last := h.lastUpdate(); last.Status != model.StatusDone || last.Metadata["branch"] != branch || len(h.platform.created) != 0 {
+			t.Errorf("last = %+v created = %+v", last, h.platform.created)
+		}
+	})
+}
+
 func TestPRsOpenedWithoutATask(t *testing.T) {
 	setupSelfDirected := func(t *testing.T) *harness {
 		return setup(t, project{agent: obj{"worktree": true, "autoPR": true, "prCreateLabels": []string{"vteam"}}})
@@ -1254,19 +1352,199 @@ func TestRunWritesState(t *testing.T) {
 	}
 }
 
-func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
-	h := setup(t, project{})
-	if err := os.MkdirAll(filepath.Join(LocksDir(h.state), "test-agent.lock"), 0o755); err != nil {
-		t.Fatal(err)
+func TestRunMarksItsWorktreeInUseBeforeCreatingIt(t *testing.T) {
+	liveWorktrees := func(h *harness) []string { return runstate.LiveWorktreePaths(runstate.FindLive(h.state)) }
+
+	t.Run("a new task branch", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		seedTask(h, model.Task{})
+		var created string
+		var inUse []string
+		h.git.onAdd = func(path string) error {
+			created, inUse = path, liveWorktrees(h)
+			return nil
+		}
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, inUse); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("a PR follow-up, also while its base is merged", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		seedDoneTaskReopened(h)
+		mockPR(h, "open", "conflicting")
+		var created string
+		var duringAdd, duringMerge []string
+		h.git.onAdd = func(path string) error {
+			created, duringAdd = path, liveWorktrees(h)
+			return nil
+		}
+		h.git.onMerge = func() { duringMerge = liveWorktrees(h) }
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, duringAdd); diff != "" {
+			t.Error(diff)
+		}
+		if diff := cmp.Diff([]string{created}, duringMerge); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("a review", func(t *testing.T) {
+		h := setupReview(t, nil)
+		var created string
+		var inUse []string
+		h.git.onAdd = func(path string) error {
+			created, inUse = path, liveWorktrees(h)
+			return nil
+		}
+		h.claude.thenText(reviewOutput("completed"))
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, inUse); diff != "" {
+			t.Error(diff)
+		}
+	})
+}
+
+func (h *harness) runState() model.RunState {
+	h.t.Helper()
+	states := runstate.List(h.state)
+	if len(states) != 1 {
+		h.t.Fatalf("run states = %+v, want one", states)
 	}
+	return states[0]
+}
+
+func TestFailedAndStoppedRunsKeepTheirContext(t *testing.T) {
+	worktreeTask := obj{"input": "task", "worktree": true}
+	requireContext := func(t *testing.T, h *harness, status model.RunStatus, ref string) {
+		t.Helper()
+		state := h.runState()
+		if state.Status != status || state.Error == "" || state.CompletedAt == "" || state.RunID == "" || state.Agent != "test-agent" || state.StartedAt == "" {
+			t.Errorf("state = %+v", state)
+		}
+		if state.TaskRef != ref || !strings.Contains(state.WorktreePath, ".worktrees") || state.BranchName == "" {
+			t.Errorf("taskRef = %q, worktreePath = %q, branchName = %q", state.TaskRef, state.WorktreePath, state.BranchName)
+		}
+	}
+
+	t.Run("failed while Claude runs", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTask})
+		seedTask(h, model.Task{})
+		h.claude.then(func(claude.Options) claude.Result { return result("", 1) })
+		if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+			t.Fatalf("err = %v", err)
+		}
+		requireContext(t, h, model.RunFailed, "VTM-ABCD")
+	})
+
+	t.Run("failed while merging the base branch", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTask})
+		seedDoneTaskReopened(h)
+		mockPR(h, "open", "conflicting")
+		h.git.mergeErr = errors.New("fetch failed")
+		if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+			t.Fatalf("err = %v", err)
+		}
+		requireContext(t, h, model.RunFailed, "VTM-FLUP")
+	})
+
+	t.Run("failed looking up the claimed task's PR", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTask})
+		seedDoneTaskReopened(h)
+		if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+			t.Fatalf("err = %v", err)
+		}
+		state := h.runState()
+		if state.Status != model.RunFailed || state.TaskRef != "VTM-FLUP" || state.WorktreePath != "" {
+			t.Errorf("state = %+v", state)
+		}
+	})
+
+	t.Run("stopped while Claude runs", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTask})
+		seedTask(h, model.Task{})
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		h.claude.then(func(claude.Options) claude.Result {
+			cancel()
+			return claude.Result{}
+		})
+		agent, _ := config.ResolveAgent("test-agent", h.cwd)
+		if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+			t.Fatalf("err = %v", err)
+		}
+		requireContext(t, h, model.RunStopped, "VTM-ABCD")
+	})
+
+	for name, tc := range map[string]struct {
+		stop   bool
+		status model.RunStatus
+		err    error
+	}{
+		"failed while creating the worktree":  {false, model.RunFailed, ErrFailed},
+		"stopped while creating the worktree": {true, model.RunStopped, log.ErrStopped},
+	} {
+		t.Run(name+", which is gone by then", func(t *testing.T) {
+			h := setup(t, project{agent: worktreeTask})
+			seedTask(h, model.Task{})
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			h.git.onAdd = func(string) error {
+				if tc.stop {
+					cancel()
+				}
+				return errors.New("worktree add failed")
+			}
+			agent, _ := config.ResolveAgent("test-agent", h.cwd)
+			if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v", err)
+			}
+			state := h.runState()
+			if state.Status != tc.status || state.TaskRef != "VTM-ABCD" || state.CompletedAt == "" || state.WorktreePath != "" || state.BranchName != "" {
+				t.Errorf("state = %+v", state)
+			}
+		})
+	}
+}
+
+func holdAgentLock(t *testing.T, h *harness) {
+	t.Helper()
 	writeFile(t, filepath.Join(LocksDir(h.state), "test-agent.lock", "info.json"), jsonText(obj{"pid": os.Getpid(), "timestamp": time.Now().UnixMilli(), "agent": "x"}))
+}
+
+func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
+	h := setup(t, project{onFinish: true})
+	h.claude.thenText("hook ok")
+	holdAgentLock(t, h)
 	d := h.deps()
 	d.LockTimeout = 100 * time.Millisecond
 	agent, _ := config.ResolveAgent("test-agent", h.cwd)
 	if err := Run(context.Background(), d, agent, Options{}); !errors.Is(err, ErrFailed) {
 		t.Errorf("err = %v", err)
 	}
-	requireContains(t, h.out.String(), "timeout acquiring lock")
+	requireContains(t, h.out.String(), "✗ test-agent failed after", "timeout acquiring lock")
+	requireContains(t, h.prompt(0).UserPrompt, "failed", "timeout acquiring lock")
+	if states := runstate.List(h.state); len(states) != 0 {
+		t.Errorf("run states = %+v, want none", states)
+	}
+}
+
+func TestStopWhileWaitingForTheAgentLockWritesNoState(t *testing.T) {
+	h := setup(t, project{})
+	holdAgentLock(t, h)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	agent, _ := config.ResolveAgent("test-agent", h.cwd)
+	if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+		t.Errorf("err = %v", err)
+	}
+	requireContains(t, h.out.String(), "! test-agent stopped after")
+	if states := runstate.List(h.state); len(states) != 0 {
+		t.Errorf("run states = %+v, want none", states)
+	}
 }
 
 func TestStop(t *testing.T) {
@@ -1320,6 +1598,33 @@ func TestStop(t *testing.T) {
 			t.Error(diff)
 		}
 	})
+
+	for name, cause := range map[string]error{"stopped": context.Canceled, "stopped with ErrStopKeepWorktree": ErrStopKeepWorktree} {
+		t.Run("leaves no review directory when "+name+" while the worktree is created", func(t *testing.T) {
+			h := setupReview(t, nil)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			t.Cleanup(func() { cancel(nil) })
+			var reviewDir string
+			h.git.onAdd = func(path string) error {
+				reviewDir = filepath.Dir(path)
+				if err := os.MkdirAll(reviewDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				cancel(cause)
+				return ctx.Err()
+			}
+			agent, _ := config.ResolveAgent("test-agent", h.cwd)
+			if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+				t.Fatalf("err = %v", err)
+			}
+			if _, err := os.Stat(reviewDir); !os.IsNotExist(err) {
+				t.Errorf("%s left behind (%v)", reviewDir, err)
+			}
+			if _, err := os.Stat(statedir.WorktreesDir(h.state)); err != nil {
+				t.Errorf("worktrees directory: %v", err)
+			}
+		})
+	}
 
 	t.Run("writes a stopped run state", func(t *testing.T) {
 		h := setup(t, project{})
@@ -1507,5 +1812,46 @@ func TestNewDepsIdentity(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, c.err)
 			}
 		})
+	}
+}
+
+func TestFailureKeepsClaudesMessage(t *testing.T) {
+	h := setup(t, project{})
+	h.claude.then(func(claude.Options) claude.Result {
+		return claude.Result{ExitCode: 1, ErrorText: "Not logged in · Please run /login"}
+	})
+	if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	last := runstate.Failing(h.state, []string{"test-agent"}, 1)["test-agent"]
+	if want := "claude exited with code 1: Not logged in · Please run /login"; last.Error != want {
+		t.Errorf("error = %q, want %q", last.Error, want)
+	}
+}
+
+func TestIdleRunWritesStateOnlyAfterAFailure(t *testing.T) {
+	h := setup(t, project{agent: obj{"input": "task"}})
+	states := func() []model.RunState { return runstate.List(h.state) }
+
+	h.mustRun()
+	if got := states(); len(got) != 0 {
+		t.Fatalf("run states = %+v, want none", got)
+	}
+
+	if err := runstate.Write(h.state, model.RunState{RunID: "20260101-100000-test-agent", Agent: "test-agent", Status: model.RunFailed}); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRun()
+	got := states()
+	if len(got) != 2 || got[1].Status != model.RunIdle || got[1].CompletedAt == "" {
+		t.Fatalf("run states = %+v, want the failure and an idle run", got)
+	}
+	if failing := runstate.Failing(h.state, []string{"test-agent"}, 1); len(failing) != 0 {
+		t.Errorf("still failing: %+v", failing)
+	}
+
+	h.mustRun()
+	if got := states(); len(got) != 2 {
+		t.Errorf("run states = %+v, want no second idle run", got)
 	}
 }

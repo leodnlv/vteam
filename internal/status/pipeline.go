@@ -116,18 +116,23 @@ func origin(t model.Task) string {
 	return "by hand"
 }
 
-// firstPR is when a run first noted the task's PR, or the task's completed time when no note mentions one.
+// firstPR is when a run first noted the task's PR, or the task's completed time when no note mentions one. A PR opened
+// by hand after vteam failed to create it counts from that failure, the only recorded time that later notes never move.
 func firstPR(t model.Task) (time.Time, bool) {
+	hasPR := t.Metadata[model.MetaPRURL] != ""
+	notesPR := func(body string) bool {
+		return tasks.HasPRParagraph(body) || hasPR && tasks.HasPRFailedParagraph(body, t.Metadata[model.MetaBranch])
+	}
 	var first time.Time
 	for _, n := range t.Notes {
-		if at, ok := parseTime(n.CreatedAt); ok && tasks.HasPRParagraph(n.Body) && (first.IsZero() || at.Before(first)) {
+		if at, ok := parseTime(n.CreatedAt); ok && notesPR(n.Body) && (first.IsZero() || at.Before(first)) {
 			first = at
 		}
 	}
 	if !first.IsZero() {
 		return first, true
 	}
-	if t.Metadata[model.MetaPRURL] == "" {
+	if !hasPR {
 		return time.Time{}, false
 	}
 	return parseTime(t.Metadata[model.MetaCompleted])

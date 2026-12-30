@@ -93,6 +93,11 @@ func Truncate(text string, width int) string {
 	return text
 }
 
+// OneLine collapses all whitespace in text, line breaks included, and truncates it to width.
+func OneLine(text string, width int) string {
+	return Truncate(strings.Join(strings.Fields(ansi.Strip(text)), " "), width)
+}
+
 func PadEnd(text string, width int) string {
 	if n := utf8.RuneCountInString(text); n < width {
 		return text + strings.Repeat(" ", width-n)

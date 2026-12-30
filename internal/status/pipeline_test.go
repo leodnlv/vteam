@@ -127,6 +127,42 @@ func TestWaitingTasksAreOldestFirstAndCapped(t *testing.T) {
 	}
 }
 
+func TestFirstPROfATaskWhosePRWasOpenedByHand(t *testing.T) {
+	failed := func(branch string) string {
+		return "coder: completed\n\n" + tasks.PRFailedParagraph(branch, "HTTP 502")
+	}
+	byHand := map[string]string{"branch": "vteam/x", "pr-url": "u"}
+	for _, c := range []struct {
+		name  string
+		meta  map[string]string
+		notes []model.TaskNote
+		want  string
+	}{
+		{"dates it to the failed creation, not to later notes", byHand,
+			[]model.TaskNote{note(failed("vteam/x"), 9*time.Hour), note("opened it", 2*time.Hour)}, ago(9 * time.Hour)},
+		{"keeps that time after a follow-up push", map[string]string{"branch": "vteam/x", "pr-url": "u", "completed": ago(time.Hour)},
+			[]model.TaskNote{note(failed("vteam/x"), 9*time.Hour), note("coder: completed\n\nPR: u", time.Hour)}, ago(9 * time.Hour)},
+		{"ignores a failure on a branch the task has left", map[string]string{"branch": "vteam/y", "pr-url": "u", "completed": ago(time.Hour)},
+			[]model.TaskNote{note(failed("vteam/x"), 9*time.Hour), note("coder: completed\n\nPR: u", time.Hour)}, ago(time.Hour)},
+		{"finds none while the PR is missing", map[string]string{"branch": "vteam/x"},
+			[]model.TaskNote{note(failed("vteam/x"), 9*time.Hour)}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := ""
+			if at, ok := firstPR(model.Task{Metadata: c.meta, Notes: c.notes}); ok {
+				got = model.ISOTime(at)
+			}
+			want := c.want
+			if at, ok := parseTime(want); ok {
+				want = model.ISOTime(at)
+			}
+			if got != want {
+				t.Errorf("firstPR = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestPipelineSevenDays(t *testing.T) {
 	lines := renderPipeline(pipelineFixture(), 7*24*time.Hour, pipelineNow)
 	out := strings.Join(lines, "\n")

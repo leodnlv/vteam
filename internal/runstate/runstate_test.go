@@ -2,6 +2,7 @@ package runstate
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,6 +89,34 @@ func TestFindLive(t *testing.T) {
 	}
 }
 
+func TestFindLiveIgnoresARunThatFinishedBeforeTheLock(t *testing.T) {
+	now := time.Now()
+	for _, status := range []model.RunStatus{model.RunCompleted, model.RunFailed, model.RunStopped} {
+		for name, tc := range map[string]struct {
+			completedAt time.Time
+			want        []string
+		}{
+			"an earlier run":                  {now.Add(-time.Minute), nil},
+			"the lock's own run, cleaning up": {now.Add(time.Second), []string{"/wt/a"}},
+		} {
+			t.Run(string(status)+", "+name, func(t *testing.T) {
+				cwd := t.TempDir()
+				writeLock(t, cwd, "coder", lock.Info{PID: os.Getpid(), Timestamp: now.UnixMilli(), Agent: "coder"})
+				write(t, cwd, model.RunState{RunID: "20260101-100000-coder", Agent: "coder", Status: status, WorktreePath: "/wt/a",
+					StartedAt: model.ISOTime(now.Add(-time.Hour)), CompletedAt: model.ISOTime(tc.completedAt)})
+
+				runs := FindLive(cwd)
+				if len(runs) != 1 {
+					t.Fatalf("runs = %+v, want the live lock", runs)
+				}
+				if diff := cmp.Diff(tc.want, LiveWorktreePaths(runs)); diff != "" {
+					t.Error(diff)
+				}
+			})
+		}
+	}
+}
+
 func TestWriteLeavesNoTempFile(t *testing.T) {
 	cwd := t.TempDir()
 	write(t, cwd, model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z"})
@@ -120,4 +149,52 @@ func TestWriteKeepsStateWhenTempFileFails(t *testing.T) {
 	if s := FindLatest(cwd, "coder", time.Now()); s == nil || s.WorktreePath != "/wt/old" {
 		t.Errorf("got %+v", s)
 	}
+}
+
+func TestFailing(t *testing.T) {
+	const failed, ok, stopped = model.RunFailed, model.RunCompleted, model.RunStopped
+	for _, tc := range []struct {
+		name string
+		runs []model.RunStatus
+		want string
+	}{
+		{"no runs", nil, ""},
+		{"too few failures", []model.RunStatus{failed, failed}, ""},
+		{"three failures", []model.RunStatus{ok, failed, failed, failed}, "run 3"},
+		{"a success ends the streak", []model.RunStatus{failed, failed, failed, ok}, ""},
+		{"a success within the last three", []model.RunStatus{failed, ok, failed, failed}, ""},
+		{"an idle run ends the streak", []model.RunStatus{failed, failed, failed, model.RunIdle}, ""},
+		{"a hand-off ends the streak", []model.RunStatus{failed, failed, failed, model.RunInteractive}, ""},
+		{"stopped runs neither count nor end it", []model.RunStatus{failed, stopped, failed, stopped, failed, stopped}, "run 4"},
+		{"stopped runs do not make up the number", []model.RunStatus{failed, stopped, failed}, ""},
+		{"a run in progress does not end it", []model.RunStatus{failed, failed, failed, model.RunClaudeRunning}, "run 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i, status := range tc.runs {
+				write(t, dir, model.RunState{RunID: fmt.Sprintf("20260101-10000%d-coder", i), Agent: "coder", Status: status, Error: fmt.Sprintf("run %d", i)})
+			}
+			got := Failing(dir, []string{"coder"}, 3)
+			if last, found := got["coder"]; found != (tc.want != "") || last.Error != tc.want {
+				t.Errorf("Failing = %+v, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("tells agents apart and leaves out the ones not asked for", func(t *testing.T) {
+		dir := t.TempDir()
+		for i := range 3 {
+			for _, agent := range []string{"coder", "test-coder", "gone"} {
+				status := failed
+				if agent == "coder" {
+					status = ok
+				}
+				write(t, dir, model.RunState{RunID: fmt.Sprintf("20260101-10000%d-%s", i, agent), Agent: agent, Status: status})
+			}
+		}
+		got := Failing(dir, []string{"coder", "test-coder"}, 3)
+		if _, found := got["test-coder"]; !found || len(got) != 1 {
+			t.Errorf("Failing = %+v, want only test-coder", got)
+		}
+	})
 }
