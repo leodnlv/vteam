@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/leodnlv/vteam/internal/atomicfile"
 )
 
 // SetAgentCron writes cron into the agent's agent.json, creating the file when the agent has none.
@@ -49,11 +51,7 @@ func setJSONKey(path string, keys []string, value any, empty string) error {
 		return err
 	}
 	out.WriteByte('\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out.Bytes(), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, out.Bytes(), 0o644)
 }
 
 type member struct {

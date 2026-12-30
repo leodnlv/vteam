@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/leodnlv/vteam/internal/atomicfile"
 )
 
 // FactsWarnLines is the facts.md size above which vteam status asks a human to prune it.
@@ -76,27 +78,11 @@ func CheckCompacted(previous, compacted string) error {
 	return nil
 }
 
-// write replaces path through a temporary file, so a crash never leaves it half-written.
 func write(path, content string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	_, err = tmp.WriteString(content)
-	if err == nil {
-		err = tmp.Chmod(0o644)
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return atomicfile.Write(path, []byte(content), 0o644)
 }
 
 // Lines is the number of non-blank lines in s.
