@@ -18,6 +18,17 @@ func FormatFilename(t time.Time) string {
 	return strings.NewReplacer(":", "-", ".", "-").Replace(iso) + ".log"
 }
 
+// ParseFilename returns the start time in a name FormatFilename made; ok is false for any other name.
+func ParseFilename(name string) (started time.Time, ok bool) {
+	stamp, isLog := strings.CutSuffix(name, "Z.log")
+	i := strings.LastIndexByte(stamp, '-')
+	if !isLog || i < 0 {
+		return time.Time{}, false
+	}
+	started, err := time.Parse("2006-01-02T15-04-05.000", stamp[:i]+"."+stamp[i+1:])
+	return started, err == nil && FormatFilename(started) == name
+}
+
 func Dir(state string) string { return filepath.Join(state, "logs") }
 
 func AgentDir(state, agent string) string { return filepath.Join(Dir(state), agent) }

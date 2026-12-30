@@ -106,3 +106,16 @@ func TestStartReportsUnwritablePaths(t *testing.T) {
 		t.Error("directory accepted as log file")
 	}
 }
+
+func TestParseFilename(t *testing.T) {
+	started := time.Date(2026, 4, 21, 8, 40, 5, 7_000_000, time.UTC)
+	if got, ok := ParseFilename(FormatFilename(started)); !ok || !got.Equal(started) {
+		t.Errorf("got %v, %v", got, ok)
+	}
+	for _, name := range []string{"", "notes.log", "2026-04-21T08-40-00-000Z", "2026-04-21T08-40-00Z.log", "2026-04-21T08-40-00-00Z.log",
+		"2026-13-21T08-40-00-000Z.log", "2026-04-21T08-40-00-000Z.log.gz", "x2026-04-21T08-40-00-000Z.log"} {
+		if got, ok := ParseFilename(name); ok {
+			t.Errorf("ParseFilename(%q) = %v", name, got)
+		}
+	}
+}
