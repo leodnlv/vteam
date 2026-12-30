@@ -19,6 +19,13 @@ func InReview(t model.Task) bool {
 	return t.Status == model.StatusActive && t.Metadata[model.MetaPRURL] != "" && t.Metadata[model.MetaClaimedBy] == ""
 }
 
+// PRCreationFailed reports whether t was parked because its branch was pushed but its PR could not be created. A
+// backlog task with completed finished a run instead: on a branch without a PR, or on a PR whose pr-url was removed.
+func PRCreationFailed(t model.Task) bool {
+	return t.Status == model.StatusBacklog && t.Metadata[model.MetaBranch] != "" &&
+		t.Metadata[model.MetaPRURL] == "" && t.Metadata[model.MetaCompleted] == ""
+}
+
 func HasReviewLabel(t model.Task) bool {
 	return slices.Contains(t.Labels, ReviewLabel)
 }

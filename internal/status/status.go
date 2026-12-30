@@ -438,7 +438,7 @@ func (r report) renderWaitingOnYou() []string {
 }
 
 // problems lists what is broken in the project: agents that fail to load, tasks no agent will pick, stuck claims,
-// leftover worktrees, and memory that needs pruning.
+// pushed tasks without their PR, leftover worktrees, and memory that needs pruning.
 func (ps projectStatus) problems(ctx context.Context) []issue {
 	d := ps.d
 	var items []issue
@@ -480,6 +480,13 @@ func (ps projectStatus) problems(ctx context.Context) []issue {
 			warning(ref + " is active without a vteam claim " + ansi.Muted("(reset it by hand if it is stuck)"))
 		case t.Metadata[model.MetaClaimedHost] == d.Host && !d.IsAlive(pid):
 			failure(fmt.Sprintf("%s is active but its process (pid %d) is dead %s", ref, pid, ansi.Muted("(run 'vteam clean')")))
+		}
+	}
+
+	for _, t := range ps.idx.ByStatus[model.StatusBacklog] {
+		if tasks.PRCreationFailed(t) {
+			failure(fmt.Sprintf("%s is pushed to %s but creating its PR failed\n%s", ansi.Bold(t.Ref), t.Metadata[model.MetaBranch],
+				ansi.Muted("(open the PR, then run 'aven edit "+t.Ref+" --status active --metadata pr-url=<url>')")))
 		}
 	}
 

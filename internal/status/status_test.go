@@ -135,6 +135,46 @@ func TestRenderEverything(t *testing.T) {
 	}
 }
 
+func TestRenderListsTasksWhosePRCouldNotBeCreated(t *testing.T) {
+	cwd := t.TempDir()
+	fake := taskstest.New(
+		task("APP-1", "Parked", "backlog", "high", map[string]string{"branch": "vteam/parked-1"}),
+		task("APP-2", "PR closed", "backlog", "high", map[string]string{"branch": "vteam/closed-1", "pr-url": "u", "completed": "2026-01-01T00:00:00Z"}),
+		task("APP-3", "Later", "backlog", "high", nil),
+	)
+	d := deps(cwd, fake, time.Now(), nil)
+	render := func() string {
+		t.Helper()
+		lines, err := Render(context.Background(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(lines, "\n")
+	}
+	got := render()
+	want := "  ✗ APP-1 is pushed to vteam/parked-1 but creating its PR failed\n" +
+		"    (open the PR, then run 'aven edit APP-1 --status active --metadata pr-url=<url>')"
+	if !strings.Contains(got, want) || strings.Contains(got, "APP-2") || strings.Contains(got, "APP-3") {
+		t.Errorf("output:\n%s", got)
+	}
+	ps, err := load(context.Background(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps.issues = ps.problems(context.Background())
+	if _, summary := ps.summary(); !strings.Contains(summary, "1 problems") {
+		t.Errorf("summary = %q", summary)
+	}
+
+	if err := fake.Update(context.Background(), "APP-1", tasks.Update{Status: model.StatusActive, Metadata: map[string]string{"pr-url": "https://github.com/o/r/pull/9"}}); err != nil {
+		t.Fatal(err)
+	}
+	got = render()
+	if strings.Contains(got, "creating its PR failed") || !strings.Contains(got, "• APP-1 Parked  https://github.com/o/r/pull/9") {
+		t.Errorf("after following the hint:\n%s", got)
+	}
+}
+
 func TestRenderQuietProject(t *testing.T) {
 	cwd := t.TempDir()
 	agent(t, cwd, "improver", `{"output":"task"}`)

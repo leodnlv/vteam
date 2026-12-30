@@ -24,7 +24,7 @@ vteam uses advisory file locking via atomic `mkdir` (POSIX guarantees this is at
 ## PR creation
 
 - Requires `gh` (GitHub) or `glab` (GitLab) CLI installed and authenticated.
-- If creating the PR fails (for example, the CLI is missing or not logged in), the branch is still pushed. vteam uses the branch's open PR if it already has one. Otherwise it moves the task to `backlog` with a note naming the branch and the error.
+- If creating the PR fails (for example, the CLI is missing or not logged in), the branch is still pushed. vteam uses the branch's open PR if it already has one. Otherwise it moves the task to `backlog` with a note naming the branch and the error, and `vteam status` lists it under Waiting on you until you act on it.
 - To continue from there, create the PR manually and run `aven edit <ref> --status active --metadata pr-url=<url>`, which puts the task in review. Moving the task to `todo` without a `pr-url` starts over on a new branch.
 - Labels are auto-created in the repository if they don't already exist.
 - Set `"autoPR": false` in the agent's `agent.json` to skip PR creation entirely.

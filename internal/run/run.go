@@ -897,10 +897,14 @@ func (r *runner) openPRForBranch(branch string) string {
 // parkTaskWithoutPR moves the task to backlog, not todo, because a retry would redo the pushed work on a new branch.
 func (r *runner) parkTaskWithoutPR(prErr error) error {
 	branch := r.worktree.Branch
+	remove := slices.Clone(r.claimKeys())
+	if r.task.Metadata[model.MetaCompleted] != "" {
+		remove = append(remove, model.MetaCompleted)
+	}
 	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
 		Status:         model.StatusBacklog,
 		Metadata:       map[string]string{model.MetaBranch: branch},
-		RemoveMetadata: r.claimKeys(),
+		RemoveMetadata: remove,
 	}); err != nil {
 		return err
 	}

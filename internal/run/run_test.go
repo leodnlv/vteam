@@ -1147,6 +1147,33 @@ func TestPRCreationFailsForATask(t *testing.T) {
 			t.Errorf("sent = %v", sent)
 		}
 		requireNotContains(t, h.out.String(), "task VTM-ABCD done")
+		if !tasks.PRCreationFailed(h.tasks.Task("VTM-ABCD")) {
+			t.Errorf("status will not list the task: %+v", h.tasks.Task("VTM-ABCD"))
+		}
+	})
+
+	t.Run("drops completed left from an earlier run, so status lists the task", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = errors.New("gh failed")
+		h.tasks.Add(model.Task{Ref: "VTM-OLD1", Title: "Start over", Status: "todo", Severity: "high",
+			Metadata: map[string]string{"completed": "2026-01-01T00:00:00Z", "branch": "vteam/old"}})
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if got := h.tasks.Task("VTM-OLD1"); !tasks.PRCreationFailed(got) || got.Metadata["branch"] != branch {
+			t.Errorf("task = %+v", got)
+		}
+	})
+
+	t.Run("a task parked for its closed PR is not one whose PR creation failed", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		seedDoneTaskReopened(h)
+		mockPR(h, "closed", "mergeable")
+		h.mustRun()
+		for _, task := range h.tasks.Updates() {
+			if got := h.tasks.Task(task.Ref); got.Status != model.StatusBacklog || tasks.PRCreationFailed(got) {
+				t.Errorf("task = %+v", got)
+			}
+		}
 	})
 
 	t.Run("uses the branch's open PR when there is one", func(t *testing.T) {
