@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 		fakeVteam(os.Args[1:])
 		return
 	}
+	os.Unsetenv(runlog.Env)
 	os.Setenv("NO_COLOR", "1")
 	os.Exit(m.Run())
 }
