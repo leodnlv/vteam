@@ -13,12 +13,12 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 
 | Done | Item | Kind | Depends on |
 | ---- | ---- | ---- | ---------- |
-| [ ] | [A1](#a1-detached-worktrees-are-invisible-to-cleanup) Detached worktrees are invisible to cleanup | Bug | |
-| [ ] | [A2](#a2-stopping-during-worktree-creation-leaks-the-worktree) Stopping during worktree creation leaks the worktree | Bug | A1 |
-| [ ] | [A3](#a3-a-failed-pr-creation-marks-the-task-done) A failed PR creation marks the task done | Bug | |
-| [ ] | [A4](#a4-interactive-sessions-can-get-stuck-or-file-duplicates) Interactive sessions can get stuck or file duplicates | Bug | |
-| [ ] | [A5](#a5-failed-and-stopped-runs-lose-their-context) Failed and stopped runs lose their context | Bug | |
-| [ ] | [A6](#a6-a-resubmit-with-a-new-commit-is-rejected-after-a-successful-push) A resubmit with a new commit is rejected after a successful push | Bug | A4 |
+| [x] | [A1](#a1-detached-worktrees-are-invisible-to-cleanup) Detached worktrees are invisible to cleanup | Bug | |
+| [x] | [A2](#a2-stopping-during-worktree-creation-leaks-the-worktree) Stopping during worktree creation leaks the worktree | Bug | A1 |
+| [x] | [A3](#a3-a-failed-pr-creation-marks-the-task-done) A failed PR creation marks the task done | Bug | |
+| [x] | [A4](#a4-interactive-sessions-can-get-stuck-or-file-duplicates) Interactive sessions can get stuck or file duplicates | Bug | |
+| [x] | [A5](#a5-failed-and-stopped-runs-lose-their-context) Failed and stopped runs lose their context | Bug | |
+| [x] | [A6](#a6-a-resubmit-with-a-new-commit-is-rejected-after-a-successful-push) A resubmit with a new commit is rejected after a successful push | Bug | A4 |
 | [ ] | [B1](#b1-recovery-is-scattered-over-four-places) Recovery is scattered over four places | Data flow | A1, A2, A4 |
 | [ ] | [B2](#b2-stuck-tasks-are-classified-three-times) Stuck tasks are classified three times | Data flow | |
 | [ ] | [B3](#b3-the-runner-struct-mixes-every-mode) The runner struct mixes every mode | Data flow | A2 to A6, C1 |
@@ -31,9 +31,9 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 | [ ] | [D1](#d1-drop-support-for-in-repo-state) Drop support for in-repo state | Legacy | |
 | [ ] | [D2](#d2-share-one-atomic-write-helper) Share one atomic-write helper | Legacy | |
 | [ ] | [D3](#d3-shrink-the-hand-synced-documentation-copies) Shrink the hand-synced documentation copies | Legacy | |
-| [ ] | [E1](#e1-repeated-failures-are-silent) Repeated failures are silent | Operations | |
+| [x] | [E1](#e1-repeated-failures-are-silent) Repeated failures are silent | Operations | |
 | [ ] | [E2](#e2-nothing-prunes-run-states-and-logs) Nothing prunes run states and logs | Operations | |
-| [ ] | [E3](#e3-no-ci-runs-the-tests) No CI runs the tests | Operations | |
+| [x] | [E3](#e3-no-ci-runs-the-tests) No CI runs the tests | Operations | |
 
 ## Suggested order
 
