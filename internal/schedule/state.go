@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/leodnlv/vteam/internal/atomicfile"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/cron"
 	"github.com/leodnlv/vteam/internal/ensuremerge"
@@ -129,11 +130,7 @@ func writeState(state string, jobs map[string]string) error {
 	if err != nil {
 		return err
 	}
-	tmp := StatePath(state) + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, StatePath(state))
+	return atomicfile.Write(StatePath(state), append(data, '\n'), 0o644)
 }
 
 // DefaultCron is the pattern from agent.json, or mergeEnsurer.cron for the merge ensurer; "" when there is none.

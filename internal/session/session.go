@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/leodnlv/vteam/internal/atomicfile"
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/model"
 )
@@ -116,11 +117,7 @@ func Save(state string, s Session) error {
 	if err != nil {
 		return err
 	}
-	tmp := path(state, s.RunID) + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path(state, s.RunID))
+	return atomicfile.Write(path(state, s.RunID), append(data, '\n'), 0o644)
 }
 
 var ErrNotFound = errors.New("no interactive session found")

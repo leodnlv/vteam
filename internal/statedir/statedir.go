@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leodnlv/vteam/internal/atomicfile"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/lock"
 )
@@ -228,11 +229,7 @@ func withRegistry(root string, fn func(*Registry) (bool, error)) error {
 	if err != nil {
 		return err
 	}
-	tmp := registryPath(root) + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, registryPath(root))
+	return atomicfile.Write(registryPath(root), append(data, '\n'), 0o644)
 }
 
 // Listed is a registered project. Missing means its repository no longer holds a vteam project; RenamedTo is the

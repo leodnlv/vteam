@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,13 +135,35 @@ func TestWriteLeavesNoTempFile(t *testing.T) {
 	}
 }
 
+func TestConcurrentWritesOfOneRun(t *testing.T) {
+	cwd := t.TempDir()
+	state := model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z"}
+	write(t, cwd, state)
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			if err := Write(cwd, state); err != nil {
+				t.Error(err)
+			}
+			if runs := List(cwd); len(runs) != 1 {
+				t.Errorf("listed %d runs while writing, want 1", len(runs))
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestWriteKeepsStateWhenTempFileFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to a read-only directory")
+	}
 	cwd := t.TempDir()
 	state := model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z", WorktreePath: "/wt/old"}
 	write(t, cwd, state)
-	if err := os.Mkdir(filepath.Join(RunsDir(cwd), state.RunID+".json.tmp"), 0o755); err != nil {
+	if err := os.Chmod(RunsDir(cwd), 0o555); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Chmod(RunsDir(cwd), 0o755) })
 
 	state.WorktreePath = "/wt/new"
 	if err := Write(cwd, state); err == nil {

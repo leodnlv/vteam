@@ -268,6 +268,7 @@ internal/
 ├── runlog/                       Per-run log file under <state>/logs/<agent>/ (ANSI-stripped copy of the Logger output)
 ├── runstate/                     Per-run state JSON under <state>/runs/; live-run discovery from agent locks; stop signals (Stop)
 ├── lock/                         Advisory file locking (atomic mkdir, stale detection)
+├── atomicfile/                   Atomic file replacement (unique temp file + rename), used for session, run, registry, cron, and memory files and agent.json/vteam.config.json edits
 ├── execx/                        Runner interface for every subprocess (aven, git, gh, glab) + Fake for tests
 ├── identity/                     Bot identities (GitHub App installation tokens, GitLab access tokens), a Runner that gives gh/glab/git push/commit the bot's credentials
 ├── config/                       vteam.config.json + agent.json validation, agent resolution, embedded agent.schema.json
@@ -401,6 +402,7 @@ CI (`.github/workflows/ci.yml`) runs the same three on Linux for every pull requ
 - Locking uses atomic `mkdir`. A lock is stale only when its holder pid is dead (or it has no `info.json` and is older than 30 min); age alone never breaks a live lock. Release only removes a lock the current process owns.
 - Tasks live in the user's aven database, not the repo. The real shared artifacts are PRs.
 - All agents return a unified `AgentOutput` JSON. The orchestrator handles all state mutations based on the output fields: creates aven tasks from `content.type: "task"`, commits from `commitMessage` + `filesChanged`, and passes `content` through to ON_FINISH hooks.
+- To replace a state or config file that others may read, use `atomicfile.Write` instead of a hand-written temp file and rename (`internal/lock` keeps its own, inside a lock directory it owns). It prevents broken files, not lost updates: a read-modify-write that can race still needs a lock.
 - No module mocking: code that talks to the outside world takes an interface (`execx.Runner`, `tasks.Manager`, `run.Worktrees`, `platform.Platform`, the claude runner) and tests pass fakes. `run.Deps` bundles them for the orchestrator.
 - `internal/run/run_test.go` is the integration test for the agent → ON_FINISH → MEMORY data flow and the task lifecycle (it uses the in-memory `taskstest.Fake`). When adding new hooks, output fields, or changing how agent output is routed to downstream stages, update this test.
 - `internal/tasks/aven_test.go` includes a round-trip test against the real `aven` binary using a temp `--db`, and the e2e scripts in `cmd/vteam/testdata/script/` run the built CLI against real `aven` and `git`. Both are skipped when `aven` is not installed. The e2e harness points `HOME` and `VTEAM_STATE_DIR` into the script's work directory (`$STATE` in scripts). Tests never touch the real state root: unit tests pass state directories (`statedir.OpenIn` with a temp root) instead of calling `statedir.Open`.
