@@ -26,8 +26,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@v7
+        id: go
         with:
           go-version-file: go.mod
+          cache: false
+      # setup-go's own cache key is the same for every recipe, so the first job to finish would decide what is cached.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ matrix.recipe }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-${{ matrix.recipe }}-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
       - uses: extractions/setup-just@v4
       # Without aven on PATH the e2e scripts and the aven round-trip test skip silently.
       - name: Install aven
