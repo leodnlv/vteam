@@ -82,6 +82,7 @@ type fakeWorktrees struct {
 	merges   []string
 	removed  []string
 	conflict []string
+	mergeErr error
 	newSHA   string
 	onPush   func()
 	// onAdd runs while the worktree at the given path is being created; an error fails the creation.
@@ -152,7 +153,7 @@ func (f *fakeWorktrees) MergeBaseBranch(_ context.Context, wt, base string) ([]s
 	if f.onMerge != nil {
 		f.onMerge()
 	}
-	return f.conflict, nil
+	return f.conflict, f.mergeErr
 }
 
 func (f *fakeWorktrees) Push(ctx context.Context, path, branch, remoteSHA string) error {
