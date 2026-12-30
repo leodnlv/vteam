@@ -437,14 +437,8 @@ func (r report) renderWaitingOnYou() []string {
 	return append([]string{log.FormatSection("Waiting on you")}, items...)
 }
 
-const (
-	// failedRunsThreshold is how many runs in a row must fail before an agent is reported.
-	failedRunsThreshold = 3
-	maxErrorLength      = 240
-)
-
-// problems lists what is broken in the project: agents that fail to load or keep failing, tasks no agent will pick,
-// stuck claims, leftover worktrees, and memory that needs pruning.
+// problems lists what is broken in the project: agents that fail to load, tasks no agent will pick, stuck claims,
+// leftover worktrees, and memory that needs pruning.
 func (ps projectStatus) problems(ctx context.Context) []issue {
 	d := ps.d
 	var items []issue
@@ -540,6 +534,10 @@ func (ps projectStatus) problems(ctx context.Context) []issue {
 const (
 	waitingLimit    = 5
 	allWaitingLimit = 10
+
+	// failedRunsThreshold is how many runs in a row must fail before an agent is reported.
+	failedRunsThreshold = 3
+	maxErrorLength      = 240
 )
 
 type waitingTask struct {
