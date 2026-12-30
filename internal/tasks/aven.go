@@ -143,7 +143,7 @@ func (a *Aven) Create(ctx context.Context, body model.TaskContentBody, foundBy s
 	}
 	// aven promotes inbox tasks with priority medium or higher to todo on add; an explicit edit keeps them in inbox.
 	if _, err := a.aven(ctx, "", "edit", m[1], "--status", "inbox"); err != nil {
-		return "", err
+		return m[1], err
 	}
 	return m[1], nil
 }

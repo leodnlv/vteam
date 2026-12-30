@@ -198,7 +198,9 @@ type runner struct {
 	// scratch is an interactive worktree for an agent without worktree: true; nothing is committed from it.
 	scratch bool
 	// handedOff means the session is open, so the task stays claimed and the worktree stays.
-	handedOff      bool
+	handedOff bool
+	// submitted is the session being submitted, nil in a headless run; it records progress for a resubmit.
+	submitted      *session.Session
 	sessionCommits bool
 
 	runID      string
@@ -653,9 +655,21 @@ func (r *runner) applyOutput(out model.AgentOutput) error {
 	r.reportOutput(out)
 	if out.Content != nil {
 		var lines []string
-		for _, body := range out.Content.Findings() {
+		findings := out.Content.Findings()
+		earlier := r.createdEarlier(findings)
+		for i, body := range findings {
+			if earlier[i] >= 0 {
+				if err := r.keepCreatedTask(earlier[i]); err != nil {
+					return err
+				}
+				continue
+			}
 			ref, err := r.Tasks.Create(r.ctx, body, r.agent.Name, tasks.LabelsOnCreate(r.Config.Tasks, r.agent.Name))
+			if ref != "" {
+				r.recordCreatedTask(ref, body, err != nil)
+			}
 			if err != nil {
+				r.notifyTasksCreated(lines)
 				return err
 			}
 			r.state.TasksCreated = append(r.state.TasksCreated, ref)

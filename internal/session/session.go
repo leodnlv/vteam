@@ -53,10 +53,21 @@ type Session struct {
 	// InUserSession means the window was opened in the user's own tmux session, so closing it never ends the
 	// session; a window in the dedicated vteam session (vteam ran outside tmux) is left for the user to close.
 	InUserSession bool `json:"inUserSession,omitempty"`
+	// CreatedTasks are the findings already turned into tasks, saved one by one so a resubmit does not create them again.
+	CreatedTasks []CreatedTask `json:"createdTasks,omitempty"`
 	// Outcome, MemoryUpdate, and MemoryFacts are set by submit for the detached finalize step.
 	Outcome      *model.RunOutcome `json:"outcome,omitempty"`
 	MemoryUpdate string            `json:"memoryUpdate,omitempty"`
 	MemoryFacts  []string          `json:"memoryFacts,omitempty"`
+}
+
+// CreatedTask is a task created from a finding, with what is needed to recognize that finding in another output.
+type CreatedTask struct {
+	Ref   string   `json:"ref"`
+	Title string   `json:"title"`
+	Files []string `json:"files,omitempty"`
+	// NotInInbox means aven added the task but the edit that keeps it in inbox failed.
+	NotInInbox bool `json:"notInInbox,omitempty"`
 }
 
 // Root takes the project state directory (statedir.Project.Dir); so do the other functions here.

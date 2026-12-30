@@ -546,7 +546,7 @@ func TestAvenErrorPaths(t *testing.T) {
 	if _, err := failOn("add").Create(ctx, finding, "x", nil); err == nil {
 		t.Error("create ignored a failing add")
 	}
-	if _, err := failOn("edit").Create(ctx, finding, "x", nil); err == nil {
+	if ref, err := failOn("edit").Create(ctx, finding, "x", nil); err == nil || ref == "" {
 		t.Error("create ignored a failing edit")
 	}
 	if err := failOn("label create").Update(ctx, "APP-1", Update{AddLabels: []string{"l"}}); err == nil {

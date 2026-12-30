@@ -367,3 +367,161 @@ func TestInteractiveMemoryFactsAreRecordedOnFinalize(t *testing.T) {
 		t.Errorf("facts = %q", got)
 	}
 }
+
+func findingIn(title, file string) obj {
+	return obj{"title": title, "severity": "medium", "description": "d", "files": []string{file}}
+}
+
+func findingsDoc(findings ...obj) string {
+	return jsonText(obj{"status": "completed", "summary": "Findings.", "content": obj{"type": "tasks", "body": findings}})
+}
+
+func (h *harness) createdTitles() []string {
+	var titles []string
+	for _, c := range h.tasks.Created() {
+		titles = append(titles, c.Body.Title+" "+c.Body.Files[0])
+	}
+	return titles
+}
+
+func (h *harness) reload(s session.Session) session.Session {
+	h.t.Helper()
+	saved, err := session.Load(h.state, s.RunID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return saved
+}
+
+func TestInteractiveResubmitSkipsTasksAlreadyCreated(t *testing.T) {
+	failOnce := func(h *harness, title string, created bool) {
+		failed := false
+		h.tasks.CreateErr = func(got string) (bool, error) {
+			if got != title || failed {
+				return true, nil
+			}
+			failed = true
+			return created, errors.New("database is locked")
+		}
+	}
+	tests := []struct {
+		name          string
+		first, second []obj
+		failOn        string
+		want          []string
+	}{
+		{
+			name:   "the same output",
+			first:  []obj{findingIn("First", "a.go"), findingIn("Second", "b.go")},
+			second: []obj{findingIn("First", "a.go"), findingIn("Second", "b.go")},
+			failOn: "Second",
+			want:   []string{"First a.go", "Second b.go"},
+		},
+		{
+			name:   "reordered and edited output",
+			first:  []obj{findingIn("First", "a.go"), findingIn("Second", "b.go")},
+			second: []obj{findingIn("Second", "b.go"), findingIn("Third", "c.go"), findingIn("first ", "a.go:12")},
+			failOn: "Second",
+			want:   []string{"First a.go", "Second b.go", "Third c.go"},
+		},
+		{
+			name:   "different findings with one title",
+			first:  []obj{findingIn("Same", "a.go"), findingIn("Last", "z.go")},
+			second: []obj{findingIn("Same", "b.go"), findingIn("Same", "a.go"), findingIn("Last", "z.go")},
+			failOn: "Last",
+			want:   []string{"Same a.go", "Same b.go", "Last z.go"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := setup(t, project{agent: obj{"output": "task"}})
+			s := h.mustHandOff()
+			failOnce(h, tt.failOn, false)
+			if _, err := h.submit(s, findingsDoc(tt.first...)); err == nil {
+				t.Fatal("submit succeeded")
+			}
+			s = h.reload(s)
+			if s.Status != session.Open {
+				t.Fatalf("status = %s", s.Status)
+			}
+			s, err := h.submit(s, findingsDoc(tt.second...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tt.want, h.createdTitles()); diff != "" {
+				t.Error(diff)
+			}
+			if len(s.Outcome.TasksCreated) != len(tt.want) {
+				t.Errorf("outcome = %+v", s.Outcome)
+			}
+			requireContains(t, h.out.String(), "was created by an earlier submit")
+		})
+	}
+
+	t.Run("a task whose creation failed halfway is moved to inbox, not created again", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"output": "task"}})
+		s := h.mustHandOff()
+		failOnce(h, "First", true)
+		if _, err := h.submit(s, findingsDoc(findingIn("First", "a.go"))); err == nil {
+			t.Fatal("submit succeeded")
+		}
+		if _, err := h.submit(h.reload(s), findingsDoc(findingIn("First", "a.go"))); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"First a.go"}, h.createdTitles()); diff != "" {
+			t.Error(diff)
+		}
+		if last := h.lastUpdate(); last.Status != model.StatusInbox {
+			t.Errorf("last = %+v", last)
+		}
+	})
+
+	t.Run("after a crash between two creates", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"output": "task"}})
+		s := h.mustHandOff()
+		h.tasks.CreateErr = func(title string) (bool, error) {
+			if title == "Second" {
+				panic("killed")
+			}
+			return true, nil
+		}
+		func() {
+			defer func() { _ = recover() }()
+			_, _ = h.submit(s, findingsDoc(findingIn("First", "a.go"), findingIn("Second", "b.go")))
+		}()
+		h.tasks.CreateErr = nil
+		if _, err := h.submit(h.reload(s), findingsDoc(findingIn("First", "a.go"), findingIn("Second", "b.go"))); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"First a.go", "Second b.go"}, h.createdTitles()); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("after a failed push", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"worktree": true, "autoPR": true}})
+		s := h.mustHandOff()
+		writeFile(t, filepath.Join(s.WorktreePath, "thing.ts"), "fixed")
+		h.git.realSHA = true
+		s.StartSHA = gitOutput(t, s.WorktreePath, "rev-parse", "HEAD")
+		h.git.pushErr = errors.New("stale info")
+		doc := jsonText(obj{"status": "completed", "summary": "s", "commitMessage": obj{"subject": "vteam: x", "body": ""},
+			"content": obj{"type": "tasks", "body": []obj{findingIn("First", "a.go")}}})
+		if _, err := h.submit(s, doc); err == nil {
+			t.Fatal("submit succeeded")
+		}
+		h.git.pushErr = nil
+		if _, err := h.submit(h.reload(s), doc); err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, c := range h.tasks.Created() {
+			if c.Body.Title == "First" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("created %d times", count)
+		}
+	})
+}

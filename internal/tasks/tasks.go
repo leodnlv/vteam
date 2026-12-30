@@ -37,6 +37,7 @@ type Manager interface {
 	// ListInReview returns the tasks whose pull request is waiting for review and merge (see InReview).
 	ListInReview(ctx context.Context) ([]model.Task, error)
 	GetIndex(ctx context.Context) (Index, error)
+	// Create returns the ref together with the error when the task was added but could not be kept in inbox.
 	Create(ctx context.Context, body model.TaskContentBody, foundBy string, labels []string) (string, error)
 	Update(ctx context.Context, ref string, u Update) error
 	AddNote(ctx context.Context, ref, text string) error

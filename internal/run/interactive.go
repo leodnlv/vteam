@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/leodnlv/vteam/internal/claude"
 	"github.com/leodnlv/vteam/internal/config"
@@ -12,6 +14,7 @@ import (
 	"github.com/leodnlv/vteam/internal/prompt"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/slugify"
+	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/workmux"
 )
 
@@ -161,6 +164,7 @@ func fromSession(ctx context.Context, d Deps, agent *config.Agent, s session.Ses
 // Finalize.
 func Submit(ctx context.Context, d Deps, agent *config.Agent, s session.Session, out model.AgentOutput) (session.Session, error) {
 	r := fromSession(ctx, d, agent, s)
+	r.submitted = &s
 	r.Log.Section("Submit")
 	if r.codeReview != nil {
 		if err := misplacedComments(r.codeReview, out); err != nil {
@@ -180,6 +184,69 @@ func Submit(ctx context.Context, d Deps, agent *config.Agent, s session.Session,
 	s.Outcome = r.outcome
 	s.MemoryUpdate, s.MemoryFacts = out.MemoryUpdate, out.MemoryFacts
 	return s, session.Save(d.State, s)
+}
+
+// createdEarlier finds, for each finding, the index in CreatedTasks of the task an earlier submit created for it, or -1. The output
+// is written anew for each submit, so findings can move, change, or come and go: they are matched by title, the same key
+// agents deduplicate tasks by. Files only tell findings with one title apart, because their line numbers may change.
+// Each task is matched once, so a second finding with the same title still gets its own task.
+func (r *runner) createdEarlier(findings []model.TaskContentBody) []int {
+	matches := slices.Repeat([]int{-1}, len(findings))
+	if r.submitted == nil {
+		return matches
+	}
+	used := map[int]bool{}
+	match := func(same func(session.CreatedTask, model.TaskContentBody) bool) {
+		for i, body := range findings {
+			for j, created := range r.submitted.CreatedTasks {
+				if matches[i] < 0 && !used[j] && same(created, body) {
+					matches[i], used[j] = j, true
+				}
+			}
+		}
+	}
+	sameTitle := func(c session.CreatedTask, body model.TaskContentBody) bool {
+		return normalizeTitle(c.Title) == normalizeTitle(body.Title)
+	}
+	match(func(c session.CreatedTask, body model.TaskContentBody) bool {
+		return sameTitle(c, body) && slices.Equal(c.Files, body.Files)
+	})
+	match(sameTitle)
+	return matches
+}
+
+func normalizeTitle(title string) string {
+	return strings.ToLower(strings.Join(strings.Fields(title), " "))
+}
+
+func (r *runner) keepCreatedTask(index int) error {
+	created := &r.submitted.CreatedTasks[index]
+	if created.NotInInbox {
+		if err := r.Tasks.Update(r.ctx, created.Ref, tasks.Update{Status: model.StatusInbox}); err != nil {
+			return err
+		}
+		created.NotInInbox = false
+		r.saveProgress()
+	}
+	r.state.TasksCreated = append(r.state.TasksCreated, created.Ref)
+	r.Log.Step(fmt.Sprintf("task %s was created by an earlier submit: %s", created.Ref, created.Title))
+	return nil
+}
+
+func (r *runner) recordCreatedTask(ref string, body model.TaskContentBody, notInInbox bool) {
+	if r.submitted == nil {
+		return
+	}
+	r.submitted.CreatedTasks = append(r.submitted.CreatedTasks, session.CreatedTask{
+		Ref: ref, Title: body.Title, Files: body.Files, NotInInbox: notInInbox,
+	})
+	r.saveProgress()
+}
+
+func (r *runner) saveProgress() {
+	if err := session.Save(r.State, *r.submitted); err != nil {
+		r.Log.Warn("failed to save the session's progress: " + err.Error())
+	}
 }
 
 // Finalize runs the on-finish hook and memory curation of a submitted session, then removes its worktree and local

@@ -39,6 +39,9 @@ type Fake struct {
 
 	FailNotes  bool
 	FailCreate bool
+	// CreateErr may fail the Create of a title. created says the task exists anyway, like when aven's add works but the
+	// edit after it fails; Create then returns the ref with the error.
+	CreateErr  func(title string) (created bool, err error)
 	FailUpdate func(ref string, u tasks.Update) error
 	// OnListReady runs before ListReady returns, to widen race windows in claim tests.
 	OnListReady func()
@@ -102,13 +105,20 @@ func (f *Fake) Create(_ context.Context, body model.TaskContentBody, foundBy str
 	if f.FailCreate {
 		return "", errors.New("aven add failed")
 	}
+	var createErr error
+	if f.CreateErr != nil {
+		var created bool
+		if created, createErr = f.CreateErr(body.Title); createErr != nil && !created {
+			return "", createErr
+		}
+	}
 	ref := fmt.Sprintf("VTM-%d", len(f.created)+1)
 	f.created = append(f.created, Created{Ref: ref, Body: body, FoundBy: foundBy, Labels: labels})
 	f.tasks = append(f.tasks, model.Task{
 		Ref: ref, Title: body.Title, Status: model.StatusInbox, Severity: body.Severity,
 		Metadata: map[string]string{model.MetaFoundBy: foundBy}, Labels: slices.Clone(labels), Description: tasks.FormatDescription(body),
 	})
-	return ref, nil
+	return ref, createErr
 }
 
 // Update and AddNote fail on a cancelled context, like the aven subprocess they stand in for.
