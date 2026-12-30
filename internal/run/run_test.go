@@ -23,6 +23,7 @@ import (
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/prompt"
+	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/statedir"
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
@@ -1247,6 +1248,78 @@ func TestRunWritesState(t *testing.T) {
 	if state.Status != model.RunCompleted || !cmp.Equal([]string{"VTM-1"}, state.TasksCreated) || state.ClaudeOutput == nil || state.CompletedAt == "" {
 		t.Errorf("state = %+v", state)
 	}
+}
+
+func (h *harness) runState() model.RunState {
+	h.t.Helper()
+	states := runstate.List(h.state)
+	if len(states) != 1 {
+		h.t.Fatalf("run states = %+v, want one", states)
+	}
+	return states[0]
+}
+
+func TestFailedAndStoppedRunsKeepTheirContext(t *testing.T) {
+	worktreeTask := obj{"input": "task", "worktree": true}
+	requireContext := func(t *testing.T, h *harness, status model.RunStatus, ref string) {
+		t.Helper()
+		state := h.runState()
+		if state.Status != status || state.Error == "" || state.CompletedAt == "" || state.RunID == "" || state.Agent != "test-agent" || state.StartedAt == "" {
+			t.Errorf("state = %+v", state)
+		}
+		if state.TaskRef != ref || !strings.Contains(state.WorktreePath, ".worktrees") || state.BranchName == "" {
+			t.Errorf("taskRef = %q, worktreePath = %q, branchName = %q", state.TaskRef, state.WorktreePath, state.BranchName)
+		}
+	}
+
+	t.Run("failed while Claude runs", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTask})
+		seedTask(h, model.Task{})
+		h.claude.then(func(claude.Options) claude.Result { return result("", 1) })
+		if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+			t.Fatalf("err = %v", err)
+		}
+		requireContext(t, h, model.RunFailed, "VTM-ABCD")
+	})
+
+	t.Run("failed while merging the base branch", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTask})
+		seedDoneTaskReopened(h)
+		mockPR(h, "open", "conflicting")
+		h.git.mergeErr = errors.New("fetch failed")
+		if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+			t.Fatalf("err = %v", err)
+		}
+		requireContext(t, h, model.RunFailed, "VTM-FLUP")
+	})
+
+	t.Run("failed looking up the claimed task's PR", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTask})
+		seedDoneTaskReopened(h)
+		if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+			t.Fatalf("err = %v", err)
+		}
+		state := h.runState()
+		if state.Status != model.RunFailed || state.TaskRef != "VTM-FLUP" || state.WorktreePath != "" {
+			t.Errorf("state = %+v", state)
+		}
+	})
+
+	t.Run("stopped while Claude runs", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTask})
+		seedTask(h, model.Task{})
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		h.claude.then(func(claude.Options) claude.Result {
+			cancel()
+			return claude.Result{}
+		})
+		agent, _ := config.ResolveAgent("test-agent", h.cwd)
+		if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+			t.Fatalf("err = %v", err)
+		}
+		requireContext(t, h, model.RunStopped, "VTM-ABCD")
+	})
 }
 
 func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
