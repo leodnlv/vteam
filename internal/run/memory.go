@@ -50,6 +50,11 @@ func (r *runner) appendLog(mem *config.Subagent) {
 		r.Log.Warn("failed to update the memory log: " + err.Error())
 		return
 	}
+	if r.submitted != nil {
+		// Saved before the slow compaction: a finalize killed in it must not append the entry again.
+		r.submitted.MemoryDone = true
+		r.saveProgress()
+	}
 	lines, budget := memory.Lines(log), mem.LogBudget()
 	r.Log.OK(fmt.Sprintf("memory log updated (%d/%d lines)", lines, budget))
 	if lines <= budget {

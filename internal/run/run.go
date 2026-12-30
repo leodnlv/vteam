@@ -199,7 +199,7 @@ type runner struct {
 	scratch bool
 	// handedOff means the session is open, so the task stays claimed and the worktree stays.
 	handedOff bool
-	// submitted is the session being submitted, nil in a headless run; it records progress for a resubmit.
+	// submitted is the session being submitted or finalized, nil in a headless run; it records progress for a retry.
 	submitted      *session.Session
 	sessionCommits bool
 
@@ -1122,10 +1122,11 @@ func sectionTitle(name, model string) string {
 	return name
 }
 
-func (r *runner) runOnFinishHook() {
+// runOnFinishHook reports whether the hook is over: false only when a stop cut it off. A failed hook is over too.
+func (r *runner) runOnFinishHook() bool {
 	hook := r.agent.OnFinish
 	if hook == nil {
-		return
+		return true
 	}
 	r.Log.Section(sectionTitle("On-finish hook", hook.Model))
 	parts, err := prompt.OnFinish(hook, *r.outcome)
@@ -1136,4 +1137,5 @@ func (r *runner) runOnFinishHook() {
 	if err != nil {
 		r.Log.Warn("on-finish hook failed: " + err.Error())
 	}
+	return err == nil || r.stopCtx.Err() == nil
 }

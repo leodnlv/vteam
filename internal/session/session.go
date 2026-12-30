@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/model"
 )
 
@@ -59,6 +60,9 @@ type Session struct {
 	Outcome      *model.RunOutcome `json:"outcome,omitempty"`
 	MemoryUpdate string            `json:"memoryUpdate,omitempty"`
 	MemoryFacts  []string          `json:"memoryFacts,omitempty"`
+	// HookDone and MemoryDone are the finalize steps that finished, which a retried finalize skips.
+	HookDone   bool `json:"hookDone,omitempty"`
+	MemoryDone bool `json:"memoryDone,omitempty"`
 }
 
 // CreatedTask is a task created from a finding, with what is needed to recognize that finding in another output.
@@ -85,6 +89,15 @@ func PromptPath(state, runID string) string { return filepath.Join(Dir(state, ru
 
 func WorkmuxConfigPath(state, runID string) string {
 	return filepath.Join(Dir(state, runID), "workmux.yaml")
+}
+
+// FinalizeLock is the lock resource a finalize holds while it runs.
+func FinalizeLock(state, runID string) string { return filepath.Join(Dir(state, runID), "finalize") }
+
+// Finalizing reports whether a live process is finalizing the session.
+func Finalizing(state, runID string) bool {
+	_, live := lock.ReadLive(lock.Dir(FinalizeLock(state, runID)))
+	return live
 }
 
 func EnsureDir(state, runID string) error {

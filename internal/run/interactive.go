@@ -10,6 +10,7 @@ import (
 	"github.com/leodnlv/vteam/internal/claude"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/git"
+	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/prompt"
 	"github.com/leodnlv/vteam/internal/session"
@@ -252,11 +253,21 @@ func (r *runner) saveProgress() {
 // Finalize runs the on-finish hook and memory curation of a submitted session, then removes its worktree and local
 // branch. A window in the user's own tmux session is closed too; one in the dedicated vteam session stays for the
 // user to close, because killing a session's last window ends the session and detaches whoever is attached.
+// Finished steps are saved as it goes, so finalizing again after a crash or a stop repeats only the step it cut off.
+// The caller holds session.FinalizeLock.
 func Finalize(ctx context.Context, d Deps, agent *config.Agent, s session.Session) error {
 	r := fromSession(ctx, d, agent, s)
 	r.outcome, r.memUpdate, r.memFacts = s.Outcome, s.MemoryUpdate, s.MemoryFacts
-	if r.outcome != nil {
-		r.runOnFinishHook()
+	r.submitted = &s
+	if r.outcome != nil && !s.HookDone {
+		if !r.runOnFinishHook() {
+			r.Log.Stopped(agent.Name)
+			return log.ErrStopped
+		}
+		s.HookDone = true
+		r.saveProgress()
+	}
+	if r.outcome != nil && !s.MemoryDone {
 		r.recordMemory()
 	}
 	r.Log.Section("Cleanup")

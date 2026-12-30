@@ -487,7 +487,14 @@ func ensureMerge(ctx context.Context, dir string) error {
 		}
 		defer l.Release()
 		logger.Step("lock acquired")
-		res, err := ensuremerge.Sweep(ctx, ensuremerge.Deps{Cwd: dir, State: p.Dir(), Config: cfg, Log: logger, Tasks: tasks.NewAven(cfg.Tasks), Platform: platform.New(cfg.Platform, dir), Workmux: workmux.New()})
+		res, err := ensuremerge.Sweep(ctx, ensuremerge.Deps{Cwd: dir, State: p.Dir(), Config: cfg, Log: logger, Tasks: tasks.NewAven(cfg.Tasks), Platform: platform.New(cfg.Platform, dir), Workmux: workmux.New(),
+			Finalize: func(s session.Session) error {
+				logPath := s.LogPath
+				if logPath == "" {
+					logPath = runlog.Path(p.Dir(), s.Agent, time.Now())
+				}
+				return schedule.SpawnFinalize(dir, s.RunID, logPath)
+			}})
 		if err != nil {
 			return err
 		}

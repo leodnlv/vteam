@@ -91,3 +91,22 @@ func TestProjectDirFindsTheMainCheckoutFromAWorktree(t *testing.T) {
 		t.Error("expected an error outside a repository")
 	}
 }
+
+func TestLoadAcceptsSessionsSavedBeforeProgressWasRecorded(t *testing.T) {
+	state := t.TempDir()
+	if err := EnsureDir(state, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"runId":"run-1","agent":"coder","status":"submitting","startedAt":"2026-11-06T12:00:00.000Z","handle":"h",
+"worktreePath":"/w","branch":"b","pushBranch":"b","startSha":"abc","logPath":"/l","outcome":{"agent":"coder","status":"completed"},"memoryUpdate":"m"}`
+	if err := os.WriteFile(path(state, "run-1"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(state, "run-1")
+	if err != nil || s.Status != Submitting || s.Outcome == nil || s.HookDone || s.MemoryDone || len(s.CreatedTasks) != 0 {
+		t.Errorf("session = %+v, err = %v", s, err)
+	}
+	if Finalizing(state, "run-1") {
+		t.Error("a session without a finalize lock counts as being finalized")
+	}
+}

@@ -3,10 +3,16 @@ package ensuremerge
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/session"
@@ -94,5 +100,58 @@ func TestSweepSkipsSessionsWithoutWorkmux(t *testing.T) {
 	res, err := Sweep(context.Background(), Deps{Cwd: cwd, State: cwd, Config: cfg, Log: log.New(&out, &out), Tasks: taskstest.New(), Platform: &fakePlatform{}})
 	if err != nil || len(res.Abandoned) != 0 {
 		t.Errorf("res %+v err %v", res, err)
+	}
+}
+
+func holdFinalizeLock(t *testing.T, state, runID string, pid int) {
+	t.Helper()
+	dir := lock.Dir(session.FinalizeLock(state, runID))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := json.Marshal(lock.Info{PID: pid, Agent: "finalize"})
+	if err := os.WriteFile(filepath.Join(dir, "info.json"), info, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func deadPID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
+func TestSweepRestartsOnlyDeadFinalizes(t *testing.T) {
+	cwd := t.TempDir()
+	saveSession(t, cwd, "run-1", "never-started", session.Submitting, nil)
+	saveSession(t, cwd, "run-2", "killed", session.Submitting, nil)
+	saveSession(t, cwd, "run-3", "slow", session.Submitting, nil)
+	saveSession(t, cwd, "run-4", "done", session.Submitted, nil)
+	holdFinalizeLock(t, cwd, "run-2", deadPID(t))
+	holdFinalizeLock(t, cwd, "run-3", os.Getpid())
+
+	var started []string
+	var out bytes.Buffer
+	d := Deps{Cwd: cwd, State: cwd, Config: cfg, Log: log.New(&out, &out), Tasks: taskstest.New(), Platform: &fakePlatform{},
+		Finalize: func(s session.Session) error {
+			started = append(started, s.Handle)
+			if s.Handle == "never-started" {
+				return errors.New("no such binary")
+			}
+			return nil
+		}}
+	if _, err := Sweep(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"never-started", "killed"}, started); diff != "" {
+		t.Error(diff)
+	}
+	for _, line := range []string{"no such binary", "killed coder session was not finalized", "slow coder session finalizing"} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("missing %q in:\n%s", line, out.String())
+		}
 	}
 }

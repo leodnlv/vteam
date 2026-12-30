@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/leodnlv/vteam/internal/lock"
+	"github.com/leodnlv/vteam/internal/runlog"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/statedir"
 )
@@ -81,5 +84,42 @@ func TestFinalizeRefusesSessionThatIsNotSubmitting(t *testing.T) {
 	want := "session " + runID + " is open, not submitting"
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func TestFinalizeRefusesWhileAnotherFinalizeIsAlive(t *testing.T) {
+	project, runID := sessionProject(t, session.Submitting)
+	p, _, err := statedir.Open(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := lock.Acquire(context.Background(), session.FinalizeLock(p.Dir(), runID), "finalize", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Release()
+
+	err = finalize(context.Background(), project, runID)
+
+	if err == nil || !strings.Contains(err.Error(), "already being finalized") {
+		t.Errorf("err = %v", err)
+	}
+	if s, _ := session.Load(p.Dir(), runID); s.Status != session.Submitting {
+		t.Errorf("status = %s", s.Status)
+	}
+}
+
+func TestFinalizeLogsWhyItCouldNotStart(t *testing.T) {
+	project, runID := sessionProject(t, session.Submitting)
+	logPath := filepath.Join(t.TempDir(), "run.log")
+	t.Setenv(runlog.Env, logPath)
+
+	if err := finalize(context.Background(), project, runID); err == nil {
+		t.Fatal("finalized a session whose agent does not exist")
+	}
+
+	data, err := os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(data), "coder") {
+		t.Errorf("log = %q, err = %v", data, err)
 	}
 }

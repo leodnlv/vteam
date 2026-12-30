@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/leodnlv/vteam/internal/claude"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/output"
@@ -522,6 +524,101 @@ func TestInteractiveResubmitSkipsTasksAlreadyCreated(t *testing.T) {
 		}
 		if count != 1 {
 			t.Errorf("created %d times", count)
+		}
+	})
+}
+
+func TestInteractiveRetriedFinalizeRepeatsNoFinishedStep(t *testing.T) {
+	prepare := func(t *testing.T) (*harness, *config.Agent, session.Session) {
+		h := setup(t, project{agent: worktreeTaskAgent, onFinish: true, memory: true, memoryMaxLines: 1})
+		seedTask(h, model.Task{})
+		s, err := h.submit(h.mustHandOff(), jsonText(obj{"status": "completed", "summary": "Done.", "memoryUpdate": "Scanned the parser.\nAnd the lexer."}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, err := config.ResolveAgent("test-agent", h.cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, agent, s
+	}
+	killed := func(claude.Options) claude.Result { panic("killed") }
+	die := func(h *harness, agent *config.Agent, s session.Session) {
+		defer func() {
+			if recover() == nil {
+				h.t.Error("finalize survived")
+			}
+		}()
+		_ = Finalize(context.Background(), h.deps(), agent, s)
+	}
+	hookRuns := func(h *harness) int {
+		n := 0
+		for _, c := range h.claude.Calls() {
+			if strings.Contains(c.SystemPrompt, "Post notification.") {
+				n++
+			}
+		}
+		return n
+	}
+	requireOneEntry := func(h *harness) {
+		h.t.Helper()
+		if n := strings.Count(memory.ReadLog(h.state, "test-agent"), "Scanned the parser."); n != 1 {
+			h.t.Errorf("memory log has %d entries:\n%s", n, memory.ReadLog(h.state, "test-agent"))
+		}
+	}
+
+	t.Run("killed during memory compaction", func(t *testing.T) {
+		h, agent, s := prepare(t)
+		h.claude.thenText("posted").then(killed)
+		die(h, agent, s)
+		s = h.reload(s)
+		if s.Status != session.Submitting {
+			t.Fatalf("status = %s", s.Status)
+		}
+
+		h.finalize(s)
+		if n := hookRuns(h); n != 1 {
+			t.Errorf("hook ran %d times", n)
+		}
+		requireOneEntry(h)
+		if got := h.reload(s).Status; got != session.Submitted {
+			t.Errorf("status = %s", got)
+		}
+	})
+
+	t.Run("killed during the hook", func(t *testing.T) {
+		h, agent, s := prepare(t)
+		h.claude.then(killed)
+		die(h, agent, s)
+
+		h.claude.thenText("posted").thenText("no log")
+		h.finalize(h.reload(s))
+		if n := hookRuns(h); n != 2 {
+			t.Errorf("hook ran %d times, want the unfinished one to run again", n)
+		}
+		requireOneEntry(h)
+	})
+
+	t.Run("stopped during the hook", func(t *testing.T) {
+		h, agent, s := prepare(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.claude.then(func(claude.Options) claude.Result { cancel(); return result("", 1) })
+		if err := Finalize(ctx, h.deps(), agent, s); !errors.Is(err, log.ErrStopped) {
+			t.Fatalf("err = %v", err)
+		}
+		s = h.reload(s)
+		if s.Status != session.Submitting || s.HookDone || len(h.git.removed) != 0 {
+			t.Errorf("session = %+v, removed %v", s, h.git.removed)
+		}
+	})
+
+	t.Run("a failed hook is not retried", func(t *testing.T) {
+		h, agent, s := prepare(t)
+		h.claude.then(func(claude.Options) claude.Result { return result("", 1) }).then(killed)
+		die(h, agent, s)
+		h.finalize(h.reload(s))
+		if n := hookRuns(h); n != 1 {
+			t.Errorf("hook ran %d times", n)
 		}
 	})
 }
