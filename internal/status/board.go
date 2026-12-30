@@ -58,8 +58,6 @@ const (
 	RoleAuthor
 	// RoleReviewer (input: "review") reviews open PRs.
 	RoleReviewer
-	// RoleFixer (input: "pr") pushes to PRs carrying its trigger label.
-	RoleFixer
 	// RoleEnsurer is the merge ensurer: it closes merged and closed PRs' tasks and reopens sent-back ones.
 	RoleEnsurer
 	// RoleOther produces a generic deliverable and moves no task.
@@ -67,7 +65,7 @@ const (
 )
 
 func (r Role) String() string {
-	return [...]string{"finder", "builder", "author", "reviewer", "fixer", "ensurer", "other"}[r]
+	return [...]string{"finder", "builder", "author", "reviewer", "ensurer", "other"}[r]
 }
 
 func roleOf(a *config.Agent) Role {
@@ -76,8 +74,6 @@ func roleOf(a *config.Agent) Role {
 		return RoleBuilder
 	case a.Input == config.InputReview:
 		return RoleReviewer
-	case a.Input == config.InputPR:
-		return RoleFixer
 	case a.Output == config.OutputTask:
 		return RoleFinder
 	case a.AutoPR:

@@ -90,70 +90,6 @@ func TestGitLabReviewStatus(t *testing.T) {
 	}
 }
 
-func TestGitHubFindReviewablePR(t *testing.T) {
-	fake := responder(map[string]string{"gh pr list": `[{"number":7,"title":"T","headRefName":"feat","url":"u7"},{"number":8}]`})
-	gh := &GitHub{Exec: fake, Dir: "/repo"}
-	pr, err := gh.FindReviewablePR(ctx, []string{"needs changes", "vteam"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff(&model.ReviewablePR{Number: 7, Title: "T", Branch: "feat", URL: "u7"}, pr); diff != "" {
-		t.Error(diff)
-	}
-	c := fake.Calls()[0]
-	want := []string{"pr", "list", "--search", `label:"needs changes" label:"vteam"`, "--json", "number,title,headRefName,url", "--limit", "10"}
-	if diff := cmp.Diff(want, c.Args); diff != "" || c.Dir != "/repo" {
-		t.Errorf("call %+v\n%s", c, diff)
-	}
-
-	fake = responder(map[string]string{"gh pr list": ""})
-	pr, err = (&GitHub{Exec: fake}).FindReviewablePR(ctx, nil)
-	if err != nil || pr != nil {
-		t.Errorf("no PRs: pr %v err %v", pr, err)
-	}
-	if fake.Calls()[0].Args[3] != "is:open" {
-		t.Errorf("search = %q", fake.Calls()[0].Args[3])
-	}
-}
-
-func TestGitHubReviewComments(t *testing.T) {
-	fake := responder(map[string]string{
-		"gh pr view 5": `{"reviews":[{"author":{"login":"rev"},"body":"Overall fine","submittedAt":"2026-01-02"},{"author":{"login":"rev"},"body":"  ","submittedAt":"2026-01-01"}],
-			"comments":[{"author":{"login":"bob"},"body":"top level","createdAt":"2026-01-04"}]}`,
-		"gh repo view": "o/r\n",
-		"gh api --paginate --slurp repos/o/r/pulls/5/comments": `[[{"user":{"login":"amy"},"body":"inline","path":"a.ts","line":null,"original_line":9,"created_at":"2026-01-03"},
-			{"user":{"login":"amy"},"body":"first","path":"b.ts","line":2,"created_at":"2026-01-01"}],[]]`,
-	})
-	comments, err := (&GitHub{Exec: fake}).ReviewComments(ctx, 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []model.ReviewComment{
-		{Author: "amy", Body: "first", Path: "b.ts", Line: 2, CreatedAt: "2026-01-01"},
-		{Author: "rev", Body: "Overall fine", CreatedAt: "2026-01-02"},
-		{Author: "amy", Body: "inline", Path: "a.ts", Line: 9, CreatedAt: "2026-01-03"},
-		{Author: "bob", Body: "top level", CreatedAt: "2026-01-04"},
-	}
-	if diff := cmp.Diff(want, comments); diff != "" {
-		t.Error(diff)
-	}
-}
-
-func TestGitHubReviewCommentsAcrossPages(t *testing.T) {
-	fake := responder(map[string]string{
-		"gh pr view 5":              `{"reviews":[],"comments":[]}`,
-		"gh repo view":              "o/r\n",
-		"gh api --paginate --slurp": `[[{"user":{"login":"a"},"body":"p1","path":"a.ts","line":1,"created_at":"1"}],[{"user":{"login":"b"},"body":"p2","path":"b.ts","line":2,"created_at":"2"}]]`,
-	})
-	comments, err := (&GitHub{Exec: fake}).ReviewComments(ctx, 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(comments) != 2 || comments[0].Body != "p1" || comments[1].Body != "p2" {
-		t.Errorf("comments = %+v", comments)
-	}
-}
-
 func TestGitHubOpenReviewThreadsAcrossPages(t *testing.T) {
 	page := func(id string, next bool, cursor string) string {
 		return fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":%t,"endCursor":%q},"nodes":[{"id":%q,"isResolved":false,"path":"a.ts","line":1,"comments":{"nodes":[]}}]}}}}}`, next, cursor, id)
@@ -270,49 +206,12 @@ func TestGitHubCreatePR(t *testing.T) {
 	}
 }
 
-func TestGitLabFindReviewablePR(t *testing.T) {
-	fake := responder(map[string]string{"glab api": `[{"iid":4,"title":"T","source_branch":"feat","web_url":"u4"}]`})
-	pr, err := (&GitLab{Exec: fake}).FindReviewablePR(ctx, []string{"needs work", "vteam"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff(&model.ReviewablePR{Number: 4, Title: "T", Branch: "feat", URL: "u4"}, pr); diff != "" {
-		t.Error(diff)
-	}
-	if got := fake.Calls()[0].Args[1]; got != "projects/:id/merge_requests?state=opened&labels=needs+work,vteam" {
-		t.Errorf("path = %q", got)
-	}
-	fake = responder(map[string]string{"glab api": "[]"})
-	if pr, _ := (&GitLab{Exec: fake}).FindReviewablePR(ctx, nil); pr != nil || fake.Calls()[0].Args[1] != "projects/:id/merge_requests?state=opened" {
-		t.Errorf("pr %v path %q", pr, fake.Calls()[0].Args[1])
-	}
-}
-
 const glDiscussions = `[
 	{"id":"D1","notes":[{"author":{"username":"amy"},"body":"rename","system":false,"resolvable":true,"resolved":false,"position":{"new_path":"a.ts","new_line":3},"created_at":"2026-01-02"},
 		{"author":{"username":"bot"},"body":"changed line","system":true,"resolvable":false,"resolved":false,"created_at":"2026-01-03"}]},
 	{"id":"D2","notes":[{"author":{"username":"bob"},"body":"done already","system":false,"resolvable":true,"resolved":true,"created_at":"2026-01-01"}]},
 	{"id":"D3","notes":[{"author":{"username":"cat"},"body":"general","system":false,"resolvable":false,"resolved":false,"created_at":"2026-01-04"}]}
 ]`
-
-func TestGitLabReviewComments(t *testing.T) {
-	fake := responder(map[string]string{"glab api": glDiscussions})
-	comments, err := (&GitLab{Exec: fake}).ReviewComments(ctx, 6)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []model.ReviewComment{
-		{Author: "bob", Body: "done already", CreatedAt: "2026-01-01"},
-		{Author: "amy", Body: "rename", Path: "a.ts", Line: 3, CreatedAt: "2026-01-02"},
-		{Author: "cat", Body: "general", CreatedAt: "2026-01-04"},
-	}
-	if diff := cmp.Diff(want, comments); diff != "" {
-		t.Error(diff)
-	}
-	if got := fake.Calls()[0].Args[2]; got != "projects/:id/merge_requests/6/discussions?per_page=100" {
-		t.Errorf("path = %q", got)
-	}
-}
 
 func TestGitLabOpenReviewThreads(t *testing.T) {
 	fake := responder(map[string]string{"glab api": glDiscussions})
@@ -330,16 +229,16 @@ func TestGitLabOpenReviewThreads(t *testing.T) {
 }
 
 func TestGitLabDiscussionsPaginated(t *testing.T) {
-	fake := responder(map[string]string{"glab api --paginate": `[{"id":"D1","notes":[{"author":{"username":"a"},"body":"p1","created_at":"1"}]}][{"id":"D2","notes":[{"author":{"username":"b"},"body":"p2","created_at":"2"}]}]`})
-	comments, err := (&GitLab{Exec: fake}).ReviewComments(ctx, 6)
+	fake := responder(map[string]string{"glab api --paginate": `[{"id":"D1","notes":[{"author":{"username":"a"},"body":"p1","resolvable":true,"created_at":"1"}]}][{"id":"D2","notes":[{"author":{"username":"b"},"body":"p2","resolvable":true,"created_at":"2"}]}]`})
+	threads, err := (&GitLab{Exec: fake}).OpenReviewThreads(ctx, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []model.ReviewComment{
-		{Author: "a", Body: "p1", CreatedAt: "1"},
-		{Author: "b", Body: "p2", CreatedAt: "2"},
+	want := []model.ReviewThread{
+		{ID: "D1", Comments: []model.ReviewComment{{Author: "a", Body: "p1", CreatedAt: "1"}}},
+		{ID: "D2", Comments: []model.ReviewComment{{Author: "b", Body: "p2", CreatedAt: "2"}}},
 	}
-	if diff := cmp.Diff(want, comments); diff != "" {
+	if diff := cmp.Diff(want, threads); diff != "" {
 		t.Error(diff)
 	}
 }
@@ -433,28 +332,16 @@ func TestGitLabCreatePR(t *testing.T) {
 	}
 }
 
-func TestGitLabRepoSlug(t *testing.T) {
-	fake := responder(map[string]string{"glab api projects/:id": `{"path_with_namespace":"group/app"}`})
-	if slug, err := (&GitLab{Exec: fake}).RepoSlug(ctx); err != nil || slug != "group/app" {
-		t.Errorf("slug %q err %v", slug, err)
-	}
-}
-
 func TestErrorsPropagate(t *testing.T) {
 	gh := &GitHub{Exec: responder(nil, "gh")}
 	gl := &GitLab{Exec: responder(nil, "glab")}
 	var execErr *execx.Error
 	for name, err := range map[string]error{
-		"gh find":     second(gh.FindReviewablePR(ctx, nil)),
-		"gh comments": second(gh.ReviewComments(ctx, 1)),
-		"gh pr":       second(gh.PullRequest(ctx, "u")),
-		"gh threads":  second(gh.OpenReviewThreads(ctx, 1)),
-		"gl find":     second(gl.FindReviewablePR(ctx, nil)),
-		"gl comments": second(gl.ReviewComments(ctx, 1)),
-		"gl pr":       second(gl.PullRequest(ctx, "/merge_requests/1")),
-		"gl threads":  second(gl.OpenReviewThreads(ctx, 1)),
-		"gl slug":     second(gl.RepoSlug(ctx)),
-		"gl create":   second(gl.CreatePR(ctx, PRRequest{})),
+		"gh pr":      second(gh.PullRequest(ctx, "u")),
+		"gh threads": second(gh.OpenReviewThreads(ctx, 1)),
+		"gl pr":      second(gl.PullRequest(ctx, "/merge_requests/1")),
+		"gl threads": second(gl.OpenReviewThreads(ctx, 1)),
+		"gl create":  second(gl.CreatePR(ctx, PRRequest{})),
 	} {
 		if !errors.As(err, &execErr) {
 			t.Errorf("%s: err = %v", name, err)

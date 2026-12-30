@@ -75,8 +75,7 @@ func TestRenderEverything(t *testing.T) {
 	cwd := t.TempDir()
 	now := time.Now()
 	agent(t, cwd, "coder", `{"input":"task","worktree":true,"taskFilter":{"found-by":["improver"]}}`)
-	agent(t, cwd, "fixer", `{"input":"pr","worktree":true,"prTriggerLabel":"vteam:fix"}`)
-	agent(t, cwd, "reviewer", `{"input":"pr","worktree":true}`)
+	agent(t, cwd, "reviewer", `{"input":"review","worktree":true,"readOnly":true}`)
 	agent(t, cwd, "teamrev", `{"input":"review","worktree":true,"readOnly":true,"reviewFilter":{"authors":["amy","bob"]}}`)
 	agent(t, cwd, "broken", `{"bogus":true}`)
 
@@ -116,8 +115,7 @@ func TestRenderEverything(t *testing.T) {
 		"  · no crons enabled (enable one in the vteam TUI or with 'vteam cron enable <agent>')",
 		log.FormatSection("Up next"),
 		"  • coder     APP-2 [critical] Next up (PR follow-up)",
-		`  • fixer     open PRs labelled "vteam:fix"`,
-		"  • reviewer  any open PR with review feedback",
+		"  • reviewer  any open PR, once per head commit",
 		"  • teamrev   open PRs by amy, bob, once per head commit",
 		log.FormatSection("Awaiting merge (1)"),
 		"  • APP-5 Awaiting  https://github.com/o/r/pull/5",

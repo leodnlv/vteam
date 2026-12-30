@@ -47,7 +47,6 @@ type Session struct {
 	// StartSHA is HEAD at hand-off; commits past it are published even without a commit message.
 	StartSHA string                   `json:"startSha"`
 	Task     *model.Task              `json:"task,omitempty"`
-	Review   *model.PRReviewContext   `json:"review,omitempty"`
 	FollowUp *model.PRFollowUpContext `json:"followUp,omitempty"`
 	// CodeReview is the pull request an input: review session reviews; submitting posts the review.
 	CodeReview *model.CodeReviewContext `json:"codeReview,omitempty"`

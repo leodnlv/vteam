@@ -1289,58 +1289,6 @@ func TestPRsOpenedWithoutATask(t *testing.T) {
 	})
 }
 
-func TestPRInput(t *testing.T) {
-	setupPR := func(t *testing.T, extra obj) *harness {
-		cfg := obj{"input": "pr", "worktree": true, "prTriggerLabel": "vteam:fix"}
-		for k, v := range extra {
-			cfg[k] = v
-		}
-		h := setup(t, project{agent: cfg})
-		h.platform.reviewPR = &model.ReviewablePR{Number: 5, Title: "Feature", Branch: "feature", URL: "https://github.com/org/repo/pull/5"}
-		h.platform.comments = []model.ReviewComment{{Author: "amy", Body: "Rename it.", Path: "a.ts", Line: 2}}
-		return h
-	}
-
-	t.Run("checks out the PR, comments, removes the trigger label, and passes the PR to ON_FINISH", func(t *testing.T) {
-		h := setupPR(t, nil)
-		writeFile(t, filepath.Join(h.cwd, "vteam", "agents", "test-agent", "ON_FINISH.md"), "Notify.")
-		agentEditing(h, nil, true)
-		h.claude.thenText("hook ok")
-		h.mustRun()
-		requireContains(t, h.prompt(0).UserPrompt, "## Pull Request", "Repository: org/repo", "### amy on `a.ts:2`")
-		if len(h.git.pushes) != 1 || h.git.pushes[0].Branch != "feature" {
-			t.Errorf("pushes = %+v", h.git.pushes)
-		}
-		if diff := cmp.Diff([]string{"Addressed review feedback in `abc1234`."}, h.platform.posted); diff != "" {
-			t.Error(diff)
-		}
-		if diff := cmp.Diff([]string{"vteam:fix"}, h.platform.unlabeled); diff != "" {
-			t.Error(diff)
-		}
-		requireContains(t, h.prompt(1).UserPrompt, "## Reviewed PR", "- Number: #5")
-	})
-
-	t.Run("removes the trigger label for a read-only agent without pushing", func(t *testing.T) {
-		h := setupPR(t, obj{"readOnly": true})
-		agentEditing(h, nil, true)
-		h.mustRun()
-		if len(h.git.pushes) != 0 || !cmp.Equal([]string{"vteam:fix"}, h.platform.unlabeled) {
-			t.Errorf("pushes %v unlabeled %v", h.git.pushes, h.platform.unlabeled)
-		}
-		requireContains(t, h.out.String(), "read-only agent, nothing committed")
-	})
-
-	t.Run("does nothing when no PR is labelled", func(t *testing.T) {
-		h := setupPR(t, nil)
-		h.platform.reviewPR = nil
-		h.mustRun()
-		if len(h.claude.Calls()) != 0 {
-			t.Error("agent ran")
-		}
-		requireContains(t, h.out.String(), "no PRs need a review response, nothing to do")
-	})
-}
-
 func TestRunWritesState(t *testing.T) {
 	h := setup(t, project{agent: obj{"output": "task"}})
 	h.claude.thenText(jsonText(obj{"status": "completed", "summary": "Found.", "content": obj{"type": "task", "body": obj{

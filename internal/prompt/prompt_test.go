@@ -53,15 +53,8 @@ func TestBuildGolden(t *testing.T) {
 			}
 			in := Input{Agent: agent, Existing: c.ExistingTasks, Task: c.Task, Focus: c.Focus, MemoryFacts: c.MemoryFacts, MemoryLog: c.MemoryContent}
 			if len(c.Review) > 0 {
-				var probe map[string]json.RawMessage
-				_ = json.Unmarshal(c.Review, &probe)
-				if _, isFollowUp := probe["threads"]; isFollowUp {
-					in.FollowUp = &model.PRFollowUpContext{}
-					_ = json.Unmarshal(c.Review, in.FollowUp)
-				} else {
-					in.Review = &model.PRReviewContext{}
-					_ = json.Unmarshal(c.Review, in.Review)
-				}
+				in.FollowUp = &model.PRFollowUpContext{}
+				_ = json.Unmarshal(c.Review, in.FollowUp)
 			}
 			got, err := Build(in)
 			if err != nil {

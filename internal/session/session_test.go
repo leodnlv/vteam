@@ -65,6 +65,26 @@ func TestLoadsSessionsSavedWithoutAPushingSHA(t *testing.T) {
 	}
 }
 
+func TestLoadsSessionsSavedWithTheRemovedPRReview(t *testing.T) {
+	state := t.TempDir()
+	if err := EnsureDir(state, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"runId":"run-1","agent":"fixer","status":"abandoned","branch":"b","pushBranch":"feature","startSha":"abc",
+		"review":{"pr":{"number":5,"title":"T","branch":"feature","url":"u"},"comments":[{"author":"amy","body":"Rename it."}],"repoSlug":"o/r"}}`
+	if err := os.WriteFile(filepath.Join(Dir(state, "run-1"), "session.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(state, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Session{RunID: "run-1", Agent: "fixer", Status: Abandoned, Branch: "b", PushBranch: "feature", StartSHA: "abc"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Error(diff)
+	}
+}
+
 func TestFindByDir(t *testing.T) {
 	cwd, wt := t.TempDir(), t.TempDir()
 	if err := Save(cwd, Session{RunID: "run-1", WorktreePath: wt}); err != nil {

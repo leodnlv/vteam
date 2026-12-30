@@ -16,7 +16,8 @@ cp frontmatter.md vteam/agents/legacy/AGENT.md
 
 ! exec vteam run bad
 stderr 'invalid config in bad/agent.json:'
-stderr '  - \(root\): input: "pr" requires worktree: true'
+stderr '  - input: "pr" is no longer supported.*mergeEnsurer\.label'
+stderr '  - prTriggerLabel: no longer supported.*mergeEnsurer\.label'
 
 ! exec vteam run legacy
 stderr 'legacy/AGENT.md starts with YAML frontmatter'
@@ -35,7 +36,7 @@ stderr '--task only works for agents with input: "task"'
 stdout 'vteam ▸ ok   log: ~/\.local/state/vteam/projects/[^/]+/logs/ok/'
 stderr 'vteam.config.json not found'
 -- bad.json --
-{ "input": "pr" }
+{ "input": "pr", "worktree": true, "prTriggerLabel": "vteam:fix" }
 -- prompt.md --
 You are an agent.
 -- frontmatter.md --

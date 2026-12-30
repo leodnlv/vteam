@@ -52,7 +52,6 @@ type Agent struct {
 	Input          string        `json:"input"`
 	TaskFilter     TaskFilter    `json:"-"`
 	ReviewFilter   *ReviewFilter `json:"reviewFilter"`
-	PRTriggerLabel string        `json:"prTriggerLabel"`
 	AutoPR         bool          `json:"autoPR"`
 	PRCreateLabels []string      `json:"prCreateLabels"`
 	ResolveThreads bool          `json:"resolveThreads"`
@@ -69,7 +68,6 @@ type Agent struct {
 const (
 	OutputTask = "task"
 	InputTask  = "task"
-	InputPR    = "pr"
 	// InputReview reviews other people's open pull requests and posts the review; it never pushes.
 	InputReview = "review"
 )
@@ -96,10 +94,9 @@ var agentRules = []rule{
 	{key: "worktree", check: func(c *checker, p []string, v any) { c.boolean(p, v) }},
 	{key: "readOnly", check: func(c *checker, p []string, v any) { c.boolean(p, v) }},
 	{key: "output", check: func(c *checker, p []string, v any) { c.enum(p, v, OutputTask) }},
-	{key: "input", check: func(c *checker, p []string, v any) { c.enum(p, v, InputTask, InputPR, InputReview) }},
+	{key: "input", check: checkInput},
 	{key: "taskFilter", check: checkTaskFilter},
 	{key: "reviewFilter", check: func(c *checker, p []string, v any) { c.object(p, v, true, reviewFilterRules) }},
-	{key: "prTriggerLabel", check: func(c *checker, p []string, v any) { c.str(p, v, 0) }},
 	{key: "autoPR", check: func(c *checker, p []string, v any) { c.boolean(p, v) }},
 	{key: "prCreateLabels", check: func(c *checker, p []string, v any) { c.strings(p, v) }},
 	{key: "resolveThreads", check: func(c *checker, p []string, v any) { c.boolean(p, v) }},
@@ -109,6 +106,21 @@ var agentRules = []rule{
 	{key: "memory", check: func(c *checker, p []string, v any) { c.object(p, v, true, memoryRules) }},
 	{key: "onFinish", check: func(c *checker, p []string, v any) { c.object(p, v, true, subagentRules) }},
 	{key: "identity", check: func(c *checker, p []string, v any) { c.str(p, v, 1) }},
+}
+
+// removedAgentRules reject fields vteam no longer has with what to use instead.
+var removedAgentRules = []rule{
+	{key: "prTriggerLabel", check: func(c *checker, p []string, _ any) {
+		c.add(p, "no longer supported. Use the merge ensurer's label instead (mergeEnsurer.label in vteam.config.json): adding it to a pull request returns its task to your input: \"task\" agent, which works on the same pull request")
+	}},
+}
+
+func checkInput(c *checker, path []string, v any) {
+	if v == "pr" {
+		c.add(path, "\"pr\" is no longer supported. To send a pull request back for changes, add the merge ensurer's label (mergeEnsurer.label in vteam.config.json) to it: its task returns to your input: \"task\" agent, which works on the same pull request")
+		return
+	}
+	c.enum(path, v, InputTask, InputReview)
 }
 
 func filterValueOK(v any) bool {
@@ -168,9 +180,6 @@ func toTaskFilter(v any) TaskFilter {
 
 func (a *Agent) refinements() []string {
 	var errs []string
-	if a.Input == InputPR && !a.Worktree {
-		errs = append(errs, `input: "pr" requires worktree: true`)
-	}
 	if a.Input == InputReview && (!a.Worktree || !a.ReadOnly) {
 		errs = append(errs, `input: "review" requires worktree: true and readOnly: true`)
 	}
@@ -204,7 +213,7 @@ func (a *Agent) refinements() []string {
 // ParseAgentConfig validates the decoded agent.json document. Refinements run only once the shape is valid.
 func ParseAgentConfig(doc any) (*Agent, []Issue) {
 	c := &checker{}
-	if !c.object(nil, doc, true, agentRules) || len(c.issues) > 0 {
+	if !c.object(nil, doc, true, slices.Concat(agentRules, removedAgentRules)) || len(c.issues) > 0 {
 		return nil, c.issues
 	}
 	agent := &Agent{}

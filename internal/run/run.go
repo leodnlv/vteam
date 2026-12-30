@@ -210,7 +210,6 @@ type runner struct {
 	startedAt  string
 	task       *model.Task
 	settled    bool
-	review     *model.PRReviewContext
 	followUp   *model.PRFollowUpContext
 	codeReview *model.CodeReviewContext
 	// reviewDir holds a review's worktree, so removing the worktree leaves it empty to delete.
@@ -267,15 +266,11 @@ func (r *runner) taskRef() *model.TaskRef {
 }
 
 func (r *runner) reviewedPR() *model.ReviewablePR {
-	switch {
-	case r.review != nil:
-		pr := r.review.PR
-		return &pr
-	case r.codeReview != nil:
-		pr := r.codeReview.PR.ReviewablePR
-		return &pr
+	if r.codeReview == nil {
+		return nil
 	}
-	return nil
+	pr := r.codeReview.PR.ReviewablePR
+	return &pr
 }
 
 func (r *runner) branch() string {
@@ -389,7 +384,7 @@ func (r *runner) logIdentity() error {
 	return nil
 }
 
-// pickWork claims a task or finds a PR to work on. done is true when there is nothing to do.
+// pickWork claims a task or finds a PR to review. done is true when there is nothing to do.
 func (r *runner) pickWork() (done bool, err error) {
 	switch r.agent.Input {
 	case config.InputTask:
@@ -426,34 +421,6 @@ func (r *runner) pickWork() (done bool, err error) {
 		r.followUp = &model.PRFollowUpContext{PR: pr, Threads: threads}
 		r.prURL = pr.URL
 		r.Log.Step(fmt.Sprintf("following up on PR #%d (%d open review threads)", pr.Number, len(threads)))
-
-	case config.InputPR:
-		var labels []string
-		if r.agent.PRTriggerLabel != "" {
-			labels = []string{r.agent.PRTriggerLabel}
-		}
-		pr, err := r.Platform.FindReviewablePR(r.ctx, labels)
-		if err != nil {
-			return true, err
-		}
-		if pr == nil {
-			r.Log.Step("no PRs need a review response, nothing to do")
-			return true, nil
-		}
-		comments, err := r.Platform.ReviewComments(r.ctx, pr.Number)
-		if err != nil {
-			return true, err
-		}
-		slug, err := r.Platform.RepoSlug(r.ctx)
-		if err != nil {
-			return true, err
-		}
-		r.review = &model.PRReviewContext{PR: *pr, Comments: comments, RepoSlug: slug}
-		suffix := ""
-		if len(comments) > 0 {
-			suffix = fmt.Sprintf(" (%d comments)", len(comments))
-		}
-		r.Log.Step(fmt.Sprintf("picked PR #%d: %s%s", pr.Number, pr.Title, suffix))
 
 	case config.InputReview:
 		cr, err := r.pickPRToReview()
@@ -530,10 +497,6 @@ func (r *runner) prepareWorktree() error {
 	var err error
 	dir := statedir.WorktreesDir(r.State)
 	switch {
-	case r.review != nil:
-		r.Log.Step("checking out PR branch " + r.review.PR.Branch)
-		r.markWorktreeInUse(dir, r.review.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.review.PR.Branch, dir)
 	case r.followUp != nil:
 		r.Log.Step("checking out PR branch " + r.followUp.PR.Branch)
 		r.markWorktreeInUse(dir, r.followUp.PR.Branch)
@@ -613,7 +576,7 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 	}
 	facts, recent := r.readMemory()
 	parts, err := prompt.Build(prompt.Input{
-		Agent: r.agent, Existing: idx.All, Task: r.task, Review: r.review, FollowUp: r.followUp, CodeReview: r.codeReview,
+		Agent: r.agent, Existing: idx.All, Task: r.task, FollowUp: r.followUp, CodeReview: r.codeReview,
 		Focus: r.focus, MemoryFacts: facts, MemoryLog: recent,
 	})
 	if err != nil {
@@ -753,9 +716,6 @@ func (r *runner) applyOutput(out model.AgentOutput) error {
 		r.Log.Step("agent without a worktree, nothing committed")
 	case r.worktree != nil && r.agent.ReadOnly:
 		r.Log.Step("read-only agent, nothing committed")
-		if r.review != nil {
-			r.removeTriggerLabel(r.review.PR.Number)
-		}
 	case r.worktree != nil && (commitMessage != nil || r.mergedBaseCleanly() || r.sessionCommits):
 		if err := r.publish(out, commitMessage); err != nil {
 			return err
@@ -809,16 +769,6 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 		return err
 	}
 	r.Log.OK("pushed " + wt.Branch)
-
-	if r.review != nil {
-		number := r.review.PR.Number
-		if err := r.Platform.PostComment(r.ctx, number, fmt.Sprintf("Addressed review feedback in `%s`.", short(sha))); err != nil {
-			r.Log.Warn("failed to post PR comment: " + err.Error())
-		} else {
-			r.Log.OK(fmt.Sprintf("commented on PR #%d", number))
-		}
-		r.removeTriggerLabel(number)
-	}
 
 	var prErr error
 	switch {
@@ -1052,18 +1002,6 @@ func short(sha string) string {
 		return sha[:7]
 	}
 	return sha
-}
-
-func (r *runner) removeTriggerLabel(number int) {
-	label := r.agent.PRTriggerLabel
-	if label == "" {
-		return
-	}
-	if err := r.Platform.RemoveLabel(r.ctx, number, label); err != nil {
-		r.Log.Warn(fmt.Sprintf("failed to remove label %q from PR #%d: %s", label, number, err))
-		return
-	}
-	r.Log.OK(fmt.Sprintf("removed label %q from PR #%d", label, number))
 }
 
 func (r *runner) postThreadReplies(replies []model.ThreadReply, sha string) int {

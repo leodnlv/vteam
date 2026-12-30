@@ -28,7 +28,6 @@ type Input struct {
 	// Existing is every labelled task, listed so the agent does not report duplicates.
 	Existing []model.Task
 	Task     *model.Task
-	Review   *model.PRReviewContext
 	FollowUp *model.PRFollowUpContext
 	// CodeReview is the pull request an input: review agent reviews.
 	CodeReview *model.CodeReviewContext
@@ -82,8 +81,6 @@ func Build(in Input) (Parts, error) {
 	switch {
 	case in.FollowUp != nil:
 		sections = append(sections, followUpSection(*in.FollowUp))
-	case in.Review != nil:
-		sections = append(sections, reviewSection(*in.Review))
 	case in.CodeReview != nil:
 		sections = append(sections, codeReviewSection(*in.CodeReview))
 	}
@@ -335,30 +332,6 @@ func location(path string, line int) string {
 		return fmt.Sprintf("%s:%d", path, line)
 	}
 	return path
-}
-
-func reviewSection(r model.PRReviewContext) string {
-	lines := []string{
-		"## Pull Request", "",
-		fmt.Sprintf("Number: #%d", r.PR.Number),
-		"Repository: " + r.RepoSlug,
-		"Title: " + r.PR.Title,
-		"URL: " + r.PR.URL,
-		"Branch: " + r.PR.Branch,
-		"",
-	}
-	if len(r.Comments) > 0 {
-		lines = append(lines, "## Review Comments", "", "Address each of the following review comments:", "")
-		for _, c := range r.Comments {
-			if c.Path != "" {
-				lines = append(lines, fmt.Sprintf("### %s on `%s`", c.Author, location(c.Path, c.Line)))
-			} else {
-				lines = append(lines, "### "+c.Author)
-			}
-			lines = append(lines, "", c.Body, "")
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 
 func baseMergeSection(m model.BaseBranchMerge) string {

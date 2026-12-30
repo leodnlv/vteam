@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/leodnlv/vteam/internal/execx"
@@ -21,10 +20,6 @@ type PRRequest struct {
 }
 
 type Platform interface {
-	// FindReviewablePR returns the first open PR with all labels, or nil when there is none.
-	FindReviewablePR(ctx context.Context, labels []string) (*model.ReviewablePR, error)
-	ReviewComments(ctx context.Context, number int) ([]model.ReviewComment, error)
-	RepoSlug(ctx context.Context) (string, error)
 	PullRequest(ctx context.Context, url string) (model.PullRequestInfo, error)
 	// OpenReviewThreads returns the unresolved review threads; resolved threads and top-level comments are left out.
 	OpenReviewThreads(ctx context.Context, number int) ([]model.ReviewThread, error)
@@ -97,9 +92,4 @@ func decodeList[T any](out, what string) ([]T, error) {
 		all = append(all, page...)
 	}
 	return all, nil
-}
-
-func sortByCreated(comments []model.ReviewComment) []model.ReviewComment {
-	slices.SortStableFunc(comments, func(a, b model.ReviewComment) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
-	return comments
 }

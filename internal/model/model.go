@@ -108,12 +108,6 @@ type ReviewablePR struct {
 	URL    string `json:"url"`
 }
 
-type PRReviewContext struct {
-	PR       ReviewablePR    `json:"pr"`
-	Comments []ReviewComment `json:"comments"`
-	RepoSlug string          `json:"repoSlug"`
-}
-
 // OpenPR is an open pull request as listed for a code review agent.
 type OpenPR struct {
 	ReviewablePR
