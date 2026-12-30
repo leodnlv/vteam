@@ -926,7 +926,7 @@ func (r *runner) parkTaskWithoutPR(prErr error) error {
 	if errors.As(prErr, &cmdErr) {
 		reason = cmdErr.Output()
 	}
-	r.extraNotes = append(r.extraNotes, fmt.Sprintf("The work is pushed to branch `%s`, but creating its PR failed: %s", branch, reason),
+	r.extraNotes = append(r.extraNotes, tasks.PRFailedParagraph(branch, reason),
 		"Open the PR by hand, then set the pr-url metadata to its URL and the status to active, so the merge ensurer tracks it. Moving the task to todo without a pr-url starts over on a new branch.")
 	return nil
 }

@@ -137,12 +137,18 @@ func TestRenderEverything(t *testing.T) {
 
 func TestRenderListsTasksWhosePRCouldNotBeCreated(t *testing.T) {
 	cwd := t.TempDir()
+	now := time.Now()
+	parked := task("APP-1", "Parked", "backlog", "high", map[string]string{"branch": "vteam/parked-1"})
+	parked.Notes = []model.TaskNote{
+		{Body: "coder: completed\n\nFixed.\n\n" + tasks.PRFailedParagraph("vteam/parked-1", "HTTP 502"), CreatedAt: model.ISOTime(now.Add(-50 * time.Hour))},
+		{Body: "opened the PR by hand", CreatedAt: model.ISOTime(now.Add(-time.Hour))},
+	}
 	fake := taskstest.New(
-		task("APP-1", "Parked", "backlog", "high", map[string]string{"branch": "vteam/parked-1"}),
+		parked,
 		task("APP-2", "PR closed", "backlog", "high", map[string]string{"branch": "vteam/closed-1", "pr-url": "u", "completed": "2026-01-01T00:00:00Z"}),
 		task("APP-3", "Later", "backlog", "high", nil),
 	)
-	d := deps(cwd, fake, time.Now(), nil)
+	d := deps(cwd, fake, now, nil)
 	render := func() string {
 		t.Helper()
 		lines, err := Render(context.Background(), d)
@@ -172,6 +178,9 @@ func TestRenderListsTasksWhosePRCouldNotBeCreated(t *testing.T) {
 	got = render()
 	if strings.Contains(got, "creating its PR failed") || !strings.Contains(got, "• APP-1 Parked  https://github.com/o/r/pull/9") {
 		t.Errorf("after following the hint:\n%s", got)
+	}
+	if want := "  ! review  " + log.PadEnd("2d 2h", 9) + "APP-1 [high] Parked"; !strings.Contains(got, want) {
+		t.Errorf("missing %q in:\n%s", want, got)
 	}
 }
 

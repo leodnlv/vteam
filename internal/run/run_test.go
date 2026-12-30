@@ -1144,6 +1144,9 @@ func TestPRCreationFailsForATask(t *testing.T) {
 		if tasks.HasPRParagraph(note) {
 			t.Errorf("note claims a PR:\n%s", note)
 		}
+		if !tasks.HasPRFailedParagraph(note, branch) {
+			t.Errorf("status cannot date the task's PR from the note:\n%s", note)
+		}
 		if sent := h.notifier.Sent(); len(sent) != 0 {
 			t.Errorf("sent = %v", sent)
 		}
