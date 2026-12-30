@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/runlog"
 	"github.com/leodnlv/vteam/internal/statedir"
+	"golang.org/x/sys/unix"
 )
 
 // TestMain doubles as a stand-in vteam binary for the detached-spawn tests, which re-exec os.Executable.
@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 		fakeVteam(os.Args[1:])
 		return
 	}
+	os.Unsetenv(runlog.Env)
 	os.Setenv("NO_COLOR", "1")
 	os.Exit(m.Run())
 }
@@ -43,7 +44,7 @@ func fakeVteam(args []string) {
 }
 
 func isSessionLeader() bool {
-	sid, err := syscall.Getsid(0)
+	sid, err := unix.Getsid(0)
 	return err == nil && sid == os.Getpid()
 }
 
