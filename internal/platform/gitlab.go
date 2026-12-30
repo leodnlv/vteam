@@ -38,7 +38,6 @@ type glNote struct {
 		NewPath string `json:"new_path"`
 		NewLine *int   `json:"new_line"`
 	} `json:"position"`
-	CreatedAt string `json:"created_at"`
 }
 
 type glDiscussion struct {
@@ -154,7 +153,7 @@ func (g *GitLab) OpenReviewThreads(ctx context.Context, number int) ([]model.Rev
 		}
 		for _, n := range d.Notes {
 			if !n.System {
-				thread.Comments = append(thread.Comments, model.ReviewComment{Author: n.Author.Username, Body: n.Body, CreatedAt: n.CreatedAt})
+				thread.Comments = append(thread.Comments, model.ReviewComment{Author: n.Author.Username, Body: n.Body})
 			}
 		}
 		threads = append(threads, thread)

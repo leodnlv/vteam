@@ -85,6 +85,29 @@ func TestLoadsSessionsSavedWithTheRemovedPRReview(t *testing.T) {
 	}
 }
 
+func TestLoadsSessionsSavedWithCommentPositionsAndDates(t *testing.T) {
+	state := t.TempDir()
+	if err := EnsureDir(state, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	threads := `[{"id":"T","path":"a.go","line":3,"comments":[{"author":"amy","body":"Rename it.","path":"a.go","line":3,"createdAt":"2026-01-01T00:00:00Z"}]}]`
+	old := `{"runId":"run-1","agent":"coder","status":"open","followUp":{"threads":` + threads + `},"codeReview":{"threads":` + threads + `}}`
+	if err := os.WriteFile(filepath.Join(Dir(state, "run-1"), "session.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(state, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.ReviewThread{{ID: "T", Path: "a.go", Line: 3, Comments: []model.ReviewComment{{Author: "amy", Body: "Rename it."}}}}
+	if diff := cmp.Diff(want, got.FollowUp.Threads); diff != "" {
+		t.Error(diff)
+	}
+	if diff := cmp.Diff(want, got.CodeReview.Threads); diff != "" {
+		t.Error(diff)
+	}
+}
+
 func TestFindByDir(t *testing.T) {
 	cwd, wt := t.TempDir(), t.TempDir()
 	if err := Save(cwd, Session{RunID: "run-1", WorktreePath: wt}); err != nil {

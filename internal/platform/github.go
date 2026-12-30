@@ -114,7 +114,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
           line
           originalLine
           comments(first: 100) {
-            nodes { author { login } body createdAt }
+            nodes { author { login } body }
           }
         }
       }
@@ -154,9 +154,8 @@ func (g *GitHub) OpenReviewThreads(ctx context.Context, number int) ([]model.Rev
 		OriginalLine *int   `json:"originalLine"`
 		Comments     struct {
 			Nodes []struct {
-				Author    *ghAuthor `json:"author"`
-				Body      string    `json:"body"`
-				CreatedAt string    `json:"createdAt"`
+				Author *ghAuthor `json:"author"`
+				Body   string    `json:"body"`
 			} `json:"nodes"`
 		} `json:"comments"`
 	}
@@ -207,7 +206,7 @@ func (g *GitHub) OpenReviewThreads(ctx context.Context, number int) ([]model.Rev
 			if c.Author != nil {
 				author = c.Author.Login
 			}
-			thread.Comments = append(thread.Comments, model.ReviewComment{Author: author, Body: c.Body, CreatedAt: c.CreatedAt})
+			thread.Comments = append(thread.Comments, model.ReviewComment{Author: author, Body: c.Body})
 		}
 		threads = append(threads, thread)
 	}

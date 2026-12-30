@@ -88,11 +88,8 @@ type Task struct {
 }
 
 type ReviewComment struct {
-	Author    string `json:"author"`
-	Body      string `json:"body"`
-	Path      string `json:"path,omitempty"`
-	Line      int    `json:"line,omitempty"`
-	CreatedAt string `json:"createdAt"`
+	Author string `json:"author"`
+	Body   string `json:"body"`
 }
 
 // ReviewBody is the text of one review (GitHub) or note (GitLab) and the login of the account that wrote it.

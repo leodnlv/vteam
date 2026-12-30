@@ -210,13 +210,11 @@
           "comments": [
             {
               "author": "alice",
-              "body": "Rename this.",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "Rename this."
             },
             {
               "author": "bob",
-              "body": "Agreed.",
-              "createdAt": "2026-01-01T00:01:00Z"
+              "body": "Agreed."
             }
           ]
         },
@@ -226,8 +224,7 @@
           "comments": [
             {
               "author": "alice",
-              "body": "Why?",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "Why?"
             }
           ]
         },
@@ -236,8 +233,7 @@
           "comments": [
             {
               "author": "carol",
-              "body": "General remark.",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "General remark."
             }
           ]
         }
@@ -328,13 +324,11 @@
           "comments": [
             {
               "author": "alice",
-              "body": "Rename this.",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "Rename this."
             },
             {
               "author": "bob",
-              "body": "Agreed.",
-              "createdAt": "2026-01-01T00:01:00Z"
+              "body": "Agreed."
             }
           ]
         },
@@ -344,8 +338,7 @@
           "comments": [
             {
               "author": "alice",
-              "body": "Why?",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "Why?"
             }
           ]
         },
@@ -354,8 +347,7 @@
           "comments": [
             {
               "author": "carol",
-              "body": "General remark.",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "General remark."
             }
           ]
         }

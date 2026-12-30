@@ -893,7 +893,7 @@ func agentEditing(h *harness, extra obj, edits bool) {
 
 var threads = []model.ReviewThread{{
 	ID: "PRRT_null", Path: "src/thing.ts", Line: 12,
-	Comments: []model.ReviewComment{{Author: "alice", Body: "Missing null check here.", CreatedAt: "2026-10-01T12:00:00Z"}},
+	Comments: []model.ReviewComment{{Author: "alice", Body: "Missing null check here."}},
 }}
 
 func TestFollowUpOnExistingPR(t *testing.T) {

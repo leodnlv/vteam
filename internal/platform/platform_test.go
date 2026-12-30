@@ -137,7 +137,7 @@ func TestGitHubOpenReviewThreads(t *testing.T) {
 	fake := responder(map[string]string{
 		"gh repo view": "acme/app\n",
 		"gh api graphql": `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
-			{"id":"T_1","isResolved":false,"path":"a.ts","line":null,"originalLine":4,"comments":{"nodes":[{"author":{"login":"amy"},"body":"fix","createdAt":"c1"},{"author":null,"body":"gone","createdAt":"c2"}]}},
+			{"id":"T_1","isResolved":false,"path":"a.ts","line":null,"originalLine":4,"comments":{"nodes":[{"author":{"login":"amy"},"body":"fix"},{"author":null,"body":"gone"}]}},
 			{"id":"T_2","isResolved":true,"path":"b.ts","line":1,"comments":{"nodes":[]}}
 		]}}}}}`,
 	})
@@ -146,7 +146,7 @@ func TestGitHubOpenReviewThreads(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []model.ReviewThread{{ID: "T_1", Path: "a.ts", Line: 4, Comments: []model.ReviewComment{
-		{Author: "amy", Body: "fix", CreatedAt: "c1"}, {Author: "ghost", Body: "gone", CreatedAt: "c2"},
+		{Author: "amy", Body: "fix"}, {Author: "ghost", Body: "gone"},
 	}}}
 	if diff := cmp.Diff(want, threads); diff != "" {
 		t.Error(diff)
@@ -207,10 +207,10 @@ func TestGitHubCreatePR(t *testing.T) {
 }
 
 const glDiscussions = `[
-	{"id":"D1","notes":[{"author":{"username":"amy"},"body":"rename","system":false,"resolvable":true,"resolved":false,"position":{"new_path":"a.ts","new_line":3},"created_at":"2026-01-02"},
-		{"author":{"username":"bot"},"body":"changed line","system":true,"resolvable":false,"resolved":false,"created_at":"2026-01-03"}]},
-	{"id":"D2","notes":[{"author":{"username":"bob"},"body":"done already","system":false,"resolvable":true,"resolved":true,"created_at":"2026-01-01"}]},
-	{"id":"D3","notes":[{"author":{"username":"cat"},"body":"general","system":false,"resolvable":false,"resolved":false,"created_at":"2026-01-04"}]}
+	{"id":"D1","notes":[{"author":{"username":"amy"},"body":"rename","system":false,"resolvable":true,"resolved":false,"position":{"new_path":"a.ts","new_line":3}},
+		{"author":{"username":"bot"},"body":"changed line","system":true,"resolvable":false,"resolved":false}]},
+	{"id":"D2","notes":[{"author":{"username":"bob"},"body":"done already","system":false,"resolvable":true,"resolved":true}]},
+	{"id":"D3","notes":[{"author":{"username":"cat"},"body":"general","system":false,"resolvable":false,"resolved":false}]}
 ]`
 
 func TestGitLabOpenReviewThreads(t *testing.T) {
@@ -219,7 +219,7 @@ func TestGitLabOpenReviewThreads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []model.ReviewThread{{ID: "D1", Path: "a.ts", Line: 3, Comments: []model.ReviewComment{{Author: "amy", Body: "rename", CreatedAt: "2026-01-02"}}}}
+	want := []model.ReviewThread{{ID: "D1", Path: "a.ts", Line: 3, Comments: []model.ReviewComment{{Author: "amy", Body: "rename"}}}}
 	if diff := cmp.Diff(want, threads); diff != "" {
 		t.Error(diff)
 	}
@@ -229,14 +229,14 @@ func TestGitLabOpenReviewThreads(t *testing.T) {
 }
 
 func TestGitLabDiscussionsPaginated(t *testing.T) {
-	fake := responder(map[string]string{"glab api --paginate": `[{"id":"D1","notes":[{"author":{"username":"a"},"body":"p1","resolvable":true,"created_at":"1"}]}][{"id":"D2","notes":[{"author":{"username":"b"},"body":"p2","resolvable":true,"created_at":"2"}]}]`})
+	fake := responder(map[string]string{"glab api --paginate": `[{"id":"D1","notes":[{"author":{"username":"a"},"body":"p1","resolvable":true}]}][{"id":"D2","notes":[{"author":{"username":"b"},"body":"p2","resolvable":true}]}]`})
 	threads, err := (&GitLab{Exec: fake}).OpenReviewThreads(ctx, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []model.ReviewThread{
-		{ID: "D1", Comments: []model.ReviewComment{{Author: "a", Body: "p1", CreatedAt: "1"}}},
-		{ID: "D2", Comments: []model.ReviewComment{{Author: "b", Body: "p2", CreatedAt: "2"}}},
+		{ID: "D1", Comments: []model.ReviewComment{{Author: "a", Body: "p1"}}},
+		{ID: "D2", Comments: []model.ReviewComment{{Author: "b", Body: "p2"}}},
 	}
 	if diff := cmp.Diff(want, threads); diff != "" {
 		t.Error(diff)
