@@ -1,6 +1,7 @@
 // Package ensuremerge moves tasks in review to their end: it marks tasks whose PR merged done, cancels tasks whose PR was closed,
 // and reopens tasks whose PR has the changes-requested label or conflicts with its base branch. It also marks
-// interactive sessions whose window was closed as abandoned and releases their tasks.
+// interactive sessions whose window was closed as abandoned and releases their tasks, and restarts the finalize of
+// submitted sessions whose finalize died.
 package ensuremerge
 
 import (
@@ -30,6 +31,8 @@ type Deps struct {
 	Tasks    tasks.Manager
 	Platform platform.Platform
 	Workmux  workmux.Client
+	// Finalize starts a detached finalize of a submitted session; nil leaves such sessions alone.
+	Finalize func(session.Session) error
 }
 
 type Result struct {
@@ -201,19 +204,26 @@ func addNote(ctx context.Context, d Deps, t model.Task, text string) {
 	}
 }
 
-// sweepSessions marks open interactive sessions whose workmux window is gone as abandoned and returns their tasks
-// to todo. The worktree is left for the user. Failures are logged; they never fail the sweep.
+// sweepSessions restarts dead finalizes, then marks open interactive sessions whose workmux window is gone as
+// abandoned and returns their tasks to todo. The worktree is left for the user. Failures are logged; they never fail the sweep.
 func sweepSessions(ctx context.Context, d Deps) []session.Session {
-	var open []session.Session
+	var open, submitting []session.Session
 	for _, s := range session.List(d.State) {
-		if s.Status == session.Open {
+		switch {
+		case s.Status == session.Open && d.Workmux != nil:
 			open = append(open, s)
+		case s.Status == session.Submitting && d.Finalize != nil:
+			submitting = append(submitting, s)
 		}
 	}
-	if len(open) == 0 || d.Workmux == nil {
+	if len(open) == 0 && len(submitting) == 0 {
 		return nil
 	}
 	d.Log.Section("Interactive sessions")
+	restartFinalizes(ctx, d, submitting)
+	if len(open) == 0 {
+		return nil
+	}
 	worktrees, err := d.Workmux.List(ctx, d.Cwd)
 	if err != nil {
 		d.Log.Warn("skipped checking interactive sessions: " + err.Error())
@@ -251,6 +261,28 @@ func sweepSessions(ctx context.Context, d Deps) []session.Session {
 		abandoned = append(abandoned, s)
 	}
 	return abandoned
+}
+
+// restartFinalizes starts a new finalize for each submitted session no live process is finalizing. A finalize that has
+// just been started may not hold its lock yet; the lock then makes the extra one exit without doing anything.
+func restartFinalizes(ctx context.Context, d Deps, submitting []session.Session) {
+	for _, s := range submitting {
+		if ctx.Err() != nil {
+			return
+		}
+		name := ansi.Bold(s.Handle) + " " + s.Agent + " session"
+		if session.Finalizing(d.State, s.RunID) {
+			d.Log.Step(name + " finalizing")
+			continue
+		}
+		if err := d.Finalize(s); err != nil {
+			d.Log.Fail(name + " was not finalized")
+			d.Log.Field("error", err.Error())
+			continue
+		}
+		d.Log.Warn(name + " was not finalized")
+		d.Log.Field("action", "finalize started again")
+	}
 }
 
 func abandon(ctx context.Context, d Deps, s session.Session, idx *tasks.Index) error {

@@ -4,14 +4,18 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/leodnlv/vteam/internal/claude"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/git"
+	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/prompt"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/slugify"
+	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/workmux"
 )
 
@@ -153,6 +157,9 @@ func fromSession(ctx context.Context, d Deps, agent *config.Agent, s session.Ses
 	if s.Task != nil {
 		r.state.TaskRef = s.Task.Ref
 	}
+	if s.FollowUp != nil {
+		r.prURL = s.FollowUp.PR.URL
+	}
 	return r
 }
 
@@ -161,6 +168,7 @@ func fromSession(ctx context.Context, d Deps, agent *config.Agent, s session.Ses
 // Finalize.
 func Submit(ctx context.Context, d Deps, agent *config.Agent, s session.Session, out model.AgentOutput) (session.Session, error) {
 	r := fromSession(ctx, d, agent, s)
+	r.submitted = &s
 	r.Log.Section("Submit")
 	if r.codeReview != nil {
 		if err := misplacedComments(r.codeReview, out); err != nil {
@@ -182,14 +190,123 @@ func Submit(ctx context.Context, d Deps, agent *config.Agent, s session.Session,
 	return s, session.Save(d.State, s)
 }
 
+// createdEarlier finds, for each finding, the index in CreatedTasks of the task an earlier submit created for it, or -1. The output
+// is written anew for each submit, so findings can move, change, or come and go: they are matched by title, the same key
+// agents deduplicate tasks by. Files only tell findings with one title apart, because their line numbers may change.
+// Each task is matched once, so a second finding with the same title still gets its own task.
+func (r *runner) createdEarlier(findings []model.TaskContentBody) []int {
+	matches := slices.Repeat([]int{-1}, len(findings))
+	if r.submitted == nil {
+		return matches
+	}
+	used := map[int]bool{}
+	match := func(same func(session.CreatedTask, model.TaskContentBody) bool) {
+		for i, body := range findings {
+			for j, created := range r.submitted.CreatedTasks {
+				if matches[i] < 0 && !used[j] && same(created, body) {
+					matches[i], used[j] = j, true
+				}
+			}
+		}
+	}
+	sameTitle := func(c session.CreatedTask, body model.TaskContentBody) bool {
+		return normalizeTitle(c.Title) == normalizeTitle(body.Title)
+	}
+	match(func(c session.CreatedTask, body model.TaskContentBody) bool {
+		return sameTitle(c, body) && slices.Equal(c.Files, body.Files)
+	})
+	match(sameTitle)
+	return matches
+}
+
+func normalizeTitle(title string) string {
+	return strings.ToLower(strings.Join(strings.Fields(title), " "))
+}
+
+func (r *runner) keepCreatedTask(index int) error {
+	created := &r.submitted.CreatedTasks[index]
+	if created.NotInInbox {
+		if err := r.Tasks.Update(r.ctx, created.Ref, tasks.Update{Status: model.StatusInbox}); err != nil {
+			return err
+		}
+		created.NotInInbox = false
+		r.saveProgress()
+	}
+	r.state.TasksCreated = append(r.state.TasksCreated, created.Ref)
+	r.Log.Step(fmt.Sprintf("task %s was created by an earlier submit: %s", created.Ref, created.Title))
+	return nil
+}
+
+func (r *runner) recordCreatedTask(ref string, body model.TaskContentBody, notInInbox bool) {
+	if r.submitted == nil {
+		return
+	}
+	r.submitted.CreatedTasks = append(r.submitted.CreatedTasks, session.CreatedTask{
+		Ref: ref, Title: body.Title, Files: body.Files, NotInInbox: notInInbox,
+	})
+	r.saveProgress()
+}
+
+// push pushes sha, the worktree's HEAD. A submit records what it pushes before and after, so that the lease of the next
+// submit expects the session's own push and still rejects anyone else's.
+func (r *runner) push(sha string) error {
+	wt := r.worktree
+	if r.submitted == nil {
+		return r.Git.Push(r.ctx, wt.Path, wt.Branch, wt.RemoteSHA)
+	}
+	if err := r.resolveInterruptedPush(); err != nil {
+		return err
+	}
+	r.submitted.PushingSHA = sha
+	r.saveProgress()
+	if err := r.Git.Push(r.ctx, wt.Path, wt.Branch, r.submitted.RemoteSHA); err != nil {
+		return err
+	}
+	r.submitted.RemoteSHA, r.submitted.PushingSHA = sha, ""
+	r.saveProgress()
+	return nil
+}
+
+// resolveInterruptedPush finds out whether a push that an earlier submit started but never recorded landed. Only the
+// exact commit that submit was pushing counts; anything else on the branch is someone else's and keeps the old lease.
+func (r *runner) resolveInterruptedPush() error {
+	if r.submitted.PushingSHA == "" {
+		return nil
+	}
+	remote, err := r.Git.RemoteBranchSHA(r.ctx, r.worktree.Path, r.worktree.Branch)
+	if err != nil {
+		return fmt.Errorf("cannot tell whether the earlier push landed: %w", err)
+	}
+	if remote == r.submitted.PushingSHA {
+		r.submitted.RemoteSHA = remote
+	}
+	return nil
+}
+
+func (r *runner) saveProgress() {
+	if err := session.Save(r.State, *r.submitted); err != nil {
+		r.Log.Warn("failed to save the session's progress: " + err.Error())
+	}
+}
+
 // Finalize runs the on-finish hook and memory curation of a submitted session, then removes its worktree and local
 // branch. A window in the user's own tmux session is closed too; one in the dedicated vteam session stays for the
 // user to close, because killing a session's last window ends the session and detaches whoever is attached.
+// Finished steps are saved as it goes, so finalizing again after a crash or a stop repeats only the step it cut off.
+// The caller holds session.FinalizeLock.
 func Finalize(ctx context.Context, d Deps, agent *config.Agent, s session.Session) error {
 	r := fromSession(ctx, d, agent, s)
 	r.outcome, r.memUpdate, r.memFacts = s.Outcome, s.MemoryUpdate, s.MemoryFacts
-	if r.outcome != nil {
-		r.runOnFinishHook()
+	r.submitted = &s
+	if r.outcome != nil && !s.HookDone {
+		if !r.runOnFinishHook() {
+			r.Log.Stopped(agent.Name)
+			return log.ErrStopped
+		}
+		s.HookDone = true
+		r.saveProgress()
+	}
+	if r.outcome != nil && !s.MemoryDone {
 		r.recordMemory()
 	}
 	r.Log.Section("Cleanup")

@@ -160,6 +160,14 @@ func finalize(ctx context.Context, dir, runID string) error {
 	if err != nil {
 		return err
 	}
+	if _, err := session.Load(p.Dir(), runID); err != nil {
+		return err
+	}
+	l, err := lock.Acquire(ctx, session.FinalizeLock(p.Dir(), runID), "finalize", 2*time.Second)
+	if err != nil {
+		return fmt.Errorf("session %s is already being finalized: %w", runID, err)
+	}
+	defer l.Release()
 	s, err := session.Load(p.Dir(), runID)
 	if err != nil {
 		return err
@@ -174,6 +182,17 @@ func finalize(ctx context.Context, dir, runID string) error {
 	}
 	defer func() { _ = runLog.Close() }()
 	logger.StartClock()
+	if err := finalizeSession(ctx, dir, p, s, logger); err != nil {
+		if !errors.Is(err, log.ErrReported) {
+			logger.Fail("failed to finalize the session: " + err.Error())
+			return log.ErrReported
+		}
+		return err
+	}
+	return nil
+}
+
+func finalizeSession(ctx context.Context, dir string, p statedir.Project, s session.Session, logger *log.Logger) error {
 	agent, err := config.ResolveAgent(s.Agent, dir)
 	if err != nil {
 		return err

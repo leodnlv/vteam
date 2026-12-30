@@ -19,7 +19,7 @@ Once the coder opens a PR, its task is [in review](/concepts/task-lifecycle/#in-
 
 The label is removed before the task is reopened. If that removal fails, the task stays in review and the next run tries again. Removing it first means a label left behind can never reopen the task over and over. While GitHub or GitLab is still working out whether a PR is mergeable, conflicts are skipped until a later run.
 
-It also marks [interactive sessions](/guides/interactive-mode/) whose window was closed without submitting as abandoned and returns their tasks to `todo`.
+It also marks [interactive sessions](/guides/interactive-mode/) whose window was closed without submitting as abandoned and returns their tasks to `todo`. If the step that closes a submitted session died before it was done, the ensurer starts it again.
 
 ## Scheduling
 

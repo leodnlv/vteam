@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/leodnlv/vteam/internal/claude"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/output"
@@ -394,4 +396,257 @@ func TestInteractiveMemoryFactsAreRecordedOnFinalize(t *testing.T) {
 	if got := readText(t, memory.FactsPath(h.state, "test-agent")); got != "- uses just\n" {
 		t.Errorf("facts = %q", got)
 	}
+}
+
+func findingIn(title, file string) obj {
+	return obj{"title": title, "severity": "medium", "description": "d", "files": []string{file}}
+}
+
+func findingsDoc(findings ...obj) string {
+	return jsonText(obj{"status": "completed", "summary": "Findings.", "content": obj{"type": "tasks", "body": findings}})
+}
+
+func (h *harness) createdTitles() []string {
+	var titles []string
+	for _, c := range h.tasks.Created() {
+		titles = append(titles, c.Body.Title+" "+c.Body.Files[0])
+	}
+	return titles
+}
+
+func (h *harness) reload(s session.Session) session.Session {
+	h.t.Helper()
+	saved, err := session.Load(h.state, s.RunID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return saved
+}
+
+func TestInteractiveResubmitSkipsTasksAlreadyCreated(t *testing.T) {
+	failOnce := func(h *harness, title string, created bool) {
+		failed := false
+		h.tasks.CreateErr = func(got string) (bool, error) {
+			if got != title || failed {
+				return true, nil
+			}
+			failed = true
+			return created, errors.New("database is locked")
+		}
+	}
+	tests := []struct {
+		name          string
+		first, second []obj
+		failOn        string
+		want          []string
+	}{
+		{
+			name:   "the same output",
+			first:  []obj{findingIn("First", "a.go"), findingIn("Second", "b.go")},
+			second: []obj{findingIn("First", "a.go"), findingIn("Second", "b.go")},
+			failOn: "Second",
+			want:   []string{"First a.go", "Second b.go"},
+		},
+		{
+			name:   "reordered and edited output",
+			first:  []obj{findingIn("First", "a.go"), findingIn("Second", "b.go")},
+			second: []obj{findingIn("Second", "b.go"), findingIn("Third", "c.go"), findingIn("first ", "a.go:12")},
+			failOn: "Second",
+			want:   []string{"First a.go", "Second b.go", "Third c.go"},
+		},
+		{
+			name:   "different findings with one title",
+			first:  []obj{findingIn("Same", "a.go"), findingIn("Last", "z.go")},
+			second: []obj{findingIn("Same", "b.go"), findingIn("Same", "a.go"), findingIn("Last", "z.go")},
+			failOn: "Last",
+			want:   []string{"Same a.go", "Same b.go", "Last z.go"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := setup(t, project{agent: obj{"output": "task"}})
+			s := h.mustHandOff()
+			failOnce(h, tt.failOn, false)
+			if _, err := h.submit(s, findingsDoc(tt.first...)); err == nil {
+				t.Fatal("submit succeeded")
+			}
+			s = h.reload(s)
+			if s.Status != session.Open {
+				t.Fatalf("status = %s", s.Status)
+			}
+			s, err := h.submit(s, findingsDoc(tt.second...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tt.want, h.createdTitles()); diff != "" {
+				t.Error(diff)
+			}
+			if len(s.Outcome.TasksCreated) != len(tt.want) {
+				t.Errorf("outcome = %+v", s.Outcome)
+			}
+			requireContains(t, h.out.String(), "was created by an earlier submit")
+		})
+	}
+
+	t.Run("a task whose creation failed halfway is moved to inbox, not created again", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"output": "task"}})
+		s := h.mustHandOff()
+		failOnce(h, "First", true)
+		if _, err := h.submit(s, findingsDoc(findingIn("First", "a.go"))); err == nil {
+			t.Fatal("submit succeeded")
+		}
+		if _, err := h.submit(h.reload(s), findingsDoc(findingIn("First", "a.go"))); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"First a.go"}, h.createdTitles()); diff != "" {
+			t.Error(diff)
+		}
+		if last := h.lastUpdate(); last.Status != model.StatusInbox {
+			t.Errorf("last = %+v", last)
+		}
+	})
+
+	t.Run("after a crash between two creates", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"output": "task"}})
+		s := h.mustHandOff()
+		h.tasks.CreateErr = func(title string) (bool, error) {
+			if title == "Second" {
+				panic("killed")
+			}
+			return true, nil
+		}
+		func() {
+			defer func() { _ = recover() }()
+			_, _ = h.submit(s, findingsDoc(findingIn("First", "a.go"), findingIn("Second", "b.go")))
+		}()
+		h.tasks.CreateErr = nil
+		if _, err := h.submit(h.reload(s), findingsDoc(findingIn("First", "a.go"), findingIn("Second", "b.go"))); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"First a.go", "Second b.go"}, h.createdTitles()); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("after a failed push", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"worktree": true, "autoPR": true}})
+		s := h.mustHandOff()
+		writeFile(t, filepath.Join(s.WorktreePath, "thing.ts"), "fixed")
+		h.git.realSHA = true
+		s.StartSHA = gitOutput(t, s.WorktreePath, "rev-parse", "HEAD")
+		h.git.pushErr = errors.New("stale info")
+		doc := jsonText(obj{"status": "completed", "summary": "s", "commitMessage": obj{"subject": "vteam: x", "body": ""},
+			"content": obj{"type": "tasks", "body": []obj{findingIn("First", "a.go")}}})
+		if _, err := h.submit(s, doc); err == nil {
+			t.Fatal("submit succeeded")
+		}
+		h.git.pushErr = nil
+		if _, err := h.submit(h.reload(s), doc); err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, c := range h.tasks.Created() {
+			if c.Body.Title == "First" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("created %d times", count)
+		}
+	})
+}
+
+func TestInteractiveRetriedFinalizeRepeatsNoFinishedStep(t *testing.T) {
+	prepare := func(t *testing.T) (*harness, *config.Agent, session.Session) {
+		h := setup(t, project{agent: worktreeTaskAgent, onFinish: true, memory: true, memoryMaxLines: 1})
+		seedTask(h, model.Task{})
+		s, err := h.submit(h.mustHandOff(), jsonText(obj{"status": "completed", "summary": "Done.", "memoryUpdate": "Scanned the parser.\nAnd the lexer."}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, err := config.ResolveAgent("test-agent", h.cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, agent, s
+	}
+	killed := func(claude.Options) claude.Result { panic("killed") }
+	die := func(h *harness, agent *config.Agent, s session.Session) {
+		defer func() {
+			if recover() == nil {
+				h.t.Error("finalize survived")
+			}
+		}()
+		_ = Finalize(context.Background(), h.deps(), agent, s)
+	}
+	hookRuns := func(h *harness) int {
+		n := 0
+		for _, c := range h.claude.Calls() {
+			if strings.Contains(c.SystemPrompt, "Post notification.") {
+				n++
+			}
+		}
+		return n
+	}
+	requireOneEntry := func(h *harness) {
+		h.t.Helper()
+		if n := strings.Count(memory.ReadLog(h.state, "test-agent"), "Scanned the parser."); n != 1 {
+			h.t.Errorf("memory log has %d entries:\n%s", n, memory.ReadLog(h.state, "test-agent"))
+		}
+	}
+
+	t.Run("killed during memory compaction", func(t *testing.T) {
+		h, agent, s := prepare(t)
+		h.claude.thenText("posted").then(killed)
+		die(h, agent, s)
+		s = h.reload(s)
+		if s.Status != session.Submitting {
+			t.Fatalf("status = %s", s.Status)
+		}
+
+		h.finalize(s)
+		if n := hookRuns(h); n != 1 {
+			t.Errorf("hook ran %d times", n)
+		}
+		requireOneEntry(h)
+		if got := h.reload(s).Status; got != session.Submitted {
+			t.Errorf("status = %s", got)
+		}
+	})
+
+	t.Run("killed during the hook", func(t *testing.T) {
+		h, agent, s := prepare(t)
+		h.claude.then(killed)
+		die(h, agent, s)
+
+		h.claude.thenText("posted").thenText("no log")
+		h.finalize(h.reload(s))
+		if n := hookRuns(h); n != 2 {
+			t.Errorf("hook ran %d times, want the unfinished one to run again", n)
+		}
+		requireOneEntry(h)
+	})
+
+	t.Run("stopped during the hook", func(t *testing.T) {
+		h, agent, s := prepare(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.claude.then(func(claude.Options) claude.Result { cancel(); return result("", 1) })
+		if err := Finalize(ctx, h.deps(), agent, s); !errors.Is(err, log.ErrStopped) {
+			t.Fatalf("err = %v", err)
+		}
+		s = h.reload(s)
+		if s.Status != session.Submitting || s.HookDone || len(h.git.removed) != 0 {
+			t.Errorf("session = %+v, removed %v", s, h.git.removed)
+		}
+	})
+
+	t.Run("a failed hook is not retried", func(t *testing.T) {
+		h, agent, s := prepare(t)
+		h.claude.then(func(claude.Options) claude.Result { return result("", 1) }).then(killed)
+		die(h, agent, s)
+		h.finalize(h.reload(s))
+		if n := hookRuns(h); n != 1 {
+			t.Errorf("hook ran %d times", n)
+		}
+	})
 }

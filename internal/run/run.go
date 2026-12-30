@@ -40,6 +40,7 @@ type Worktrees interface {
 	RemoveWorktree(ctx context.Context, repoRoot, path string)
 	MergeBaseBranch(ctx context.Context, worktree, baseBranch string) ([]string, error)
 	Push(ctx context.Context, worktree, branch, expectedRemoteSHA string) error
+	RemoteBranchSHA(ctx context.Context, worktree, branch string) (string, error)
 	CommitSHA(ctx context.Context, dir string) (string, error)
 	HasUncommittedChanges(ctx context.Context, dir string) bool
 	CommitAll(ctx context.Context, dir, subject, body string) error
@@ -198,7 +199,9 @@ type runner struct {
 	// scratch is an interactive worktree for an agent without worktree: true; nothing is committed from it.
 	scratch bool
 	// handedOff means the session is open, so the task stays claimed and the worktree stays.
-	handedOff      bool
+	handedOff bool
+	// submitted is the session being submitted or finalized, nil in a headless run; it records progress for a retry.
+	submitted      *session.Session
 	sessionCommits bool
 
 	// locked means the run got the agent lock; one that never did did no work and leaves no run state.
@@ -634,11 +637,7 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 		return model.AgentOutput{}, err
 	}
 	if res.ExitCode != 0 {
-		err := fmt.Errorf("claude exited with code %d", res.ExitCode)
-		if message := res.FailureMessage(); message != "" {
-			err = fmt.Errorf("%w: %s", err, message)
-		}
-		return model.AgentOutput{}, err
+		return model.AgentOutput{}, exitError(res)
 	}
 	answer := res.StructuredOutput
 	if answer == "" {
@@ -659,6 +658,14 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 	r.state.ClaudeOutput = &out
 	r.state.CommitMessage = out.CommitMessage
 	return out, nil
+}
+
+func exitError(res claude.Result) error {
+	err := fmt.Errorf("claude exited with code %d", res.ExitCode)
+	if message := res.FailureMessage(); message != "" {
+		err = fmt.Errorf("%w: %s", err, message)
+	}
+	return err
 }
 
 func (r *runner) commitsAgentChanges(out model.AgentOutput, unresolved []string) bool {
@@ -700,9 +707,21 @@ func (r *runner) applyOutput(out model.AgentOutput) error {
 	r.reportOutput(out)
 	if out.Content != nil {
 		var lines []string
-		for _, body := range out.Content.Findings() {
+		findings := out.Content.Findings()
+		earlier := r.createdEarlier(findings)
+		for i, body := range findings {
+			if earlier[i] >= 0 {
+				if err := r.keepCreatedTask(earlier[i]); err != nil {
+					return err
+				}
+				continue
+			}
 			ref, err := r.Tasks.Create(r.ctx, body, r.agent.Name, tasks.LabelsOnCreate(r.Config.Tasks, r.agent.Name))
+			if ref != "" {
+				r.recordCreatedTask(ref, body, err != nil)
+			}
 			if err != nil {
+				r.notifyTasksCreated(lines)
 				return err
 			}
 			r.state.TasksCreated = append(r.state.TasksCreated, ref)
@@ -786,7 +805,7 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 		return err
 	}
 	r.state.CommitSHA = sha
-	if err := r.Git.Push(r.ctx, wt.Path, wt.Branch, wt.RemoteSHA); err != nil {
+	if err := r.push(sha); err != nil {
 		return err
 	}
 	r.Log.OK("pushed " + wt.Branch)
@@ -1210,18 +1229,25 @@ func sectionTitle(name, model string) string {
 	return name
 }
 
-func (r *runner) runOnFinishHook() {
+// runOnFinishHook reports whether the hook is over: false only when a stop cut it off. A failed hook is over too.
+func (r *runner) runOnFinishHook() bool {
 	hook := r.agent.OnFinish
 	if hook == nil {
-		return
+		return true
 	}
 	r.Log.Section(sectionTitle("On-finish hook", hook.Model))
 	parts, err := prompt.OnFinish(hook, *r.outcome)
 	if err == nil {
-		_, err = r.Claude.Run(r.stopCtx, claude.Options{SystemPrompt: parts.SystemPrompt, UserPrompt: parts.UserPrompt, Dir: r.Cwd,
+		var res claude.Result
+		res, err = r.Claude.Run(r.stopCtx, claude.Options{SystemPrompt: parts.SystemPrompt, UserPrompt: parts.UserPrompt, Dir: r.Cwd,
 			Model: hook.Model, AllowedTools: hook.AllowedTools, DisallowedTools: hook.DisallowedTools})
+		// A claude killed by a stop is a non-zero exit code, not an error.
+		if err == nil && res.ExitCode != 0 {
+			err = exitError(res)
+		}
 	}
 	if err != nil {
 		r.Log.Warn("on-finish hook failed: " + err.Error())
 	}
+	return err == nil || r.stopCtx.Err() == nil
 }

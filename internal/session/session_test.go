@@ -46,6 +46,25 @@ func TestSaveLoadAndList(t *testing.T) {
 	}
 }
 
+func TestLoadsSessionsSavedWithoutAPushingSHA(t *testing.T) {
+	state := t.TempDir()
+	if err := EnsureDir(state, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"runId":"run-1","agent":"coder","status":"open","branch":"b","pushBranch":"b","remoteSha":"abc","startSha":"abc"}`
+	if err := os.WriteFile(filepath.Join(Dir(state, "run-1"), "session.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(state, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Session{RunID: "run-1", Agent: "coder", Status: Open, Branch: "b", PushBranch: "b", RemoteSHA: "abc", StartSHA: "abc"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Error(diff)
+	}
+}
+
 func TestFindByDir(t *testing.T) {
 	cwd, wt := t.TempDir(), t.TempDir()
 	if err := Save(cwd, Session{RunID: "run-1", WorktreePath: wt}); err != nil {
@@ -89,5 +108,24 @@ func TestProjectDirFindsTheMainCheckoutFromAWorktree(t *testing.T) {
 	}
 	if _, err := ProjectDir(context.Background(), t.TempDir()); err == nil {
 		t.Error("expected an error outside a repository")
+	}
+}
+
+func TestLoadAcceptsSessionsSavedBeforeProgressWasRecorded(t *testing.T) {
+	state := t.TempDir()
+	if err := EnsureDir(state, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"runId":"run-1","agent":"coder","status":"submitting","startedAt":"2026-11-06T12:00:00.000Z","handle":"h",
+"worktreePath":"/w","branch":"b","pushBranch":"b","startSha":"abc","logPath":"/l","outcome":{"agent":"coder","status":"completed"},"memoryUpdate":"m"}`
+	if err := os.WriteFile(path(state, "run-1"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(state, "run-1")
+	if err != nil || s.Status != Submitting || s.Outcome == nil || s.HookDone || s.MemoryDone || len(s.CreatedTasks) != 0 {
+		t.Errorf("session = %+v, err = %v", s, err)
+	}
+	if Finalizing(state, "run-1") {
+		t.Error("a session without a finalize lock counts as being finalized")
 	}
 }

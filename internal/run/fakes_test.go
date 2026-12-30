@@ -40,8 +40,12 @@ func (f *fakeClaude) thenText(text string) *fakeClaude {
 	return f.then(func(claude.Options) claude.Result { return result(text, 0) })
 }
 
-// Run calls the next response; a response may cancel the run to stop it, and then Run fails like a killed claude.
+// Run calls the next response. Like claude.CLI, it fails when the context is already cancelled, but a response that
+// cancels the run to stop it ends in a non-zero exit code without an error.
 func (f *fakeClaude) Run(ctx context.Context, opts claude.Options) (claude.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return claude.Result{}, err
+	}
 	f.mu.Lock()
 	f.calls = append(f.calls, opts)
 	var fn func(claude.Options) claude.Result
@@ -55,8 +59,8 @@ func (f *fakeClaude) Run(ctx context.Context, opts claude.Options) (claude.Resul
 		return claude.Result{}, errors.New("unexpected claude call")
 	}
 	res := fn(opts)
-	if err := ctx.Err(); err != nil {
-		return claude.Result{ExitCode: -1}, err
+	if ctx.Err() != nil && res.ExitCode == 0 {
+		res.ExitCode = 1
 	}
 	return res, nil
 }
@@ -171,6 +175,10 @@ func (f *fakeWorktrees) Push(ctx context.Context, path, branch, remoteSHA string
 	return nil
 }
 
+func (f *fakeWorktrees) RemoteBranchSHA(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 func (f *fakeWorktrees) CommitSHA(ctx context.Context, dir string) (string, error) {
 	if f.realSHA {
 		return f.real.CommitSHA(ctx, dir)
@@ -188,6 +196,20 @@ func (f *fakeWorktrees) DeleteBranch(_ context.Context, _, branch string) error 
 	return nil
 }
 
+// pushHook is real git with a hook that runs after each push and may replace its error or panic, like a crash.
+type pushHook struct {
+	*git.Git
+	afterPush func(err error) error
+}
+
+func (p *pushHook) Push(ctx context.Context, worktree, branch, remoteSHA string) error {
+	err := p.Git.Push(ctx, worktree, branch, remoteSHA)
+	if p.afterPush != nil {
+		return p.afterPush(err)
+	}
+	return err
+}
+
 type fakeWorkmux struct {
 	git       *fakeWorktrees
 	added     []string
@@ -196,11 +218,18 @@ type fakeWorkmux struct {
 	list      []workmux.Worktree
 	openErr   error
 	removeErr error
+	// realRepo makes Add create a real worktree of this repository.
+	realRepo string
 }
 
 func (f *fakeWorkmux) Add(_ context.Context, _, branch string) (workmux.Worktree, error) {
 	f.added = append(f.added, branch)
 	handle := strings.ReplaceAll(branch, "/", "-")
+	if f.realRepo != "" {
+		path := filepath.Join(f.realRepo, ".worktrees", handle)
+		gittest.Run(f.git.t, f.realRepo, "worktree", "add", "-q", path, branch)
+		return workmux.Worktree{Handle: handle, Branch: branch, Path: path}, nil
+	}
 	return workmux.Worktree{Handle: handle, Branch: branch, Path: f.git.scratchRepo(handle)}, nil
 }
 

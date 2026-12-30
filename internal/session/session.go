@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/model"
 )
 
@@ -37,8 +38,12 @@ type Session struct {
 	// Branch is the local branch; PushBranch the remote branch it is pushed to (the PR branch on follow-ups).
 	Branch     string `json:"branch"`
 	PushBranch string `json:"pushBranch"`
-	// RemoteSHA is PushBranch's commit on origin at hand-off, "" for a new branch; the push lease.
+	// RemoteSHA is PushBranch's commit on origin at hand-off ("" for a new branch) or after the last submit that
+	// pushed; the push lease.
 	RemoteSHA string `json:"remoteSha,omitempty"`
+	// PushingSHA is the commit a submit set out to push, saved before the push and cleared once RemoteSHA records it.
+	// While set, that push may or may not have landed.
+	PushingSHA string `json:"pushingSha,omitempty"`
 	// StartSHA is HEAD at hand-off; commits past it are published even without a commit message.
 	StartSHA string                   `json:"startSha"`
 	Task     *model.Task              `json:"task,omitempty"`
@@ -53,10 +58,24 @@ type Session struct {
 	// InUserSession means the window was opened in the user's own tmux session, so closing it never ends the
 	// session; a window in the dedicated vteam session (vteam ran outside tmux) is left for the user to close.
 	InUserSession bool `json:"inUserSession,omitempty"`
+	// CreatedTasks are the findings already turned into tasks, saved one by one so a resubmit does not create them again.
+	CreatedTasks []CreatedTask `json:"createdTasks,omitempty"`
 	// Outcome, MemoryUpdate, and MemoryFacts are set by submit for the detached finalize step.
 	Outcome      *model.RunOutcome `json:"outcome,omitempty"`
 	MemoryUpdate string            `json:"memoryUpdate,omitempty"`
 	MemoryFacts  []string          `json:"memoryFacts,omitempty"`
+	// HookDone and MemoryDone are the finalize steps that finished, which a retried finalize skips.
+	HookDone   bool `json:"hookDone,omitempty"`
+	MemoryDone bool `json:"memoryDone,omitempty"`
+}
+
+// CreatedTask is a task created from a finding, with what is needed to recognize that finding in another output.
+type CreatedTask struct {
+	Ref   string   `json:"ref"`
+	Title string   `json:"title"`
+	Files []string `json:"files,omitempty"`
+	// NotInInbox means aven added the task but the edit that keeps it in inbox failed.
+	NotInInbox bool `json:"notInInbox,omitempty"`
 }
 
 // Root takes the project state directory (statedir.Project.Dir); so do the other functions here.
@@ -74,6 +93,15 @@ func PromptPath(state, runID string) string { return filepath.Join(Dir(state, ru
 
 func WorkmuxConfigPath(state, runID string) string {
 	return filepath.Join(Dir(state, runID), "workmux.yaml")
+}
+
+// FinalizeLock is the lock resource a finalize holds while it runs.
+func FinalizeLock(state, runID string) string { return filepath.Join(Dir(state, runID), "finalize") }
+
+// Finalizing reports whether a live process is finalizing the session.
+func Finalizing(state, runID string) bool {
+	_, live := lock.ReadLive(lock.Dir(FinalizeLock(state, runID)))
+	return live
 }
 
 func EnsureDir(state, runID string) error {
