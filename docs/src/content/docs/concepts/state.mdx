@@ -14,6 +14,8 @@ vteam writes nothing into your repository at runtime, so there is nothing to git
     └── schedules.json         enabled crons
 ```
 
+Logs and run states are [deleted after a while](/guides/logs/#how-long-logs-are-kept).
+
 ## Projects
 
 A project is identified by its `tasks.project`, and registers itself the first time a vteam command runs in it. Two repositories cannot use the same `tasks.project`: vteam refuses the second one. Git worktrees of one repository count as the same repository and share its state. If you move a repository, its state follows it on the next command. If you rename `tasks.project`, its state directory is renamed too.

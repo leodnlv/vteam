@@ -25,6 +25,7 @@ import (
 	"github.com/leodnlv/vteam/internal/output"
 	"github.com/leodnlv/vteam/internal/platform"
 	"github.com/leodnlv/vteam/internal/prompt"
+	"github.com/leodnlv/vteam/internal/retention"
 	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/slugify"
@@ -1172,6 +1173,7 @@ func (r *runner) releaseTask() {
 func (r *runner) finish(stopped bool) {
 	r.ctx = context.WithoutCancel(r.stopCtx)
 	if r.handedOff {
+		r.prune()
 		r.Log.HandedOff(r.agent.Name)
 		return
 	}
@@ -1209,6 +1211,7 @@ func (r *runner) finish(stopped bool) {
 			r.Log.Step("worktree removed")
 		}
 	}
+	r.prune()
 	if stopped {
 		r.Log.Stopped(r.agent.Name)
 		return
@@ -1219,6 +1222,12 @@ func (r *runner) finish(stopped bool) {
 			failure = r.outcome.Error
 		}
 		r.Log.Finished(r.agent.Name, failure)
+	}
+}
+
+func (r *runner) prune() {
+	if r.locked {
+		retention.PruneAndLog(r.State, r.agent.Name, r.Now(), r.Log)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/platform"
+	"github.com/leodnlv/vteam/internal/retention"
 	"github.com/leodnlv/vteam/internal/run"
 	"github.com/leodnlv/vteam/internal/runlog"
 	"github.com/leodnlv/vteam/internal/runstate"
@@ -412,7 +413,7 @@ func statusCmd() *cobra.Command {
 func cleanCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "clean",
-		Short: "Remove worktrees, break stale locks, and return orphaned active tasks to todo",
+		Short: "Remove worktrees, break stale locks, return orphaned active tasks to todo, and delete old run states and logs",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dir, err := cwd()
@@ -486,6 +487,7 @@ func ensureMerge(ctx context.Context, dir string) error {
 			return err
 		}
 		defer l.Release()
+		defer func() { retention.PruneAndLog(p.Dir(), ensuremerge.Name, time.Now(), logger) }()
 		logger.Step("lock acquired")
 		res, err := ensuremerge.Sweep(ctx, ensuremerge.Deps{Cwd: dir, State: p.Dir(), Config: cfg, Log: logger, Tasks: tasks.NewAven(cfg.Tasks), Platform: platform.New(cfg.Platform, dir), Workmux: workmux.New(),
 			Finalize: func(s session.Session) error {

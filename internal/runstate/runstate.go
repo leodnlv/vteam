@@ -160,6 +160,20 @@ func agentOf(file string) string {
 	return parts[2]
 }
 
+const stampLayout = "20060102-150405"
+
+// ParseFilename returns the agent and the start time, to the second, in the name of a run state file; ok is false for
+// any other file.
+func ParseFilename(name string) (agent string, started time.Time, ok bool) {
+	agent = agentOf(name)
+	stamp, _ := strings.CutSuffix(name, "-"+agent+".json")
+	if agent == "" || len(stamp) != len(stampLayout) {
+		return "", time.Time{}, false
+	}
+	started, err := time.ParseInLocation(stampLayout, stamp, time.Local)
+	return agent, started, err == nil
+}
+
 func read(path string) (model.RunState, bool) {
 	var state model.RunState
 	data, err := os.ReadFile(path)
@@ -170,7 +184,15 @@ func read(path string) (model.RunState, bool) {
 }
 
 // List reads every run state under RunsDir, skipping files that do not parse.
-func List(dir string) []model.RunState {
+func List(dir string) []model.RunState { return ListSince(dir, time.Time{}) }
+
+// nameMargin covers how far the local time in a file name can be off when read back: the machine may have been in any
+// time zone, and those span 26 hours, or at either side of a daylight saving change.
+const nameMargin = 27 * time.Hour
+
+// ListSince is List without the files whose name shows that the run started before since. It leaves nameMargin of
+// room, so callers still have to check StartedAt.
+func ListSince(dir string, since time.Time) []model.RunState {
 	entries, err := os.ReadDir(RunsDir(dir))
 	if err != nil {
 		return nil
@@ -178,6 +200,9 @@ func List(dir string) []model.RunState {
 	var states []model.RunState
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		if _, started, ok := ParseFilename(e.Name()); ok && started.Before(since.Add(-nameMargin)) {
 			continue
 		}
 		if state, ok := read(filepath.Join(RunsDir(dir), e.Name())); ok {

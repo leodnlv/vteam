@@ -293,3 +293,36 @@ func TestMouseWheelScrollsTheLogAndFollowsAtTheBottom(t *testing.T) {
 		t.Fatal("wheel back to the bottom should resume following")
 	}
 }
+
+func TestOlderLogStaysOnScreenWhenLogsArePruned(t *testing.T) {
+	var logs []string
+	dir := t.TempDir()
+	for i := range 5 {
+		path := filepath.Join(dir, fmt.Sprintf("2026-11-0%dT15-00-00-000Z.log", i+1))
+		writeFile(t, path, fmt.Sprintf("content %d", i))
+		logs = append(logs, path)
+	}
+	s := newAgentsState().reload([]Agent{{Name: "a", Logs: logs}}).stepRun(-1).stepRun(-1)
+	for _, tc := range []struct {
+		name  string
+		list  []Agent
+		path  string
+		index int
+	}{
+		{"older logs pruned", []Agent{{Name: "a", Logs: logs[2:]}}, logs[2], 0},
+		{"the log itself pruned", []Agent{{Name: "a", Logs: logs[3:]}}, logs[3], 0},
+		{"only the newest left", []Agent{{Name: "a", Logs: logs[4:]}}, logs[4], -1},
+		{"all logs gone", []Agent{{Name: "a"}}, "", -1},
+		{"another agent takes its place", []Agent{{Name: "b", Logs: logs}}, logs[4], -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := s.reload(tc.list)
+			if got.logPath() != tc.path || got.runIndex != tc.index {
+				t.Errorf("shows %q (index %d), want %q (index %d)", got.logPath(), got.runIndex, tc.path, tc.index)
+			}
+			if tc.path != "" && len(got.log.lines) != 1 {
+				t.Errorf("lines = %q", got.log.lines)
+			}
+		})
+	}
+}
