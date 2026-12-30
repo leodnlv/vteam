@@ -89,6 +89,34 @@ func TestFindLive(t *testing.T) {
 	}
 }
 
+func TestFindLiveIgnoresARunThatFinishedBeforeTheLock(t *testing.T) {
+	now := time.Now()
+	for _, status := range []model.RunStatus{model.RunCompleted, model.RunFailed, model.RunStopped} {
+		for name, tc := range map[string]struct {
+			completedAt time.Time
+			want        []string
+		}{
+			"an earlier run":                  {now.Add(-time.Minute), nil},
+			"the lock's own run, cleaning up": {now.Add(time.Second), []string{"/wt/a"}},
+		} {
+			t.Run(string(status)+", "+name, func(t *testing.T) {
+				cwd := t.TempDir()
+				writeLock(t, cwd, "coder", lock.Info{PID: os.Getpid(), Timestamp: now.UnixMilli(), Agent: "coder"})
+				write(t, cwd, model.RunState{RunID: "20260101-100000-coder", Agent: "coder", Status: status, WorktreePath: "/wt/a",
+					StartedAt: model.ISOTime(now.Add(-time.Hour)), CompletedAt: model.ISOTime(tc.completedAt)})
+
+				runs := FindLive(cwd)
+				if len(runs) != 1 {
+					t.Fatalf("runs = %+v, want the live lock", runs)
+				}
+				if diff := cmp.Diff(tc.want, LiveWorktreePaths(runs)); diff != "" {
+					t.Error(diff)
+				}
+			})
+		}
+	}
+}
+
 func TestWriteLeavesNoTempFile(t *testing.T) {
 	cwd := t.TempDir()
 	write(t, cwd, model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z"})
