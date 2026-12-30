@@ -263,6 +263,34 @@ func TestInteractiveSubmit(t *testing.T) {
 		}
 	})
 
+	t.Run("a resubmit after a failed task update finds the PR the first submit opened", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.git.realSHA = true
+		seedTask(h, model.Task{})
+		s := h.mustHandOff()
+		writeFile(t, filepath.Join(s.WorktreePath, "thing.ts"), "fixed")
+		doc := jsonText(obj{"status": "completed", "summary": "s", "commitMessage": obj{"subject": "vteam: x", "body": ""}})
+		h.tasks.FailUpdate = func(string, tasks.Update) error { return errors.New("aven is busy") }
+		if _, err := h.submit(s, doc); err == nil {
+			t.Fatal("submit succeeded")
+		}
+
+		h.tasks.FailUpdate = nil
+		const url = "https://github.com/org/repo/pull/99"
+		h.platform.createErr = errors.New("a pull request already exists")
+		h.platform.openPRs = []model.OpenPR{{ReviewablePR: model.ReviewablePR{Number: 99, Branch: s.PushBranch, URL: url}}}
+		s, err := h.submit(s, doc)
+		if err != nil {
+			t.Fatalf("resubmit: %v", err)
+		}
+		if last := h.lastUpdate(); !inReview(last) || last.Metadata["pr-url"] != url {
+			t.Errorf("last = %+v", last)
+		}
+		if s.Outcome.PRURL != url {
+			t.Errorf("outcome = %+v", s.Outcome)
+		}
+	})
+
 	t.Run("returns the task to todo with a retry when nothing changed", func(t *testing.T) {
 		h := setup(t, project{agent: worktreeTaskAgent})
 		seedTask(h, model.Task{})

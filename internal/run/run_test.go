@@ -19,6 +19,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/leodnlv/vteam/internal/claude"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/execx"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
@@ -1115,6 +1116,102 @@ func TestThreadReplies(t *testing.T) {
 			t.Errorf("resolved %v last %+v", h.platform.resolved, h.lastUpdate())
 		}
 		requireContains(t, h.tasks.Notes()[0].Text, "Replied to 0 of 2 review threads.")
+	})
+}
+
+func TestPRCreationFailsForATask(t *testing.T) {
+	const branch = "vteam/test-agent-run"
+	runTask := func(t *testing.T, h *harness) {
+		seedTask(h, model.Task{RetryCount: 1})
+		agentEditing(h, nil, true)
+		h.mustRun()
+	}
+
+	t.Run("moves the task to backlog with a note naming the pushed branch", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = execx.Failure(execx.Cmd{Name: "gh", Args: []string{"pr", "create", "--body", "the whole body"}}, "HTTP 502")
+		runTask(t, h)
+		want := tasks.Update{Status: model.StatusBacklog, Metadata: map[string]string{"branch": branch}, RemoveMetadata: tasks.ClaimKeys}
+		if diff := cmp.Diff(want, h.lastUpdate()); diff != "" {
+			t.Error(diff)
+		}
+		if len(h.git.pushes) != 1 || len(h.tasks.Notes()) != 1 {
+			t.Fatalf("pushes %+v notes %+v", h.git.pushes, h.tasks.Notes())
+		}
+		note := h.tasks.Notes()[0].Text
+		requireContains(t, note, "test-agent: completed", "`"+branch+"`", "HTTP 502")
+		requireNotContains(t, note, "the whole body")
+		if tasks.HasPRParagraph(note) {
+			t.Errorf("note claims a PR:\n%s", note)
+		}
+		if !tasks.HasPRFailedParagraph(note, branch) {
+			t.Errorf("status cannot date the task's PR from the note:\n%s", note)
+		}
+		if sent := h.notifier.Sent(); len(sent) != 0 {
+			t.Errorf("sent = %v", sent)
+		}
+		requireNotContains(t, h.out.String(), "task VTM-ABCD done")
+		if !tasks.PRCreationFailed(h.tasks.Task("VTM-ABCD")) {
+			t.Errorf("status will not list the task: %+v", h.tasks.Task("VTM-ABCD"))
+		}
+	})
+
+	t.Run("drops completed left from an earlier run, so status lists the task", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = errors.New("gh failed")
+		h.tasks.Add(model.Task{Ref: "VTM-OLD1", Title: "Start over", Status: "todo", Severity: "high",
+			Metadata: map[string]string{"completed": "2026-01-01T00:00:00Z", "branch": "vteam/old"}})
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if got := h.tasks.Task("VTM-OLD1"); !tasks.PRCreationFailed(got) || got.Metadata["branch"] != branch {
+			t.Errorf("task = %+v", got)
+		}
+	})
+
+	t.Run("a task parked for its closed PR is not one whose PR creation failed", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		seedDoneTaskReopened(h)
+		mockPR(h, "closed", "mergeable")
+		h.mustRun()
+		for _, task := range h.tasks.Updates() {
+			if got := h.tasks.Task(task.Ref); got.Status != model.StatusBacklog || tasks.PRCreationFailed(got) {
+				t.Errorf("task = %+v", got)
+			}
+		}
+	})
+
+	t.Run("uses the branch's open PR when there is one", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = errors.New("already exists")
+		h.platform.openPRs = []model.OpenPR{
+			{ReviewablePR: model.ReviewablePR{Number: 1, Branch: "other", URL: "https://github.com/org/repo/pull/1"}},
+			{ReviewablePR: model.ReviewablePR{Number: 2, Branch: branch, URL: "https://github.com/org/repo/pull/2"}, Fork: true},
+			{ReviewablePR: model.ReviewablePR{Number: 3, Branch: branch, URL: "https://github.com/org/repo/pull/3"}},
+		}
+		runTask(t, h)
+		if last := h.lastUpdate(); !inReview(last) || last.Metadata["pr-url"] != "https://github.com/org/repo/pull/3" {
+			t.Errorf("last = %+v", last)
+		}
+	})
+
+	t.Run("moves the task to backlog when open PRs cannot be listed either", func(t *testing.T) {
+		h := setup(t, project{agent: worktreeTaskAgent})
+		h.platform.createErr = errors.New("gh failed")
+		h.platform.openPRsErr = errors.New("gh is down")
+		runTask(t, h)
+		if last := h.lastUpdate(); last.Status != model.StatusBacklog {
+			t.Errorf("last = %+v", last)
+		}
+		requireContains(t, h.tasks.Notes()[0].Text, branch, "gh failed")
+		requireContains(t, h.out.String(), "gh is down")
+	})
+
+	t.Run("still marks the task done when the agent opens no PRs", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		runTask(t, h)
+		if last := h.lastUpdate(); last.Status != model.StatusDone || last.Metadata["branch"] != branch || len(h.platform.created) != 0 {
+			t.Errorf("last = %+v created = %+v", last, h.platform.created)
+		}
 	})
 }
 
