@@ -7,7 +7,7 @@ description: Remove unused worktrees, break stale locks, and release orphaned ta
 vteam clean
 ```
 
-- Removes the git worktrees in the project's [state directory](/concepts/state/) (and in the `.vteam-worktrees/` directory older versions used, if it is still there) that no running agent is using. A worktree belongs to a running agent when that agent's lock is held by a live process and its current run state points at it.
+- Removes the git worktrees in the project's [state directory](/concepts/state/) (and in the `.vteam-worktrees/` directory older versions used, if it is still there) that no running agent is using. A worktree belongs to a running agent when that agent's lock is held by a live process and its current run state points at it. This includes leftover checkouts of PR branches from follow-ups and reviews. Worktrees of [interactive sessions](/guides/interactive-mode/) that were not submitted are kept.
 - Breaks stale locks (held by a dead process, or missing their info file and older than 30 minutes).
 - Returns orphaned tasks to `todo`: tasks that are `active` with a claim from this machine whose process is no longer running. Tasks claimed on another machine and `active` tasks without a vteam claim are listed but left alone.
 

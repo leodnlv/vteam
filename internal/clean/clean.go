@@ -22,8 +22,8 @@ type Deps struct {
 	// State is the project state directory (statedir.Project.Dir).
 	State string
 	Out   io.Writer
-	// Cleanup removes worktrees under worktreeDir that no path in inUse refers to, and returns them.
-	Cleanup func(ctx context.Context, repoRoot, worktreeDir string, inUse []string) ([]string, error)
+	// Cleanup removes worktrees under worktreeDir that no path inUse returns refers to, and returns them.
+	Cleanup func(ctx context.Context, repoRoot, worktreeDir string, inUse func() []string) ([]string, error)
 	// Tasks returns the task manager, or an error when the config cannot be loaded.
 	Tasks   func() (tasks.Manager, error)
 	IsAlive func(pid int) bool
@@ -36,7 +36,7 @@ func Run(ctx context.Context, d Deps) {
 
 	inUse := runstate.LiveWorktreePaths(runstate.FindLive(d.State))
 	sessions := session.WorktreePaths(d.State)
-	if cleaned, err := cleanup(ctx, d, append(inUse, sessions...)); err != nil {
+	if cleaned, err := cleanup(ctx, d); err != nil {
 		p("No worktrees to clean (or not a git repo).")
 	} else {
 		if len(inUse) > 0 {
@@ -60,7 +60,10 @@ func Run(ctx context.Context, d Deps) {
 	p("\nDone.")
 }
 
-func cleanup(ctx context.Context, d Deps, inUse []string) ([]string, error) {
+func cleanup(ctx context.Context, d Deps) ([]string, error) {
+	inUse := func() []string {
+		return append(runstate.LiveWorktreePaths(runstate.FindLive(d.State)), session.WorktreePaths(d.State)...)
+	}
 	var cleaned []string
 	for _, dir := range statedir.WorktreeDirs(d.State, d.Cwd) {
 		removed, err := d.Cleanup(ctx, d.Cwd, dir, inUse)

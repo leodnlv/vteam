@@ -84,6 +84,9 @@ type fakeWorktrees struct {
 	conflict []string
 	newSHA   string
 	onPush   func()
+	// onAdd runs while the worktree at the given path is being created; an error fails the creation.
+	onAdd    func(path string) error
+	onMerge  func()
 	branches []string
 	deleted  []string
 	pushErr  error
@@ -113,14 +116,27 @@ func (f *fakeWorktrees) scratchRepo(branch string) string {
 	return path
 }
 
-func (f *fakeWorktrees) CreateWorktree(_ context.Context, _, slug, _, _ string) (git.Session, error) {
+func (f *fakeWorktrees) adding(path string) error {
+	if f.onAdd == nil {
+		return nil
+	}
+	return f.onAdd(path)
+}
+
+func (f *fakeWorktrees) CreateWorktree(_ context.Context, _, slug, _, dir string) (git.Session, error) {
 	f.created = append(f.created, slug)
+	if err := f.adding(git.WorktreePath(dir, git.TaskBranch(slug))); err != nil {
+		return git.Session{}, err
+	}
 	branch := "vteam/test-agent-run"
 	return git.Session{Path: f.scratchRepo(branch), Branch: branch, RemoteSHA: f.newSHA}, nil
 }
 
 func (f *fakeWorktrees) CheckoutWorktree(_ context.Context, root, branch, dir string) (git.Session, error) {
 	f.checked = append(f.checked, root+"|"+branch+"|"+dir)
+	if err := f.adding(git.WorktreePath(dir, branch)); err != nil {
+		return git.Session{}, err
+	}
 	return git.Session{Path: f.scratchRepo(branch), Branch: branch, RemoteSHA: "pr-head-sha"}, nil
 }
 
@@ -133,6 +149,9 @@ func (f *fakeWorktrees) RemoveWorktree(ctx context.Context, _, path string) {
 
 func (f *fakeWorktrees) MergeBaseBranch(_ context.Context, wt, base string) ([]string, error) {
 	f.merges = append(f.merges, wt+"|"+base)
+	if f.onMerge != nil {
+		f.onMerge()
+	}
 	return f.conflict, nil
 }
 

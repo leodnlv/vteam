@@ -446,9 +446,115 @@ func TestCleanupOrphaned(t *testing.T) {
 	if len(orphaned) != 1 || !strings.HasSuffix(orphaned[0], "vteam/idle") {
 		t.Fatalf("orphaned = %v", orphaned)
 	}
-	cleaned := must(g.CleanupOrphaned(ctx, repo, filepath.Join(repo, wtDir), []string{busy}))(t)
+	cleaned := must(g.CleanupOrphaned(ctx, repo, filepath.Join(repo, wtDir), func() []string { return []string{busy} }))(t)
 	if len(cleaned) != 1 || gittest.Exists(idle) || !gittest.Exists(busy) || !gittest.Exists(outside) {
 		t.Errorf("cleaned = %v", cleaned)
+	}
+}
+
+func registered(t *testing.T, repo, path string) bool {
+	t.Helper()
+	return strings.Contains(gittest.Run(t, repo, "worktree", "list", "--porcelain"), "worktree "+canonicalPath(path)+"\n")
+}
+
+func TestCleanupOrphanedRemovesDetachedWorktrees(t *testing.T) {
+	g := newParallelGit(t)
+	local, _ := gittest.InitWithOrigin(t)
+	dir := filepath.Join(t.TempDir(), "worktrees")
+	leftover := must(g.CheckoutWorktree(ctx, local, "feature-branch", filepath.Join(dir, "review-old")))(t)
+	busy := must(g.CheckoutWorktree(ctx, local, "feature-branch", filepath.Join(dir, "review-live")))(t)
+	outside := filepath.Join(t.TempDir(), "outside")
+	sibling := dir + "-mine"
+	for _, path := range []string{outside, sibling} {
+		gittest.Run(t, local, "worktree", "add", "-q", "--detach", path)
+	}
+
+	want := []string{canonicalPath(leftover.Path)}
+	if diff := cmp.Diff(want, must(g.FindOrphaned(ctx, local, dir, []string{busy.Path}))(t)); diff != "" {
+		t.Fatal(diff)
+	}
+	if diff := cmp.Diff(want, must(g.CleanupOrphaned(ctx, local, dir, func() []string { return []string{busy.Path} }))(t)); diff != "" {
+		t.Fatal(diff)
+	}
+	if gittest.Exists(leftover.Path) || registered(t, local, leftover.Path) {
+		t.Error("leftover worktree still there")
+	}
+	for _, path := range []string{busy.Path, outside, sibling} {
+		if !gittest.Exists(path) || !registered(t, local, path) {
+			t.Errorf("%s was removed", path)
+		}
+	}
+}
+
+func TestCleanupOrphanedKeepsAWorktreeTakenIntoUseMeanwhile(t *testing.T) {
+	g := newParallelGit(t)
+	repo := gittest.Init(t)
+	dir := filepath.Join(t.TempDir(), "worktrees")
+	paths := []string{filepath.Join(dir, "a"), filepath.Join(dir, "b")}
+	for _, path := range paths {
+		gittest.Run(t, repo, "worktree", "add", "-q", "--detach", path)
+	}
+	var inUse []string
+	cleaned := must(g.CleanupOrphaned(ctx, repo, dir, func() []string {
+		now := inUse
+		inUse = paths
+		return now
+	}))(t)
+	if len(cleaned) != 1 {
+		t.Fatalf("cleaned = %v, want one", cleaned)
+	}
+	kept := 0
+	for _, path := range paths {
+		if gittest.Exists(path) {
+			kept++
+		}
+	}
+	if kept != 1 {
+		t.Errorf("%d worktrees left, want the one taken into use", kept)
+	}
+}
+
+func TestFindOrphanedKeepsWorktreesNestedWithOneInUse(t *testing.T) {
+	g := newParallelGit(t)
+	repo := gittest.Init(t)
+	dir := filepath.Join(t.TempDir(), "worktrees")
+	outer := filepath.Join(dir, "feature")
+	inner := filepath.Join(outer, "part")
+	gittest.Run(t, repo, "worktree", "add", "-q", "--detach", outer)
+	gittest.Run(t, repo, "worktree", "add", "-q", "--detach", inner)
+	for _, inUse := range []string{outer, inner} {
+		if got := must(g.FindOrphaned(ctx, repo, dir, []string{inUse}))(t); len(got) != 0 {
+			t.Errorf("with %s in use, orphaned = %v", inUse, got)
+		}
+	}
+	if got := must(g.FindOrphaned(ctx, repo, dir, []string{""}))(t); len(got) != 2 {
+		t.Errorf("an empty path kept worktrees, orphaned = %v", got)
+	}
+}
+
+func TestFindOrphanedNeverListsTheMainCheckout(t *testing.T) {
+	g := newParallelGit(t)
+	repo := gittest.Init(t)
+	gittest.Run(t, repo, "checkout", "-q", "--detach")
+	if got := must(g.FindOrphaned(ctx, repo, filepath.Dir(repo), nil))(t); len(got) != 0 {
+		t.Errorf("orphaned = %v", got)
+	}
+}
+
+func TestFindOrphanedResolvesSymlinksOfAMissingPath(t *testing.T) {
+	g := newParallelGit(t)
+	repo := gittest.Init(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(link, "feature")
+	gittest.Run(t, repo, "worktree", "add", "-q", "--detach", path)
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(g.FindOrphaned(ctx, repo, link, []string{path}))(t); len(got) != 0 {
+		t.Errorf("orphaned = %v", got)
 	}
 }
 

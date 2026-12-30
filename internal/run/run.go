@@ -495,24 +495,29 @@ func (r *runner) parkTaskWithClosedPR(pr model.PullRequestInfo) error {
 func (r *runner) prepareWorktree() error {
 	var session git.Session
 	var err error
+	dir := statedir.WorktreesDir(r.State)
 	switch {
 	case r.review != nil:
 		r.Log.Step("checking out PR branch " + r.review.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.review.PR.Branch, statedir.WorktreesDir(r.State))
+		r.markWorktreeInUse(dir, r.review.PR.Branch)
+		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.review.PR.Branch, dir)
 	case r.followUp != nil:
 		r.Log.Step("checking out PR branch " + r.followUp.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.followUp.PR.Branch, statedir.WorktreesDir(r.State))
+		r.markWorktreeInUse(dir, r.followUp.PR.Branch)
+		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.followUp.PR.Branch, dir)
 	case r.codeReview != nil:
 		// A directory of its own, because a coder follow-up may have this branch checked out at the shared path.
 		r.Log.Step("checking out PR branch " + r.codeReview.PR.Branch)
-		r.reviewDir = filepath.Join(statedir.WorktreesDir(r.State), "review-"+r.runID)
+		r.reviewDir = filepath.Join(dir, "review-"+r.runID)
+		r.markWorktreeInUse(r.reviewDir, r.codeReview.PR.Branch)
 		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.codeReview.PR.Branch, r.reviewDir)
 	default:
 		slug := r.agent.Name + "-" + r.runID
 		if r.task != nil {
 			slug = r.task.Title + "-" + r.runID
 		}
-		session, err = r.Git.CreateWorktree(r.ctx, r.Cwd, slug, r.Config.BaseBranch, statedir.WorktreesDir(r.State))
+		r.markWorktreeInUse(dir, git.TaskBranch(slug))
+		session, err = r.Git.CreateWorktree(r.ctx, r.Cwd, slug, r.Config.BaseBranch, dir)
 	}
 	if err != nil {
 		return err
@@ -523,6 +528,12 @@ func (r *runner) prepareWorktree() error {
 	}
 	r.worktreeReady()
 	return nil
+}
+
+// markWorktreeInUse records the worktree's path before it exists, so `vteam clean` leaves it alone while it is created.
+func (r *runner) markWorktreeInUse(worktreeDir, branch string) {
+	r.state.WorktreePath = git.WorktreePath(worktreeDir, branch)
+	r.writeState()
 }
 
 func (r *runner) worktreeReady() {

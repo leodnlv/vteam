@@ -23,6 +23,7 @@ import (
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/prompt"
+	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/statedir"
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
@@ -1247,6 +1248,62 @@ func TestRunWritesState(t *testing.T) {
 	if state.Status != model.RunCompleted || !cmp.Equal([]string{"VTM-1"}, state.TasksCreated) || state.ClaudeOutput == nil || state.CompletedAt == "" {
 		t.Errorf("state = %+v", state)
 	}
+}
+
+func TestRunMarksItsWorktreeInUseBeforeCreatingIt(t *testing.T) {
+	liveWorktrees := func(h *harness) []string { return runstate.LiveWorktreePaths(runstate.FindLive(h.state)) }
+
+	t.Run("a new task branch", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		seedTask(h, model.Task{})
+		var created string
+		var inUse []string
+		h.git.onAdd = func(path string) error {
+			created, inUse = path, liveWorktrees(h)
+			return nil
+		}
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, inUse); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("a PR follow-up, also while its base is merged", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		seedDoneTaskReopened(h)
+		mockPR(h, "open", "conflicting")
+		var created string
+		var duringAdd, duringMerge []string
+		h.git.onAdd = func(path string) error {
+			created, duringAdd = path, liveWorktrees(h)
+			return nil
+		}
+		h.git.onMerge = func() { duringMerge = liveWorktrees(h) }
+		agentEditing(h, nil, true)
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, duringAdd); diff != "" {
+			t.Error(diff)
+		}
+		if diff := cmp.Diff([]string{created}, duringMerge); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("a review", func(t *testing.T) {
+		h := setupReview(t, nil)
+		var created string
+		var inUse []string
+		h.git.onAdd = func(path string) error {
+			created, inUse = path, liveWorktrees(h)
+			return nil
+		}
+		h.claude.thenText(reviewOutput("completed"))
+		h.mustRun()
+		if diff := cmp.Diff([]string{created}, inUse); diff != "" {
+			t.Error(diff)
+		}
+	})
 }
 
 func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {

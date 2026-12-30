@@ -353,7 +353,7 @@ Common `allowedTools` presets:
 ## Troubleshooting
 
 - **Stuck lock**: If the holding process is dead, the next run or `vteam clean` breaks it. If it is alive, the run is still going — kill it first.
-- **Orphaned worktree**: `vteam status` lists worktrees no running agent uses. Run `vteam clean` to remove them; it keeps worktrees a running agent is using.
+- **Orphaned worktree**: `vteam status` lists worktrees no running agent uses. Run `vteam clean` to remove them; it keeps worktrees a running agent or an unsubmitted interactive session is using. Leftover PR checkouts (follow-ups and reviews) are included.
 - **Agent produced no changes**: Check the task's `retry-count` metadata (`aven show <ref>`). After `maxRetries` failures, the task is skipped.
 - **PR creation failed**: Verify `gh` or `glab` is installed and authenticated. The branch is still pushed — create the PR manually.
 - **No eligible tasks**: Run the improver first, then move its findings from `inbox` to `todo` (`aven edit <ref> --status todo`), or add the `vteam` label to existing aven tasks in the project. Tasks blocked by dependencies or deferred are not ready.
