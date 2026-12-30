@@ -18,14 +18,15 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 | [ ] | [A3](#a3-a-failed-pr-creation-marks-the-task-done) A failed PR creation marks the task done | Bug | |
 | [ ] | [A4](#a4-interactive-sessions-can-get-stuck-or-file-duplicates) Interactive sessions can get stuck or file duplicates | Bug | |
 | [ ] | [A5](#a5-failed-and-stopped-runs-lose-their-context) Failed and stopped runs lose their context | Bug | |
+| [ ] | [A6](#a6-a-resubmit-with-a-new-commit-is-rejected-after-a-successful-push) A resubmit with a new commit is rejected after a successful push | Bug | A4 |
 | [ ] | [B1](#b1-recovery-is-scattered-over-four-places) Recovery is scattered over four places | Data flow | A1, A2, A4 |
 | [ ] | [B2](#b2-stuck-tasks-are-classified-three-times) Stuck tasks are classified three times | Data flow | |
-| [ ] | [B3](#b3-the-runner-struct-mixes-every-mode) The runner struct mixes every mode | Data flow | A2 to A5, C1 |
+| [ ] | [B3](#b3-the-runner-struct-mixes-every-mode) The runner struct mixes every mode | Data flow | A2 to A6, C1 |
 | [ ] | [B4](#b4-the-output-contract-is-written-by-hand-in-several-places) The output contract is written by hand in several places | Data flow | |
 | [ ] | [B5](#b5-the-overview-mixes-data-with-rendered-text) The Overview mixes data with rendered text | Data flow | |
 | [ ] | [B6](#b6-loading-tasks-costs-one-process-per-task) Loading tasks costs one process per task | Data flow | |
 | [ ] | [B7](#b7-platform-detection-is-repetitive) Platform detection is repetitive | Data flow | C1 |
-| [ ] | [C1](#c1-retire-input-pr) Retire `input: "pr"` | Unused | Decision needed |
+| [ ] | [C1](#c1-retire-input-pr) Retire `input: "pr"` | Unused | A1 to A6 |
 | [ ] | [C2](#c2-delete-code-only-tests-use) Delete code only tests use | Unused | |
 | [ ] | [D1](#d1-drop-support-for-in-repo-state) Drop support for in-repo state | Legacy | |
 | [ ] | [D2](#d2-share-one-atomic-write-helper) Share one atomic-write helper | Legacy | |
@@ -36,7 +37,7 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 
 ## Suggested order
 
-1. **Safety net:** E3, A1 to A5, E1.
+1. **Safety net:** E3, A1 to A6, E1.
 2. **Shrink the code:** C1, C2, D1, D2, E2.
 3. **Restructure:** B1 to B7, D3. B3 touches most of `internal/run`, so do not run it alongside other work there.
 
@@ -88,6 +89,15 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 - **Problem:** both functions replace the whole `RunState`, which drops `taskRef`, the worktree path, and the branch. The Overview's "picked" count skips runs without a `taskRef`, so it misses every failed or stopped run. In local state, 0 of 1,784 failed or stopped runs had one, although at least 12 of them failed after claiming a task.
 - **Fix:** update the status and error on the existing state.
 - **Done when:** tests show that a run failing or stopped after the claim keeps its `taskRef` and worktree path.
+
+### A6. A resubmit with a new commit is rejected after a successful push
+
+**Observed** with plain git, while fixing A3.
+
+- **Where:** `Submit` and `fromSession` in `internal/run/interactive.go`; `publish` in `internal/run/run.go`; `Push` in `internal/git/git.go`.
+- **Problem:** if `vteam submit` pushes and a later step fails, the session stays open, but its `RemoteSHA` still holds the branch's state from the hand-off. Submitting the same commit again works. With another commit on top, the push lease rejects it.
+- **Fix:** record what was pushed in `session.json` and lease the next push on that. Keep rejecting the push when someone else changed the branch.
+- **Done when:** a test resubmits with a new commit after a landed push, and another shows that someone else's commit still blocks it.
 
 ## B. Convoluted data flows
 
@@ -146,13 +156,13 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 
 ### C1. Retire `input: "pr"`
 
-**Decision needed from the maintainer before starting.**
+**Decided:** remove it. Start after the A items are merged, because it touches much of `internal/run`.
 
 - **Where:** `InputPR` and `prTriggerLabel` in `internal/config`; `FindReviewablePR` and `ReviewComments` in `internal/platform`; `PRReviewContext` in `internal/model`; its branches in `internal/run`, `internal/prompt`, `internal/session`, and `internal/status`.
 - **Problem:** no default template and none of the maintainer's projects use it. For PRs backed by a task, the merge ensurer and task follow-ups cover the same need. The docs suggest the same label for both (`vteam:changes-requested`), so running both would race for it. This mode also does not reject fork PRs, whose head branch is then looked up on origin by name.
 - **Trade-off:** removing it loses label-driven fixes on PRs without a task, and breaks the config of anyone who uses it.
-- **If removed:** delete the mode and its fields, keep a clear validation error, and update the docs, skills, and JSON Schema.
-- **If kept:** reject fork PRs, require `prTriggerLabel`, and refuse a label equal to `mergeEnsurer.label`.
+- **Fix:** delete the mode and its fields, keep a clear validation error, and update the docs, skills, and JSON Schema.
+- **Done when:** no code, doc, or skill offers the mode, and a config that still uses it fails to load with a message saying what to use instead.
 
 ### C2. Delete code only tests use
 
