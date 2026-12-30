@@ -82,6 +82,7 @@ type fakeWorktrees struct {
 	merges   []string
 	removed  []string
 	conflict []string
+	mergeErr error
 	newSHA   string
 	onPush   func()
 	branches []string
@@ -133,7 +134,7 @@ func (f *fakeWorktrees) RemoveWorktree(ctx context.Context, _, path string) {
 
 func (f *fakeWorktrees) MergeBaseBranch(_ context.Context, wt, base string) ([]string, error) {
 	f.merges = append(f.merges, wt+"|"+base)
-	return f.conflict, nil
+	return f.conflict, f.mergeErr
 }
 
 func (f *fakeWorktrees) Push(ctx context.Context, path, branch, remoteSHA string) error {

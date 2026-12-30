@@ -224,6 +224,7 @@ func Run(ctx context.Context, d Deps, agent *config.Agent, opts Options) error {
 	r := &runner{Deps: d, ctx: ctx, stopCtx: ctx, agent: agent, focus: opts.Focus, chosenTask: opts.Task, interactive: opts.Interactive, logPath: opts.LogPath}
 	r.runID = RunID(agent.Name, d.Now())
 	r.startedAt = model.ISOTime(d.Now())
+	r.state = model.RunState{RunID: r.runID, Agent: agent.Name, StartedAt: r.startedAt}
 	if err := os.MkdirAll(LocksDir(d.State), 0o755); err != nil {
 		return err
 	}
@@ -280,7 +281,18 @@ func (r *runner) branch() string {
 }
 
 func (r *runner) stop() {
-	r.state = model.RunState{RunID: r.runID, Agent: r.agent.Name, Status: model.RunStopped, StartedAt: r.startedAt, Error: "stopped"}
+	r.endState(model.RunStopped, model.ISOTime(r.Now()), "stopped")
+}
+
+// endState fills in the task and worktree itself, because a run can end after claiming or creating them but before recording them.
+func (r *runner) endState(status model.RunStatus, endedAt, reason string) {
+	r.state.Status, r.state.CompletedAt, r.state.Error = status, endedAt, reason
+	if r.task != nil {
+		r.state.TaskRef = r.task.Ref
+	}
+	if r.worktree != nil {
+		r.state.WorktreePath, r.state.BranchName = r.worktree.Path, r.worktree.Branch
+	}
 	r.writeState()
 }
 
@@ -290,8 +302,7 @@ func (r *runner) keepWorktree() bool {
 
 func (r *runner) fail(err error) {
 	failedAt := model.ISOTime(r.Now())
-	r.state = model.RunState{RunID: r.runID, Agent: r.agent.Name, Status: model.RunFailed, StartedAt: r.startedAt, Error: err.Error()}
-	r.writeState()
+	r.endState(model.RunFailed, failedAt, err.Error())
 	r.outcome = &model.RunOutcome{
 		Agent: r.agent.Name, Status: "failed", StartedAt: r.startedAt, CompletedAt: failedAt, Error: err.Error(),
 		Focus: r.focus, Task: r.taskRef(), Branch: r.branch(), ReviewedPR: r.reviewedPR(),
@@ -314,7 +325,7 @@ func (r *runner) execute() (*lock.Lock, error) {
 		return agentLock, err
 	}
 
-	r.state = model.RunState{RunID: r.runID, Agent: r.agent.Name, Status: model.RunStarted, StartedAt: r.startedAt}
+	r.state.Status = model.RunStarted
 	if r.task != nil {
 		r.state.TaskRef = r.task.Ref
 	}
