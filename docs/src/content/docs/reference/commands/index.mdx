@@ -15,7 +15,7 @@ vteam run <agent> --task <ref>          # input: task agents: claim this task in
 vteam run <agent> --interactive         # open the prompt in an interactive Claude session in a workmux window
 vteam status                            # running agents, scheduler state, next picks, tasks needing attention
 vteam status --all                      # every registered project in one view
-vteam clean                             # remove unused worktrees, break stale locks, release orphaned tasks
+vteam clean                             # remove unused worktrees, break stale locks, release orphaned tasks, delete old logs
 vteam ensure-merge                      # record merged PRs, cancel closed ones, reopen labelled or conflicting PR tasks
 vteam cron enable <agent> [expr]        # enable an agent's (or merge-ensurer's) cron
 vteam cron disable <agent>              # disable it

@@ -198,3 +198,16 @@ func TestFailing(t *testing.T) {
 		}
 	})
 }
+
+func TestParseFilename(t *testing.T) {
+	agent, started, ok := ParseFilename("20260421-084005-test-coder.json")
+	if want := time.Date(2026, 4, 21, 8, 40, 5, 0, time.Local); !ok || agent != "test-coder" || !started.Equal(want) {
+		t.Errorf("got %q, %v, %v", agent, started, ok)
+	}
+	for _, name := range []string{"", "coder.json", "20260421-coder.json", "20260421-084005-.json", "20260421-084005-coder.json.tmp",
+		"20261321-084005-coder.json", "20260421-84005-coder.json", "20260421-84005.5-coder.json", "old-run-coder.json"} {
+		if agent, _, ok := ParseFilename(name); ok {
+			t.Errorf("ParseFilename(%q) = %q", name, agent)
+		}
+	}
+}

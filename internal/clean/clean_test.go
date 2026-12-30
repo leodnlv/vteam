@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/runlog"
 	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/statedir"
@@ -169,5 +171,36 @@ func TestRunRemovesOnlyUnusedDetachedWorktrees(t *testing.T) {
 		if !gittest.Exists(filepath.Join(path, "file.txt")) {
 			t.Errorf("%s was removed", path)
 		}
+	}
+}
+
+func TestRunPrunesOldRunStatesAndLogs(t *testing.T) {
+	state := t.TempDir()
+	var logs []string
+	for i := range 22 {
+		started := time.Now().AddDate(0, 0, -40-i)
+		path := runlog.Path(state, "gone", started)
+		_ = os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		logs = append(logs, path)
+		if i < 21 {
+			if err := runstate.Write(state, model.RunState{RunID: started.Format("20060102-150405") + "-gone", Agent: "gone"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var out bytes.Buffer
+	Run(context.Background(), Deps{
+		Cwd: t.TempDir(), State: state, Out: &out, IsAlive: lock.IsProcessAlive,
+		Cleanup: func(context.Context, string, string, func() []string) ([]string, error) { return nil, nil },
+		Tasks:   func() (tasks.Manager, error) { return taskstest.New(), nil },
+	})
+	if want := "Removed 1 old run state(s) and 2 old log(s).\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("output is missing %q:\n%s", want, out.String())
+	}
+	if !gittest.Exists(logs[19]) || gittest.Exists(logs[20]) {
+		t.Error("clean should keep exactly the 20 newest logs of an agent that is gone")
 	}
 }

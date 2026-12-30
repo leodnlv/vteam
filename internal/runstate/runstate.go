@@ -164,6 +164,20 @@ func agentOf(file string) string {
 	return parts[2]
 }
 
+const stampLayout = "20060102-150405"
+
+// ParseFilename returns the agent and the start time, to the second, in the name of a run state file; ok is false for
+// any other file.
+func ParseFilename(name string) (agent string, started time.Time, ok bool) {
+	agent = agentOf(name)
+	stamp, _ := strings.CutSuffix(name, "-"+agent+".json")
+	if agent == "" || len(stamp) != len(stampLayout) {
+		return "", time.Time{}, false
+	}
+	started, err := time.ParseInLocation(stampLayout, stamp, time.Local)
+	return agent, started, err == nil
+}
+
 func read(path string) (model.RunState, bool) {
 	var state model.RunState
 	data, err := os.ReadFile(path)
