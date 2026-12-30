@@ -486,6 +486,54 @@ func TestCleanupOrphanedRemovesDetachedWorktrees(t *testing.T) {
 	}
 }
 
+func TestCleanupOrphanedRemovesEmptyParents(t *testing.T) {
+	g := newParallelGit(t)
+	repo := gittest.Init(t)
+	dir := filepath.Join(t.TempDir(), "worktrees")
+	add := func(name string) string {
+		path := filepath.Join(dir, name)
+		gittest.Run(t, repo, "worktree", "add", "-q", "--detach", path)
+		return path
+	}
+	add("review-old/team/feature")
+	add("shared/leftover")
+	busy := add("shared/busy")
+	add("notes/leftover")
+	note := filepath.Join(dir, "notes", "todo.txt")
+	gittest.WriteFile(t, filepath.Dir(note), "todo.txt", "mine")
+	clean := func(inUse ...string) {
+		t.Helper()
+		must(g.CleanupOrphaned(ctx, repo, dir, func() []string { return inUse }))(t)
+	}
+
+	clean(busy)
+	if gittest.Exists(filepath.Join(dir, "review-old")) {
+		t.Error("empty review directory left behind")
+	}
+	if !gittest.Exists(filepath.Join(busy, "file.txt")) || !registered(t, repo, busy) {
+		t.Error("the worktree in use was removed with its sibling")
+	}
+	if !gittest.Exists(note) {
+		t.Error("a parent holding a file was removed")
+	}
+
+	clean()
+	if gittest.Exists(filepath.Join(dir, "shared")) {
+		t.Error("parent left behind after its last worktree was removed")
+	}
+	if err := os.Remove(note); err != nil {
+		t.Fatal(err)
+	}
+	add("last/leftover")
+	if err := os.Remove(filepath.Join(dir, "notes")); err != nil {
+		t.Fatal(err)
+	}
+	clean()
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("worktree directory = %v, %v; want it kept and empty", entries, err)
+	}
+}
+
 func TestCleanupOrphanedKeepsAWorktreeTakenIntoUseMeanwhile(t *testing.T) {
 	g := newParallelGit(t)
 	repo := gittest.Init(t)

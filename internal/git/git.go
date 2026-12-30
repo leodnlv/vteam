@@ -258,7 +258,8 @@ func (g *Git) FindOrphaned(ctx context.Context, repoRoot, worktreeDir string, in
 	return orphaned, nil
 }
 
-// CleanupOrphaned removes the worktrees FindOrphaned lists and returns them. It calls inUse again before each removal,
+// CleanupOrphaned removes the worktrees FindOrphaned lists, with the parent directories that leaves empty, and returns
+// the worktrees. It calls inUse again before each removal,
 // because a run may start on the path of a leftover (PR branches reuse theirs) while earlier ones are removed.
 func (g *Git) CleanupOrphaned(ctx context.Context, repoRoot, worktreeDir string, inUse func() []string) ([]string, error) {
 	candidates, err := g.FindOrphaned(ctx, repoRoot, worktreeDir, nil)
@@ -270,10 +271,21 @@ func (g *Git) CleanupOrphaned(ctx context.Context, repoRoot, worktreeDir string,
 		if overlapsAny(p, inUse()) {
 			continue
 		}
+		real := canonicalPath(p)
 		g.RemoveWorktree(ctx, repoRoot, p)
+		removeEmptyParents(real, canonicalPath(worktreeDir))
 		removed = append(removed, p)
 	}
 	return removed, nil
+}
+
+// removeEmptyParents deletes the empty directories from path's parent up to, but not including, root.
+func removeEmptyParents(path, root string) {
+	for dir := filepath.Dir(path); dir != root && contains(root, dir); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil {
+			return
+		}
+	}
 }
 
 var transientPushError = regexp.MustCompile(`(?i)connection reset|broken pipe|remote end hung up|unexpected disconnect|early EOF|RPC failed|timed out|could not resolve host|connection closed by|kex_exchange_identification`)
