@@ -34,7 +34,7 @@ vteam submit                            # (inside an interactive session) submit
 vteam run                               # (no agent) list available agents
 vteam status --all                      # a Projects list (repo, in-flight task bar, tally), then every project in one set of sections, rows tagged by project, from any directory
 vteam projects                          # registered projects, their repositories and state directories; `prune` forgets ones whose repository is gone
-vteam status                            # running agents (pid, task, worktree), scheduler state + next fires, each task agent's next pick, PRs awaiting merge, tasks/worktrees needing attention
+vteam status                            # running agents (pid, task, worktree), scheduler state + next fires, each task agent's next pick, PRs awaiting merge, agents whose last 3 runs failed, tasks/worktrees needing attention
 vteam clean                             # remove worktrees no running agent uses, break stale locks, release orphaned active tasks
 vteam ensure-merge                      # mark tasks in review done when their PR merged, cancel closed ones, reopen ones whose PR is labelled or conflicting (hidden from --help, still works)
 vteam cron enable <agent> [expr]        # enable an agent's cron (or merge-ensurer's); expr defaults to the agent.json cron
@@ -359,5 +359,6 @@ Common `allowedTools` presets:
 - **PR creation failed**: Verify `gh` or `glab` is installed and authenticated. The branch is still pushed and the task is in `backlog` with a note naming it; `vteam status` lists it under Waiting on you. Create the PR manually, then run `aven edit <ref> --status active --metadata pr-url=<url>` so the merge ensurer tracks it. Moving the task to `todo` without a `pr-url` starts over on a new branch.
 - **No eligible tasks**: Run the improver first, then move its findings from `inbox` to `todo` (`aven edit <ref> --status todo`), or add the `vteam` label to existing aven tasks in the project. Tasks blocked by dependencies or deferred are not ready.
 - **Task stuck in `active`**: The vteam process was killed mid-run. Run `vteam clean` on the machine that claimed it, or reset with `aven edit <ref> --status todo`.
+- **Agent keeps failing**: `vteam status` lists agents whose last 3 runs all failed under Waiting on you, with the last error (including Claude's own message, e.g. `Not logged in · Please run /login`). The next run that succeeds or finds no work clears it; stopped runs, and runs that gave up waiting for another run of the same agent, do not count either way.
 - **`... starts with YAML frontmatter, which is no longer supported`**: Old-format agent. Move the frontmatter fields into `agent.json` (memory/hook fields into `memory` / `onFinish`) and leave only the prompt in the `.md` file.
 - **`aven CLI not found on PATH`**: Install aven and make sure `aven` is on PATH.

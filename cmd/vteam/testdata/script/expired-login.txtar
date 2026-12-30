@@ -1,0 +1,29 @@
+# An agent that keeps failing on an expired Claude login shows up in vteam status with Claude's own message.
+[!aven] skip 'aven is not installed'
+mkdir $FAKE_DIR/claude vteam/agents/improver $STATE/projects/login/runs
+cp vteam.config.json vteam/vteam.config.json
+cp prompt.md vteam/agents/improver/AGENT.md
+cp earlier-1.json $STATE/projects/login/runs/20260101-100000-improver.json
+cp earlier-2.json $STATE/projects/login/runs/20260101-110000-improver.json
+
+exec vteam status
+! stdout 'improver failed'
+
+cp logged-out.txt $FAKE_DIR/claude/1.json
+! exec vteam run improver
+stderr '✗ improver failed after \S+: claude exited with code 1: Not logged in · Please run /login'
+
+exec vteam status
+stdout '✗ improver failed its last 3 runs'
+stdout 'error claude exited with code 1: Not logged in · Please run /login'
+
+-- vteam.config.json --
+{"baseBranch":"main","platform":"github","tasks":{"maxRetries":3,"project":"login"}}
+-- prompt.md --
+You are an agent.
+-- earlier-1.json --
+{"runId":"20260101-100000-improver","agent":"improver","status":"failed","startedAt":"2026-01-01T10:00:00.000Z","error":"offline"}
+-- earlier-2.json --
+{"runId":"20260101-110000-improver","agent":"improver","status":"failed","startedAt":"2026-01-01T11:00:00.000Z","error":"offline"}
+-- logged-out.txt --
+exit 1 Not logged in · Please run /login

@@ -448,6 +448,22 @@ func (ps projectStatus) problems(ctx context.Context) []issue {
 	for _, e := range ps.loaded.errors {
 		failure(e)
 	}
+	names := make([]string, len(ps.loaded.agents))
+	for i, a := range ps.loaded.agents {
+		names[i] = a.Name
+	}
+	failing := runstate.Failing(d.Project.Dir(), names, failedRunsThreshold)
+	for _, name := range names {
+		last, ok := failing[name]
+		if !ok {
+			continue
+		}
+		text := fmt.Sprintf("%s failed its last %d runs", ansi.Bold(name), failedRunsThreshold)
+		if started, ok := parseTime(last.StartedAt); ok {
+			text += ansi.Muted(", latest " + log.FormatAge(d.Now().Sub(started)) + " ago")
+		}
+		failure(text + "\n" + ansi.Muted("error") + " " + log.OneLine(last.Error, maxErrorLength))
+	}
 	var taskAgents []*config.Agent
 	for _, a := range ps.loaded.agents {
 		if a.Input == config.InputTask {
@@ -525,6 +541,10 @@ func (ps projectStatus) problems(ctx context.Context) []issue {
 const (
 	waitingLimit    = 5
 	allWaitingLimit = 10
+
+	// failedRunsThreshold is how many runs in a row must fail before an agent is reported.
+	failedRunsThreshold = 3
+	maxErrorLength      = 240
 )
 
 type waitingTask struct {

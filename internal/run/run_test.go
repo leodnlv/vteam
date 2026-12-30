@@ -1505,19 +1505,41 @@ func TestFailedAndStoppedRunsKeepTheirContext(t *testing.T) {
 	}
 }
 
-func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
-	h := setup(t, project{})
-	if err := os.MkdirAll(filepath.Join(LocksDir(h.state), "test-agent.lock"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+func holdAgentLock(t *testing.T, h *harness) {
+	t.Helper()
 	writeFile(t, filepath.Join(LocksDir(h.state), "test-agent.lock", "info.json"), jsonText(obj{"pid": os.Getpid(), "timestamp": time.Now().UnixMilli(), "agent": "x"}))
+}
+
+func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
+	h := setup(t, project{onFinish: true})
+	h.claude.thenText("hook ok")
+	holdAgentLock(t, h)
 	d := h.deps()
 	d.LockTimeout = 100 * time.Millisecond
 	agent, _ := config.ResolveAgent("test-agent", h.cwd)
 	if err := Run(context.Background(), d, agent, Options{}); !errors.Is(err, ErrFailed) {
 		t.Errorf("err = %v", err)
 	}
-	requireContains(t, h.out.String(), "timeout acquiring lock")
+	requireContains(t, h.out.String(), "✗ test-agent failed after", "timeout acquiring lock")
+	requireContains(t, h.prompt(0).UserPrompt, "failed", "timeout acquiring lock")
+	if states := runstate.List(h.state); len(states) != 0 {
+		t.Errorf("run states = %+v, want none", states)
+	}
+}
+
+func TestStopWhileWaitingForTheAgentLockWritesNoState(t *testing.T) {
+	h := setup(t, project{})
+	holdAgentLock(t, h)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	agent, _ := config.ResolveAgent("test-agent", h.cwd)
+	if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+		t.Errorf("err = %v", err)
+	}
+	requireContains(t, h.out.String(), "! test-agent stopped after")
+	if states := runstate.List(h.state); len(states) != 0 {
+		t.Errorf("run states = %+v, want none", states)
+	}
 }
 
 func TestStop(t *testing.T) {
@@ -1785,5 +1807,46 @@ func TestNewDepsIdentity(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, c.err)
 			}
 		})
+	}
+}
+
+func TestFailureKeepsClaudesMessage(t *testing.T) {
+	h := setup(t, project{})
+	h.claude.then(func(claude.Options) claude.Result {
+		return claude.Result{ExitCode: 1, ErrorText: "Not logged in · Please run /login"}
+	})
+	if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	last := runstate.Failing(h.state, []string{"test-agent"}, 1)["test-agent"]
+	if want := "claude exited with code 1: Not logged in · Please run /login"; last.Error != want {
+		t.Errorf("error = %q, want %q", last.Error, want)
+	}
+}
+
+func TestIdleRunWritesStateOnlyAfterAFailure(t *testing.T) {
+	h := setup(t, project{agent: obj{"input": "task"}})
+	states := func() []model.RunState { return runstate.List(h.state) }
+
+	h.mustRun()
+	if got := states(); len(got) != 0 {
+		t.Fatalf("run states = %+v, want none", got)
+	}
+
+	if err := runstate.Write(h.state, model.RunState{RunID: "20260101-100000-test-agent", Agent: "test-agent", Status: model.RunFailed}); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRun()
+	got := states()
+	if len(got) != 2 || got[1].Status != model.RunIdle || got[1].CompletedAt == "" {
+		t.Fatalf("run states = %+v, want the failure and an idle run", got)
+	}
+	if failing := runstate.Failing(h.state, []string{"test-agent"}, 1); len(failing) != 0 {
+		t.Errorf("still failing: %+v", failing)
+	}
+
+	h.mustRun()
+	if got := states(); len(got) != 2 {
+		t.Errorf("run states = %+v, want no second idle run", got)
 	}
 }

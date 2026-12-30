@@ -201,6 +201,8 @@ type runner struct {
 	handedOff      bool
 	sessionCommits bool
 
+	// locked means the run got the agent lock; one that never did did no work and leaves no run state.
+	locked     bool
 	runID      string
 	startedAt  string
 	task       *model.Task
@@ -286,6 +288,9 @@ func (r *runner) stop() {
 
 // endState fills in the task and worktree itself, because a run can end after claiming or creating them but before recording them.
 func (r *runner) endState(status model.RunStatus, endedAt, reason string) {
+	if !r.locked {
+		return
+	}
 	r.state.Status, r.state.CompletedAt, r.state.Error = status, endedAt, reason
 	if r.task != nil {
 		r.state.TaskRef = r.task.Ref
@@ -316,12 +321,16 @@ func (r *runner) execute() (*lock.Lock, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.locked = true
 	r.Log.Step("lock acquired")
 	if err := r.logIdentity(); err != nil {
 		return agentLock, err
 	}
 
 	if done, err := r.pickWork(); done || err != nil {
+		if err == nil {
+			r.recordRecovery()
+		}
 		return agentLock, err
 	}
 
@@ -353,6 +362,16 @@ func (r *runner) execute() (*lock.Lock, error) {
 	// A stop from here on would cut a push off from its PR and task update, so the output is applied in full.
 	r.ctx = context.WithoutCancel(r.stopCtx)
 	return agentLock, r.applyOutput(out)
+}
+
+// recordRecovery ends a streak of failures when a run got as far as finding no work, which otherwise leaves no
+// state, so an agent with an empty queue is not reported as failing forever.
+func (r *runner) recordRecovery() {
+	if len(runstate.Failing(r.State, []string{r.agent.Name}, 1)) == 0 {
+		return
+	}
+	r.state.Status, r.state.CompletedAt = model.RunIdle, model.ISOTime(r.Now())
+	r.writeState()
 }
 
 func (r *runner) logIdentity() error {
@@ -615,7 +634,11 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 		return model.AgentOutput{}, err
 	}
 	if res.ExitCode != 0 {
-		return model.AgentOutput{}, fmt.Errorf("claude exited with code %d", res.ExitCode)
+		err := fmt.Errorf("claude exited with code %d", res.ExitCode)
+		if message := res.FailureMessage(); message != "" {
+			err = fmt.Errorf("%w: %s", err, message)
+		}
+		return model.AgentOutput{}, err
 	}
 	answer := res.StructuredOutput
 	if answer == "" {

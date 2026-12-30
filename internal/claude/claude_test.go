@@ -300,3 +300,33 @@ func TestInteractiveCommand(t *testing.T) {
 		t.Errorf("quote = %s", got)
 	}
 }
+
+func TestRunReportsWhyClaudeFailed(t *testing.T) {
+	for _, tc := range []struct{ name, stream, want string }{
+		{"error result", `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}`, "Not logged in · Please run /login"},
+		{"errors list", `{"type":"result","subtype":"error_max_turns","errors":["Reached maximum number of turns (50)"]}`, "Reached maximum number of turns (50)"},
+		{"only a subtype", `{"type":"result","subtype":"error_max_turns"}`, "error_max_turns"},
+		{"several lines", `{"type":"result","is_error":true,"result":"API Error:\n  no\tnetwork\n"}`, "API Error: no network"},
+		{"no result falls back to stderr", "", "warning on stderr"},
+		{"a normal answer is not an error", `{"type":"result","subtype":"success","is_error":false,"result":"{}"}`, "warning on stderr"},
+		{"long message", `{"type":"result","is_error":true,"result":"` + strings.Repeat("x", 500) + `"}`, strings.Repeat("x", maxFailureLength-1) + "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cli, _ := fakeCLI(t)
+			fixture := filepath.Join(t.TempDir(), "stream.jsonl")
+			_ = os.WriteFile(fixture, []byte(tc.stream+"\n"), 0o644)
+			t.Setenv("FAKE_CLAUDE_FIXTURE", fixture)
+			t.Setenv("FAKE_CLAUDE_EXIT", "1")
+			res, err := cli.Run(context.Background(), Options{Dir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.FailureMessage(); got != tc.want {
+				t.Errorf("FailureMessage() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if got := (Result{ExitCode: 1}).FailureMessage(); got != "" {
+		t.Errorf("FailureMessage() = %q without any output", got)
+	}
+}

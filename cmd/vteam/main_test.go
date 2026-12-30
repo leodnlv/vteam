@@ -93,7 +93,7 @@ func nextCall(dir string) int {
 }
 
 // fakeClaude answers the n-th call with $FAKE_DIR/claude/<n>.json (or default.json), after running <n>.sh
-// in its working directory. Prompts are appended to $FAKE_DIR/claude/prompts.log.
+// in its working directory. A reply of "exit <code> [message]" fails instead, with message as Claude's error. Prompts are appended to $FAKE_DIR/claude/prompts.log.
 func fakeClaude() {
 	dir := filepath.Join(os.Getenv("FAKE_DIR"), "claude")
 	_ = os.MkdirAll(dir, 0o755)
@@ -120,7 +120,12 @@ func fakeClaude() {
 		os.Exit(2)
 	}
 	if exit := strings.TrimSpace(string(reply)); strings.HasPrefix(exit, "exit ") {
-		code, _ := strconv.Atoi(strings.TrimPrefix(exit, "exit "))
+		status, message, _ := strings.Cut(strings.TrimPrefix(exit, "exit "), " ")
+		if message != "" {
+			data, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": true, "result": message})
+			fmt.Println(string(data))
+		}
+		code, _ := strconv.Atoi(status)
 		os.Exit(code)
 	}
 	emit := func(v any) {
