@@ -353,7 +353,7 @@ Common `allowedTools` presets:
 ## Troubleshooting
 
 - **Stuck lock**: If the holding process is dead, the next run or `vteam clean` breaks it. If it is alive, the run is still going — kill it first.
-- **Agent keeps failing**: `vteam status` lists agents whose last 3 runs all failed under Waiting on you, with the last error (including Claude's own message, e.g. `Not logged in · Please run /login`). The next run that succeeds or finds no work clears it; stopped runs do not count either way.
+- **Agent keeps failing**: `vteam status` lists agents whose last 3 runs all failed under Waiting on you, with the last error (including Claude's own message, e.g. `Not logged in · Please run /login`). The next run that succeeds or finds no work clears it; stopped runs, and runs that gave up waiting for another run of the same agent, do not count either way.
 - **Orphaned worktree**: `vteam status` lists worktrees no running agent uses. Run `vteam clean` to remove them; it keeps worktrees a running agent is using.
 - **Agent produced no changes**: Check the task's `retry-count` metadata (`aven show <ref>`). After `maxRetries` failures, the task is skipped.
 - **PR creation failed**: Verify `gh` or `glab` is installed and authenticated. The branch is still pushed — create the PR manually.

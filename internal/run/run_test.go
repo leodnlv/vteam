@@ -1322,19 +1322,41 @@ func TestFailedAndStoppedRunsKeepTheirContext(t *testing.T) {
 	})
 }
 
-func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
-	h := setup(t, project{})
-	if err := os.MkdirAll(filepath.Join(LocksDir(h.state), "test-agent.lock"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+func holdAgentLock(t *testing.T, h *harness) {
+	t.Helper()
 	writeFile(t, filepath.Join(LocksDir(h.state), "test-agent.lock", "info.json"), jsonText(obj{"pid": os.Getpid(), "timestamp": time.Now().UnixMilli(), "agent": "x"}))
+}
+
+func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
+	h := setup(t, project{onFinish: true})
+	h.claude.thenText("hook ok")
+	holdAgentLock(t, h)
 	d := h.deps()
 	d.LockTimeout = 100 * time.Millisecond
 	agent, _ := config.ResolveAgent("test-agent", h.cwd)
 	if err := Run(context.Background(), d, agent, Options{}); !errors.Is(err, ErrFailed) {
 		t.Errorf("err = %v", err)
 	}
-	requireContains(t, h.out.String(), "timeout acquiring lock")
+	requireContains(t, h.out.String(), "✗ test-agent failed after", "timeout acquiring lock")
+	requireContains(t, h.prompt(0).UserPrompt, "failed", "timeout acquiring lock")
+	if states := runstate.List(h.state); len(states) != 0 {
+		t.Errorf("run states = %+v, want none", states)
+	}
+}
+
+func TestStopWhileWaitingForTheAgentLockWritesNoState(t *testing.T) {
+	h := setup(t, project{})
+	holdAgentLock(t, h)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	agent, _ := config.ResolveAgent("test-agent", h.cwd)
+	if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+		t.Errorf("err = %v", err)
+	}
+	requireContains(t, h.out.String(), "! test-agent stopped after")
+	if states := runstate.List(h.state); len(states) != 0 {
+		t.Errorf("run states = %+v, want none", states)
+	}
 }
 
 func TestStop(t *testing.T) {
