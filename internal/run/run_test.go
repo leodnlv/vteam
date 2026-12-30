@@ -58,8 +58,10 @@ type harness struct {
 	notifier *fakeNotifier
 	identity Identity
 	realGit  Worktrees
-	out      syncBuffer
-	logger   *log.Logger
+	// claudeCLI replaces the fake claude with the real runner.
+	claudeCLI *claude.CLI
+	out       syncBuffer
+	logger    *log.Logger
 }
 
 type syncBuffer struct {
@@ -137,7 +139,11 @@ func (h *harness) deps() Deps {
 	if h.realGit != nil {
 		worktrees = h.realGit
 	}
-	return Deps{Cwd: h.cwd, State: h.state, Config: cfg, Log: h.logger, Tasks: h.tasks, Claude: h.claude, Git: worktrees, Platform: h.platform,
+	var runner claude.Runner = h.claude
+	if h.claudeCLI != nil {
+		runner = h.claudeCLI
+	}
+	return Deps{Cwd: h.cwd, State: h.state, Config: cfg, Log: h.logger, Tasks: h.tasks, Claude: runner, Git: worktrees, Platform: h.platform,
 		Workmux: h.workmux, Notifier: h.notifier, Identity: h.identity, Bin: "vteam", Now: time.Now, PID: 4242, Host: "test-host", LockTimeout: 10 * time.Second}
 }
 

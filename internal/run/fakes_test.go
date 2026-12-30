@@ -40,8 +40,12 @@ func (f *fakeClaude) thenText(text string) *fakeClaude {
 	return f.then(func(claude.Options) claude.Result { return result(text, 0) })
 }
 
-// Run calls the next response; a response may cancel the run to stop it, and then Run fails like a killed claude.
+// Run calls the next response. Like claude.CLI, it fails when the context is already cancelled, but a response that
+// cancels the run to stop it ends in a non-zero exit code without an error.
 func (f *fakeClaude) Run(ctx context.Context, opts claude.Options) (claude.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return claude.Result{}, err
+	}
 	f.mu.Lock()
 	f.calls = append(f.calls, opts)
 	var fn func(claude.Options) claude.Result
@@ -55,8 +59,8 @@ func (f *fakeClaude) Run(ctx context.Context, opts claude.Options) (claude.Resul
 		return claude.Result{}, errors.New("unexpected claude call")
 	}
 	res := fn(opts)
-	if err := ctx.Err(); err != nil {
-		return claude.Result{ExitCode: -1}, err
+	if ctx.Err() != nil && res.ExitCode == 0 {
+		res.ExitCode = 1
 	}
 	return res, nil
 }

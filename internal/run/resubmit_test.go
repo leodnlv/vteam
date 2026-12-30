@@ -184,6 +184,31 @@ func TestInteractiveResubmitAfterALandedPushReportedAnError(t *testing.T) {
 	c.requireSubmitted(c.commit("second.txt"))
 }
 
+func TestInteractiveResubmitWithMoreCommitsUsesThePROfTheFirstSubmit(t *testing.T) {
+	c := handOffWithOrigin(t, false)
+	c.commit("first.txt")
+	c.failTaskUpdate()
+	_ = c.submitAndFail()
+
+	c.platform.createErr = errors.New("a pull request already exists")
+	c.platform.openPRs = []model.OpenPR{{ReviewablePR: model.ReviewablePR{Number: 7, Branch: c.s.PushBranch, URL: prURL}}}
+	c.requireSubmitted(c.commit("second.txt"))
+	if got := c.tasks.Task(c.s.Task.Ref).Metadata[model.MetaPRURL]; got != prURL {
+		t.Errorf("pr-url = %q", got)
+	}
+}
+
+func TestInteractiveResubmitAfterParkingTheTaskFailedCreatesThePR(t *testing.T) {
+	c := handOffWithOrigin(t, false)
+	c.commit("first.txt")
+	c.platform.createErr = errors.New("HTTP 502")
+	c.tasks.FailUpdate = func(string, tasks.Update) error { return errors.New("database is locked") }
+	_ = c.submitAndFail()
+
+	c.platform.createErr = nil
+	c.requireSubmitted(c.commit("second.txt"))
+}
+
 func TestInteractiveResubmitAfterRejectedPush(t *testing.T) {
 	c := handOffWithOrigin(t, true)
 	human := c.pushAsSomeoneElse()

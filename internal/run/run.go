@@ -637,11 +637,7 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 		return model.AgentOutput{}, err
 	}
 	if res.ExitCode != 0 {
-		err := fmt.Errorf("claude exited with code %d", res.ExitCode)
-		if message := res.FailureMessage(); message != "" {
-			err = fmt.Errorf("%w: %s", err, message)
-		}
-		return model.AgentOutput{}, err
+		return model.AgentOutput{}, exitError(res)
 	}
 	answer := res.StructuredOutput
 	if answer == "" {
@@ -662,6 +658,14 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 	r.state.ClaudeOutput = &out
 	r.state.CommitMessage = out.CommitMessage
 	return out, nil
+}
+
+func exitError(res claude.Result) error {
+	err := fmt.Errorf("claude exited with code %d", res.ExitCode)
+	if message := res.FailureMessage(); message != "" {
+		err = fmt.Errorf("%w: %s", err, message)
+	}
+	return err
 }
 
 func (r *runner) commitsAgentChanges(out model.AgentOutput, unresolved []string) bool {
@@ -1234,8 +1238,13 @@ func (r *runner) runOnFinishHook() bool {
 	r.Log.Section(sectionTitle("On-finish hook", hook.Model))
 	parts, err := prompt.OnFinish(hook, *r.outcome)
 	if err == nil {
-		_, err = r.Claude.Run(r.stopCtx, claude.Options{SystemPrompt: parts.SystemPrompt, UserPrompt: parts.UserPrompt, Dir: r.Cwd,
+		var res claude.Result
+		res, err = r.Claude.Run(r.stopCtx, claude.Options{SystemPrompt: parts.SystemPrompt, UserPrompt: parts.UserPrompt, Dir: r.Cwd,
 			Model: hook.Model, AllowedTools: hook.AllowedTools, DisallowedTools: hook.DisallowedTools})
+		// A claude killed by a stop is a non-zero exit code, not an error.
+		if err == nil && res.ExitCode != 0 {
+			err = exitError(res)
+		}
 	}
 	if err != nil {
 		r.Log.Warn("on-finish hook failed: " + err.Error())
