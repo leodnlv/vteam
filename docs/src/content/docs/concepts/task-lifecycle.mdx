@@ -29,6 +29,8 @@ Any ending other than a pushed commit or "no changes" (a crash, an error, or a [
 
 An `input: "task"` agent that never opens a PR (no `worktree`, or `readOnly`) settles its task itself: `done` when it returns `status: "completed"`, and back to `todo` with `retry-count` + 1 when it returns `partial`, `blocked`, or `failed`. A worktree agent with `autoPR: false` sets the task to `done` once its branch is pushed.
 
+When the branch is pushed but its PR cannot be created, the task moves to `backlog` with a note naming the branch and the error. See [PR creation](/concepts/locking-and-worktrees/#pr-creation) for how to continue from there.
+
 ## In review
 
 aven has a fixed set of statuses, so vteam has its own review stage: a task **in review** is `active`, has a `pr-url`, and no run or interactive session claims it. Its work is pushed and its PR waits for review and merge, and `vteam status` lists it under Awaiting merge.

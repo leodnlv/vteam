@@ -754,6 +754,7 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 		r.removeTriggerLabel(number)
 	}
 
+	var prErr error
 	switch {
 	case r.followUp != nil:
 		r.Log.OK("updated PR " + r.followUp.PR.URL)
@@ -764,9 +765,12 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 			r.Log.Step(note)
 		}
 	case r.agent.AutoPR:
-		r.createPR(out)
+		prErr = r.createPR(out)
 	}
 
+	if r.task != nil && prErr != nil {
+		return r.parkTaskWithoutPR(prErr)
+	}
 	if r.task != nil {
 		u := tasks.Update{
 			Status:         model.StatusDone,
@@ -835,7 +839,9 @@ func (r *runner) notifyPublished(line string) {
 
 var vteamPrefix = regexp.MustCompile(`(?i)^vteam:\s*`)
 
-func (r *runner) createPR(out model.AgentOutput) {
+// createPR opens a PR for the pushed branch, or takes over the open one it already has (from an earlier submit of the
+// same session, or a create call that failed halfway).
+func (r *runner) createPR(out model.AgentOutput) error {
 	body := fmt.Sprintf("Automated by vteam (%s).", r.agent.Name)
 	if r.task != nil {
 		body += "\n\nTask: " + r.task.Title
@@ -856,13 +862,58 @@ func (r *runner) createPR(out model.AgentOutput) {
 	url, err := r.Platform.CreatePR(r.ctx, platform.PRRequest{
 		Branch: r.worktree.Branch, BaseBranch: r.Config.BaseBranch, Title: title, Body: body, Labels: r.agent.PRCreateLabels,
 	})
+	if err == nil && url == "" {
+		err = errors.New("the platform returned no PR URL")
+	}
 	if err != nil {
+		if existing := r.openPRForBranch(r.worktree.Branch); existing != "" {
+			r.prURL = existing
+			r.Log.OK("found the open PR " + existing)
+			return nil
+		}
 		r.Log.Warn("PR creation failed: " + err.Error())
 		r.Log.Warn("the branch was pushed, create the PR manually")
-		return
+		return err
 	}
 	r.prURL = url
 	r.Log.OK("created PR " + url)
+	return nil
+}
+
+func (r *runner) openPRForBranch(branch string) string {
+	prs, err := r.Platform.OpenPRs(r.ctx)
+	if err != nil {
+		r.Log.Warn("failed to look for an open PR: " + err.Error())
+		return ""
+	}
+	for _, pr := range prs {
+		if pr.Branch == branch && !pr.Fork {
+			return pr.URL
+		}
+	}
+	return ""
+}
+
+// parkTaskWithoutPR moves the task to backlog, not todo, because a retry would redo the pushed work on a new branch.
+func (r *runner) parkTaskWithoutPR(prErr error) error {
+	branch := r.worktree.Branch
+	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
+		Status:         model.StatusBacklog,
+		Metadata:       map[string]string{model.MetaBranch: branch},
+		RemoveMetadata: r.claimKeys(),
+	}); err != nil {
+		return err
+	}
+	r.settled = true
+	r.Log.Warn(fmt.Sprintf("task %s moved to backlog", r.task.Ref))
+	reason := prErr.Error()
+	var cmdErr *execx.Error
+	if errors.As(prErr, &cmdErr) {
+		reason = cmdErr.Output()
+	}
+	r.extraNotes = append(r.extraNotes, fmt.Sprintf("The work is pushed to branch `%s`, but creating its PR failed: %s", branch, reason),
+		"Open the PR by hand, then set the pr-url metadata to its URL and the status to active, so the merge ensurer tracks it. Moving the task to todo without a pr-url starts over on a new branch.")
+	return nil
 }
 
 func (r *runner) recordNoChanges(out model.AgentOutput, unresolved []string) error {

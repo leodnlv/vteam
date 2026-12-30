@@ -231,6 +231,7 @@ type fakePlatform struct {
 	unlabeled []string
 
 	openPRs     []model.OpenPR
+	openPRsErr  error
 	bodies      map[int][]string
 	foreign     map[int][]string
 	login       string
@@ -249,7 +250,9 @@ type postedReview struct {
 	Review model.CodeReview
 }
 
-func (f *fakePlatform) OpenPRs(context.Context) ([]model.OpenPR, error) { return f.openPRs, nil }
+func (f *fakePlatform) OpenPRs(context.Context) ([]model.OpenPR, error) {
+	return f.openPRs, f.openPRsErr
+}
 func (f *fakePlatform) ReviewBodies(_ context.Context, number int) ([]model.ReviewBody, error) {
 	f.bodyLookups = append(f.bodyLookups, number)
 	var out []model.ReviewBody
