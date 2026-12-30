@@ -520,6 +520,7 @@ func (r *runner) prepareWorktree() error {
 		session, err = r.Git.CreateWorktree(r.ctx, r.Cwd, slug, r.Config.BaseBranch, dir)
 	}
 	if err != nil {
+		removeEmptyParents(r.state.WorktreePath, r.reviewDir)
 		return err
 	}
 	r.worktree = &session

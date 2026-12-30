@@ -558,6 +558,115 @@ func TestFindOrphanedResolvesSymlinksOfAMissingPath(t *testing.T) {
 	}
 }
 
+type runnerFunc func(context.Context, execx.Cmd) (string, error)
+
+func (f runnerFunc) Run(ctx context.Context, c execx.Cmd) (string, error) { return f(ctx, c) }
+
+func isWorktreeAdd(c execx.Cmd) bool {
+	return strings.HasPrefix(strings.Join(c.Args, " "), "worktree add")
+}
+
+// slowCheckout makes checkouts of the origin's branches create the returned file and then take a while.
+func slowCheckout(t *testing.T, local, origin string) string {
+	t.Helper()
+	started := filepath.Join(t.TempDir(), "started")
+	for _, branch := range []string{"feature-branch", "main"} {
+		gittest.Run(t, origin, "checkout", "-q", branch)
+		gittest.Commit(t, origin, ".gitattributes", "*.slow filter=slow\n")
+		gittest.Commit(t, origin, "z.slow", "slow\n")
+	}
+	gittest.Run(t, local, "config", "filter.slow.smudge", "touch '"+started+"'; sleep 0.5; cat")
+	return started
+}
+
+func TestCancelledCreationLeavesNoWorktree(t *testing.T) {
+	for name, create := range map[string]func(g *Git, ctx context.Context, repo, dir string) (Session, error){
+		"create": func(g *Git, ctx context.Context, repo, dir string) (Session, error) {
+			return g.CreateWorktree(ctx, repo, "my-task", "main", dir)
+		},
+		"checkout": func(g *Git, ctx context.Context, repo, dir string) (Session, error) {
+			return g.CheckoutWorktree(ctx, repo, "feature-branch", dir)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newParallelGit(t)
+			local, origin := gittest.InitWithOrigin(t)
+			started := slowCheckout(t, local, origin)
+			dir := filepath.Join(t.TempDir(), "worktrees")
+			cctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			go func() {
+				for cctx.Err() == nil && !gittest.Exists(started) {
+					time.Sleep(5 * time.Millisecond)
+				}
+				cancel()
+			}()
+
+			if _, err := create(g, cctx, local, dir); err == nil {
+				t.Fatal("creation succeeded")
+			}
+			if !gittest.Exists(started) {
+				t.Fatal("cancelled before the checkout started")
+			}
+			for _, path := range []string{WorktreePath(dir, "feature-branch"), WorktreePath(dir, TaskBranch("my-task"))} {
+				if gittest.Exists(path) {
+					t.Errorf("%s left behind", path)
+				}
+			}
+			if list := must(g.ListWorktrees(ctx, local))(t); len(list) != 1 {
+				t.Errorf("worktrees = %+v, want only the main checkout", list)
+			}
+		})
+	}
+}
+
+func TestCheckoutWorktreeKeepsAWorktreeCreatedBeforeTheStop(t *testing.T) {
+	g := newParallelGit(t)
+	local, origin := gittest.InitWithOrigin(t)
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	g.Exec = runnerFunc(func(ctx context.Context, c execx.Cmd) (string, error) {
+		out, err := execx.OS{}.Run(ctx, c)
+		if isWorktreeAdd(c) {
+			cancel()
+		}
+		return out, err
+	})
+	wt := must(g.CheckoutWorktree(cctx, local, "feature-branch", filepath.Join(t.TempDir(), "worktrees")))(t)
+	if !gittest.Exists(filepath.Join(wt.Path, "feature.txt")) || wt.RemoteSHA != gittest.Run(t, origin, "rev-parse", "feature-branch") {
+		t.Errorf("session = %+v", wt)
+	}
+}
+
+func TestRemoveWorktreeOfALockedOne(t *testing.T) {
+	for name, damage := range map[string]func(path string) error{
+		"intact":                  func(string) error { return nil },
+		"without its .git file":   func(path string) error { return os.Remove(filepath.Join(path, ".git")) },
+		"with its directory gone": os.RemoveAll,
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newParallelGit(t)
+			local, _ := gittest.InitWithOrigin(t)
+			dir := filepath.Join(t.TempDir(), "worktrees")
+			wt := must(g.CheckoutWorktree(ctx, local, "feature-branch", dir))(t)
+			gittest.Run(t, local, "worktree", "lock", wt.Path)
+			if err := damage(wt.Path); err != nil {
+				t.Fatal(err)
+			}
+			g.RemoveWorktree(ctx, local, wt.Path)
+			if gittest.Exists(wt.Path) || registered(t, local, wt.Path) {
+				t.Error("worktree left behind")
+			}
+			must(g.CheckoutWorktree(ctx, local, "feature-branch", dir))(t)
+			gittest.Run(t, local, "worktree", "lock", wt.Path)
+			if err := damage(wt.Path); err != nil {
+				t.Fatal(err)
+			}
+			must(g.CheckoutWorktree(ctx, local, "feature-branch", dir))(t)
+		})
+	}
+}
+
 func TestListWorktreesAndHelpers(t *testing.T) {
 	g := newParallelGit(t)
 	repo := gittest.Init(t)

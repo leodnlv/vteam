@@ -1373,6 +1373,33 @@ func TestStop(t *testing.T) {
 		}
 	})
 
+	for name, cause := range map[string]error{"stopped": context.Canceled, "stopped with ErrStopKeepWorktree": ErrStopKeepWorktree} {
+		t.Run("leaves no review directory when "+name+" while the worktree is created", func(t *testing.T) {
+			h := setupReview(t, nil)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			t.Cleanup(func() { cancel(nil) })
+			var reviewDir string
+			h.git.onAdd = func(path string) error {
+				reviewDir = filepath.Dir(path)
+				if err := os.MkdirAll(reviewDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				cancel(cause)
+				return ctx.Err()
+			}
+			agent, _ := config.ResolveAgent("test-agent", h.cwd)
+			if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+				t.Fatalf("err = %v", err)
+			}
+			if _, err := os.Stat(reviewDir); !os.IsNotExist(err) {
+				t.Errorf("%s left behind (%v)", reviewDir, err)
+			}
+			if _, err := os.Stat(statedir.WorktreesDir(h.state)); err != nil {
+				t.Errorf("worktrees directory: %v", err)
+			}
+		})
+	}
+
 	t.Run("writes a stopped run state", func(t *testing.T) {
 		h := setup(t, project{})
 		_ = stopDuringClaude(h, context.Canceled)

@@ -84,6 +84,7 @@ func (g *Git) CreateWorktree(ctx context.Context, repoRoot, taskSlug, baseBranch
 		return Session{}, err
 	}
 	if _, err := g.run(ctx, repoRoot, "worktree", "add", "--no-track", "-b", branch, path, "origin/"+baseBranch); err != nil {
+		g.RemoveWorktree(context.WithoutCancel(ctx), repoRoot, path)
 		return Session{}, err
 	}
 	return Session{Path: path, Branch: branch}, nil
@@ -101,10 +102,13 @@ func (g *Git) CheckoutWorktree(ctx context.Context, repoRoot, remoteBranch, work
 		return Session{}, err
 	}
 	if _, err := g.run(ctx, repoRoot, "worktree", "add", "--detach", path, "origin/"+remoteBranch); err != nil {
+		g.RemoveWorktree(context.WithoutCancel(ctx), repoRoot, path)
 		return Session{}, err
 	}
-	sha, err := g.CommitSHA(ctx, path)
+	// The worktree is complete, so a stop from here on is the caller's to handle: it may want to keep it.
+	sha, err := g.CommitSHA(context.WithoutCancel(ctx), path)
 	if err != nil {
+		g.RemoveWorktree(context.WithoutCancel(ctx), repoRoot, path)
 		return Session{}, err
 	}
 	return Session{Path: path, Branch: remoteBranch, RemoteSHA: sha}, nil
@@ -157,12 +161,22 @@ func FindUnresolvedConflicts(worktree string, files []string) []string {
 	return unresolved
 }
 
+// ensureCleanPath removes the worktree at path, or whatever else is there. An interrupted `git worktree add` leaves its
+// worktree locked, which takes a second -f to remove, and prune never drops a locked registration.
 func (g *Git) ensureCleanPath(ctx context.Context, repoRoot, path string) error {
-	if _, err := g.run(ctx, repoRoot, "worktree", "remove", "--force", path); err == nil {
+	remove := func() error {
+		_, err := g.run(ctx, repoRoot, "worktree", "remove", "-f", "-f", path)
+		return err
+	}
+	if remove() == nil {
 		return nil
 	}
 	if err := os.RemoveAll(path); err != nil {
 		return err
+	}
+	// git refuses a damaged worktree, but drops the registration of a missing one.
+	if remove() == nil {
+		return nil
 	}
 	_, err := g.run(ctx, repoRoot, "worktree", "prune")
 	return err
@@ -175,13 +189,7 @@ func (g *Git) DeleteBranch(ctx context.Context, repoRoot, branch string) error {
 }
 
 func (g *Git) RemoveWorktree(ctx context.Context, repoRoot, path string) {
-	if _, err := g.run(ctx, repoRoot, "worktree", "remove", path, "--force"); err == nil {
-		return
-	}
-	if _, err := os.Stat(path); err == nil {
-		_ = os.RemoveAll(path)
-		_, _ = g.run(ctx, repoRoot, "worktree", "prune")
-	}
+	_ = g.ensureCleanPath(ctx, repoRoot, path)
 }
 
 // ListWorktrees lists every worktree of the repository, the main checkout first.
