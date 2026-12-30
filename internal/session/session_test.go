@@ -46,6 +46,25 @@ func TestSaveLoadAndList(t *testing.T) {
 	}
 }
 
+func TestLoadsSessionsSavedWithoutAPushingSHA(t *testing.T) {
+	state := t.TempDir()
+	if err := EnsureDir(state, "run-1"); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"runId":"run-1","agent":"coder","status":"open","branch":"b","pushBranch":"b","remoteSha":"abc","startSha":"abc"}`
+	if err := os.WriteFile(filepath.Join(Dir(state, "run-1"), "session.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(state, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Session{RunID: "run-1", Agent: "coder", Status: Open, Branch: "b", PushBranch: "b", RemoteSHA: "abc", StartSHA: "abc"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Error(diff)
+	}
+}
+
 func TestFindByDir(t *testing.T) {
 	cwd, wt := t.TempDir(), t.TempDir()
 	if err := Save(cwd, Session{RunID: "run-1", WorktreePath: wt}); err != nil {

@@ -242,16 +242,17 @@ func IsTransientPushError(err error) bool {
 	return err != nil && transientPushError.MatchString(err.Error())
 }
 
-func (g *Git) remoteBranchSHA(ctx context.Context, worktree, branch string) string {
+// RemoteBranchSHA asks origin for the branch's commit, "" when the branch does not exist there.
+func (g *Git) RemoteBranchSHA(ctx context.Context, worktree, branch string) (string, error) {
 	out, err := g.run(ctx, worktree, "ls-remote", "origin", "refs/heads/"+branch)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	fields := strings.Fields(out)
 	if len(fields) == 0 {
-		return ""
+		return "", nil
 	}
-	return fields[0]
+	return fields[0], nil
 }
 
 // Push pushes HEAD to origin/<branch>, leased on expectedRemoteSHA so commits someone else pushed
@@ -276,7 +277,7 @@ func (g *Git) Push(ctx context.Context, worktree, branch, expectedRemoteSHA stri
 			return errors.Join(err, ctx.Err())
 		}
 		// A dropped connection can still land the push, and the lease would then reject the retry.
-		if g.remoteBranchSHA(ctx, worktree, branch) == head {
+		if remote, err := g.RemoteBranchSHA(ctx, worktree, branch); err == nil && remote == head {
 			return nil
 		}
 	}

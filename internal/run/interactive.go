@@ -157,6 +157,9 @@ func fromSession(ctx context.Context, d Deps, agent *config.Agent, s session.Ses
 	if s.Task != nil {
 		r.state.TaskRef = s.Task.Ref
 	}
+	if s.FollowUp != nil {
+		r.prURL = s.FollowUp.PR.URL
+	}
 	return r
 }
 
@@ -242,6 +245,42 @@ func (r *runner) recordCreatedTask(ref string, body model.TaskContentBody, notIn
 		Ref: ref, Title: body.Title, Files: body.Files, NotInInbox: notInInbox,
 	})
 	r.saveProgress()
+}
+
+// push pushes sha, the worktree's HEAD. A submit records what it pushes before and after, so that the lease of the next
+// submit expects the session's own push and still rejects anyone else's.
+func (r *runner) push(sha string) error {
+	wt := r.worktree
+	if r.submitted == nil {
+		return r.Git.Push(r.ctx, wt.Path, wt.Branch, wt.RemoteSHA)
+	}
+	if err := r.resolveInterruptedPush(); err != nil {
+		return err
+	}
+	r.submitted.PushingSHA = sha
+	r.saveProgress()
+	if err := r.Git.Push(r.ctx, wt.Path, wt.Branch, r.submitted.RemoteSHA); err != nil {
+		return err
+	}
+	r.submitted.RemoteSHA, r.submitted.PushingSHA = sha, ""
+	r.saveProgress()
+	return nil
+}
+
+// resolveInterruptedPush finds out whether a push that an earlier submit started but never recorded landed. Only the
+// exact commit that submit was pushing counts; anything else on the branch is someone else's and keeps the old lease.
+func (r *runner) resolveInterruptedPush() error {
+	if r.submitted.PushingSHA == "" {
+		return nil
+	}
+	remote, err := r.Git.RemoteBranchSHA(r.ctx, r.worktree.Path, r.worktree.Branch)
+	if err != nil {
+		return fmt.Errorf("cannot tell whether the earlier push landed: %w", err)
+	}
+	if remote == r.submitted.PushingSHA {
+		r.submitted.RemoteSHA = remote
+	}
+	return nil
 }
 
 func (r *runner) saveProgress() {

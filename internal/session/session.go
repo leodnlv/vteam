@@ -38,8 +38,12 @@ type Session struct {
 	// Branch is the local branch; PushBranch the remote branch it is pushed to (the PR branch on follow-ups).
 	Branch     string `json:"branch"`
 	PushBranch string `json:"pushBranch"`
-	// RemoteSHA is PushBranch's commit on origin at hand-off, "" for a new branch; the push lease.
+	// RemoteSHA is PushBranch's commit on origin at hand-off ("" for a new branch) or after the last submit that
+	// pushed; the push lease.
 	RemoteSHA string `json:"remoteSha,omitempty"`
+	// PushingSHA is the commit a submit set out to push, saved before the push and cleared once RemoteSHA records it.
+	// While set, that push may or may not have landed.
+	PushingSHA string `json:"pushingSha,omitempty"`
 	// StartSHA is HEAD at hand-off; commits past it are published even without a commit message.
 	StartSHA string                   `json:"startSha"`
 	Task     *model.Task              `json:"task,omitempty"`

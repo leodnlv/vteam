@@ -40,6 +40,7 @@ type Worktrees interface {
 	RemoveWorktree(ctx context.Context, repoRoot, path string)
 	MergeBaseBranch(ctx context.Context, worktree, baseBranch string) ([]string, error)
 	Push(ctx context.Context, worktree, branch, expectedRemoteSHA string) error
+	RemoteBranchSHA(ctx context.Context, worktree, branch string) (string, error)
 	CommitSHA(ctx context.Context, dir string) (string, error)
 	HasUncommittedChanges(ctx context.Context, dir string) bool
 	CommitAll(ctx context.Context, dir, subject, body string) error
@@ -753,7 +754,7 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 		return err
 	}
 	r.state.CommitSHA = sha
-	if err := r.Git.Push(r.ctx, wt.Path, wt.Branch, wt.RemoteSHA); err != nil {
+	if err := r.push(sha); err != nil {
 		return err
 	}
 	r.Log.OK("pushed " + wt.Branch)
