@@ -156,10 +156,7 @@ func TestLabelConventions(t *testing.T) {
 	if got := AgentLabel(config.Tasks{Label: "Bot"}, "Security_Analyst"); got != "bot-security-analyst" {
 		t.Errorf("AgentLabel = %q", got)
 	}
-	if diff := cmp.Diff([]string{"vteam-improver"}, LabelsOnCreate(cfg, "improver")); diff != "" {
-		t.Error(diff)
-	}
-	if diff := cmp.Diff([]string{"vteam-coder"}, LabelsOnDone(cfg, "coder")); diff != "" {
+	if diff := cmp.Diff([]string{"vteam-improver"}, AgentLabels(cfg, "improver")); diff != "" {
 		t.Error(diff)
 	}
 }

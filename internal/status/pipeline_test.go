@@ -270,14 +270,14 @@ func TestRenderAddsThePipelineOnlyWithAWindow(t *testing.T) {
 	}
 }
 
-func TestRenderAllSumsThePipelinesOfEveryProject(t *testing.T) {
+func TestLoadOverviewSumsThePipelinesOfEveryProject(t *testing.T) {
 	app, blog := t.TempDir(), t.TempDir()
 	fixture := pipelineFixture().tasks
 	appDeps, blogDeps := deps(app, taskstest.New(fixture...), pipelineNow, nil), deps(blog, taskstest.New(fixture[0]), pipelineNow, nil)
 	blogDeps.Project.Name, blogDeps.Project.Key = "blog", "blog"
 	projects := []Project{{Name: "app", Deps: appDeps}, {Name: "blog", Deps: blogDeps}}
 
-	lines := RenderAll(context.Background(), appDeps.Project.Root, projects, pipelineNow, 24*time.Hour)
+	lines := LoadOverview(context.Background(), appDeps.Project.Root, projects, pipelineNow, 24*time.Hour).Lines()
 	if got := activityCount(t, lines, "created"); got != 5 {
 		t.Errorf("created = %d, want both projects' tasks", got)
 	}

@@ -286,7 +286,7 @@ func TestRenderWarnsAboutLargeMemoryFacts(t *testing.T) {
 	}
 }
 
-func TestRenderAllMergesProjectsIntoOneSetOfSections(t *testing.T) {
+func TestLoadOverviewMergesProjectsIntoOneSetOfSections(t *testing.T) {
 	app, blog := t.TempDir(), t.TempDir()
 	agent(t, app, "coder", `{"input":"task"}`)
 	agent(t, blog, "coder", `{"input":"task"}`)
@@ -302,7 +302,7 @@ func TestRenderAllMergesProjectsIntoOneSetOfSections(t *testing.T) {
 	blogDeps.Project.Root = appDeps.Project.Root
 	projects := []Project{{Name: "app", Deps: appDeps}, {Name: "blog", Deps: blogDeps}, {Name: "broken", Err: errors.New("invalid vteam.config.json")}}
 
-	lines := RenderAll(context.Background(), appDeps.Project.Root, projects, now, 0)
+	lines := LoadOverview(context.Background(), appDeps.Project.Root, projects, now, 0).Lines()
 	out := ansi.Strip(strings.Join(lines, "\n"))
 	for _, want := range []string{
 		"vteam ▸ status   3 projects",
@@ -355,26 +355,26 @@ func TestLoadOverviewRendersEachProjectsOwnSections(t *testing.T) {
 	}
 }
 
-func TestRenderAllOmitsTheTagForOneProject(t *testing.T) {
+func TestLoadOverviewOmitsTheTagForOneProject(t *testing.T) {
 	cwd := t.TempDir()
 	agent(t, cwd, "coder", `{"input":"task"}`)
 	d := deps(cwd, taskstest.New(), time.Now(), nil)
-	out := ansi.Strip(strings.Join(RenderAll(context.Background(), d.Project.Root, []Project{{Name: "app", Deps: d}}, time.Now(), 0), "\n"))
+	out := ansi.Strip(strings.Join(LoadOverview(context.Background(), d.Project.Root, []Project{{Name: "app", Deps: d}}, time.Now(), 0).Lines(), "\n"))
 	if !strings.Contains(out, "  • coder  nothing ready") {
 		t.Errorf("output:\n%s", out)
 	}
 }
 
-func TestRenderAllShowsWhyAProjectFailedToLoad(t *testing.T) {
+func TestLoadOverviewShowsWhyAProjectFailedToLoad(t *testing.T) {
 	d := deps(t.TempDir(), taskstest.New(), time.Now(), nil)
 	d.Tasks = failingTasks{taskstest.New()}
-	out := ansi.Strip(strings.Join(RenderAll(context.Background(), d.Project.Root, []Project{{Name: "app", Deps: d}}, time.Now(), 0), "\n"))
+	out := ansi.Strip(strings.Join(LoadOverview(context.Background(), d.Project.Root, []Project{{Name: "app", Deps: d}}, time.Now(), 0).Lines(), "\n"))
 	if !strings.Contains(out, "  ✗ app: aven down") {
 		t.Errorf("output:\n%s", out)
 	}
 }
 
-func TestRenderAllListsEveryProjectFirst(t *testing.T) {
+func TestLoadOverviewListsEveryProjectFirst(t *testing.T) {
 	app, blog := t.TempDir(), t.TempDir()
 	agent(t, app, "coder", `{"input":"task"}`)
 	agent(t, blog, "coder", `{"input":"task"}`)
@@ -395,7 +395,7 @@ func TestRenderAllListsEveryProjectFirst(t *testing.T) {
 		{Name: "broken", Repo: "/src/broken-repo", Err: errors.New("invalid vteam.config.json")},
 	}
 
-	lines := RenderAll(context.Background(), appDeps.Project.Root, projects, now, 0)
+	lines := LoadOverview(context.Background(), appDeps.Project.Root, projects, now, 0).Lines()
 	want := []string{
 		"vteam ▸ status   3 projects",
 		log.FormatSection("Projects (3)"),

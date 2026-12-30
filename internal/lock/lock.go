@@ -134,12 +134,3 @@ func BreakStale(resource string) bool {
 	}
 	return removeStale(dir)
 }
-
-func Break(resource string) bool {
-	dir := Dir(resource)
-	if _, err := os.Stat(dir); err != nil {
-		return false
-	}
-	_ = os.RemoveAll(dir)
-	return true
-}

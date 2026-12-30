@@ -45,8 +45,7 @@ type Project struct {
 	Root string
 }
 
-func (p Project) Dir() string       { return filepath.Join(p.Root, "projects", p.Key) }
-func (p Project) Worktrees() string { return WorktreesDir(p.Dir()) }
+func (p Project) Dir() string { return filepath.Join(p.Root, "projects", p.Key) }
 
 // WorktreesDir is where the worktrees of the project with state directory dir go.
 func WorktreesDir(dir string) string { return filepath.Join(dir, "worktrees") }
@@ -268,19 +267,6 @@ func List(root string) ([]Listed, error) {
 	}
 	slices.SortFunc(out, func(a, b Listed) int { return strings.Compare(a.Key, b.Key) })
 	return out, nil
-}
-
-// Find returns the registered project with key.
-func Find(root, key string) (Project, bool) {
-	reg, err := readRegistry(root)
-	if err != nil {
-		return Project{}, false
-	}
-	e, ok := reg.Projects[key]
-	if !ok {
-		return Project{}, false
-	}
-	return Project{Name: e.Name, Key: key, Repo: e.Repo, Root: root}, true
 }
 
 // Prune unregisters the missing projects and deletes their state directories. Renamed projects are kept.

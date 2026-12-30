@@ -680,7 +680,7 @@ func (r *runner) applyOutput(out model.AgentOutput) error {
 				}
 				continue
 			}
-			ref, err := r.Tasks.Create(r.ctx, body, r.agent.Name, tasks.LabelsOnCreate(r.Config.Tasks, r.agent.Name))
+			ref, err := r.Tasks.Create(r.ctx, body, r.agent.Name, tasks.AgentLabels(r.Config.Tasks, r.agent.Name))
 			if ref != "" {
 				r.recordCreatedTask(ref, body, err != nil)
 			}
@@ -793,7 +793,7 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 			Status:         model.StatusDone,
 			Metadata:       map[string]string{model.MetaCompleted: model.ISOTime(r.Now()), model.MetaBranch: wt.Branch, model.MetaPRURL: r.prURL},
 			RemoveMetadata: r.claimKeys(),
-			AddLabels:      tasks.LabelsOnDone(r.Config.Tasks, r.agent.Name),
+			AddLabels:      tasks.AgentLabels(r.Config.Tasks, r.agent.Name),
 		}
 		if r.prURL != "" {
 			u.Status = model.StatusActive
@@ -974,7 +974,7 @@ func (r *runner) settleWithoutPR(out model.AgentOutput) error {
 			Status:         model.StatusDone,
 			Metadata:       map[string]string{model.MetaCompleted: model.ISOTime(r.Now())},
 			RemoveMetadata: r.claimKeys(),
-			AddLabels:      tasks.LabelsOnDone(r.Config.Tasks, r.agent.Name),
+			AddLabels:      tasks.AgentLabels(r.Config.Tasks, r.agent.Name),
 		})
 		if err != nil {
 			return err
@@ -1055,12 +1055,12 @@ func (r *runner) recordPRTask(out model.AgentOutput) string {
 		files = []string{}
 	}
 	ref, err := r.Tasks.Create(r.ctx, model.TaskContentBody{Title: title, Severity: model.SeverityLow, Description: description, Files: files},
-		r.agent.Name, tasks.LabelsOnCreate(r.Config.Tasks, r.agent.Name))
+		r.agent.Name, tasks.AgentLabels(r.Config.Tasks, r.agent.Name))
 	if err == nil {
 		err = r.Tasks.Update(r.ctx, ref, tasks.Update{
 			Status:    model.StatusActive,
 			Metadata:  map[string]string{model.MetaCompleted: model.ISOTime(r.Now()), model.MetaBranch: r.worktree.Branch, model.MetaPRURL: r.prURL},
-			AddLabels: append(tasks.LabelsOnDone(r.Config.Tasks, r.agent.Name), tasks.ReviewLabel),
+			AddLabels: append(tasks.AgentLabels(r.Config.Tasks, r.agent.Name), tasks.ReviewLabel),
 		})
 	}
 	if err != nil {

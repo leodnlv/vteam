@@ -225,20 +225,6 @@ func TestEnableAndDisable(t *testing.T) {
 	}
 }
 
-func TestMergeKeepsEnabledCrons(t *testing.T) {
-	state := t.TempDir()
-	if err := writeState(state, map[string]string{"coder": "*/5 * * * *"}); err != nil {
-		t.Fatal(err)
-	}
-	added, err := Merge(state, map[string]string{"coder": "0 * * * *", "improver": "0 0 * * *"})
-	if err != nil || added != 1 {
-		t.Fatalf("added = %d, err = %v", added, err)
-	}
-	if got, _ := Enabled(state); !cmp.Equal(map[string]string{"coder": "*/5 * * * *", "improver": "0 0 * * *"}, got) {
-		t.Errorf("enabled = %v", got)
-	}
-}
-
 func TestDefaultCron(t *testing.T) {
 	cwd := t.TempDir()
 	writeAgent(t, cwd, "coder", `{"cron":"*/5 * * * *"}`)

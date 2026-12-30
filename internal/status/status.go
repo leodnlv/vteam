@@ -99,7 +99,7 @@ func Render(ctx context.Context, d Deps) ([]string, error) {
 	return append([]string{banner}, body...), nil
 }
 
-// Project is one registered project for RenderAll. Err is why its Deps could not be built (e.g. a broken config).
+// Project is one registered project for LoadOverview. Err is why its Deps could not be built (e.g. a broken config).
 type Project struct {
 	Name string
 	Repo string
@@ -123,14 +123,8 @@ func (o Overview) Lines() []string {
 	return append(lines, o.Sections...)
 }
 
-// RenderAll renders every project in one set of sections, each row tagged with its project (when there is more
-// than one) and the waiting tasks merged oldest first. Projects that fail to load are listed under Waiting on you.
-// A non-zero pipeline adds the pipeline sections over all projects together.
-func RenderAll(ctx context.Context, root string, projects []Project, now time.Time, pipeline time.Duration) []string {
-	return LoadOverview(ctx, root, projects, now, pipeline).Lines()
-}
-
 // LoadOverview loads every project once and renders vteam status --all from it, keeping the board for the TUI.
+// Projects that fail to load are listed under Waiting on you. A non-zero pipeline adds the pipeline sections.
 func LoadOverview(ctx context.Context, root string, projects []Project, now time.Time, pipeline time.Duration) Overview {
 	o := Overview{
 		Banner: log.FormatBanner("status", fmt.Sprintf("%d projects", len(projects))),

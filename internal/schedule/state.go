@@ -88,26 +88,6 @@ func Disable(p statedir.Project, name string) error {
 	return writeState(p.Dir(), jobs)
 }
 
-// Merge enables the jobs in jobs that are not enabled in the project with state directory state yet, and
-// returns how many it added.
-func Merge(state string, jobs map[string]string) (int, error) {
-	enabled, err := Enabled(state)
-	if err != nil {
-		return 0, err
-	}
-	added := 0
-	for name, expr := range jobs {
-		if _, ok := enabled[name]; !ok {
-			enabled[name] = expr
-			added++
-		}
-	}
-	if added == 0 {
-		return 0, nil
-	}
-	return added, writeState(state, enabled)
-}
-
 func checkJobName(cwd, name string) error {
 	if name == ensuremerge.Name {
 		return nil
