@@ -68,6 +68,40 @@ func pipelineFixture() pipelineData {
 	}
 }
 
+func TestPipelineReadsOnlyRunsThatCanBeInTheWindow(t *testing.T) {
+	for _, window := range []time.Duration{24 * time.Hour, 7 * 24 * time.Hour} {
+		t.Run(WindowLabel(window), func(t *testing.T) {
+			cwd := t.TempDir()
+			add := func(named, started time.Time) {
+				id := named.Local().Format("20060102-150405") + "-coder"
+				write(t, filepath.Join(runstate.RunsDir(stateDir(cwd)), id+".json"), `{"runId":"`+id+`","agent":"coder","taskRef":"T-1","status":"completed","startedAt":"`+model.ISOTime(started)+`"}`)
+			}
+			since := pipelineNow.Add(-window)
+			for _, started := range []time.Time{since.Add(time.Millisecond), pipelineNow.Add(-time.Hour), pipelineNow} {
+				add(started, started)
+			}
+			for _, outside := range []time.Time{since.Add(-time.Second), pipelineNow.Add(time.Second)} {
+				add(outside, outside)
+			}
+			// These claim a start inside the window, so they would count if they were read.
+			for i := range 50 {
+				add(since.Add(-time.Duration(48+i)*time.Hour), pipelineNow.Add(-time.Hour))
+			}
+			write(t, filepath.Join(runstate.RunsDir(stateDir(cwd)), "20200101-000000-coder.json"), "{broken")
+
+			d := deps(cwd, taskstest.New(), pipelineNow, nil)
+			d.Pipeline = window
+			lines, err := Render(context.Background(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := activityCount(t, lines, "picked"); got != 3 {
+				t.Errorf("picked = %d, want the 3 runs in the window", got)
+			}
+		})
+	}
+}
+
 // field returns the whitespace-separated fields of the first line whose text starts with prefix.
 func field(t *testing.T, lines []string, prefix string) []string {
 	t.Helper()
@@ -233,40 +267,6 @@ func TestRenderAddsThePipelineOnlyWithAWindow(t *testing.T) {
 	}
 	if got := activityCount(t, lines, "picked"); got != 1 {
 		t.Errorf("picked = %d, want the run read from the runs directory", got)
-	}
-}
-
-func TestPipelineReadsOnlyRunsThatCanBeInTheWindow(t *testing.T) {
-	for _, window := range []time.Duration{24 * time.Hour, 7 * 24 * time.Hour} {
-		t.Run(WindowLabel(window), func(t *testing.T) {
-			cwd := t.TempDir()
-			add := func(named, started time.Time) {
-				id := named.Local().Format("20060102-150405") + "-coder"
-				write(t, filepath.Join(runstate.RunsDir(stateDir(cwd)), id+".json"), `{"runId":"`+id+`","agent":"coder","taskRef":"T-1","status":"completed","startedAt":"`+model.ISOTime(started)+`"}`)
-			}
-			since := pipelineNow.Add(-window)
-			for _, started := range []time.Time{since.Add(time.Millisecond), pipelineNow.Add(-time.Hour), pipelineNow} {
-				add(started, started)
-			}
-			for _, outside := range []time.Time{since.Add(-time.Second), pipelineNow.Add(time.Second)} {
-				add(outside, outside)
-			}
-			// These claim a start inside the window, so they would count if they were read.
-			for i := range 50 {
-				add(since.Add(-time.Duration(48+i)*time.Hour), pipelineNow.Add(-time.Hour))
-			}
-			write(t, filepath.Join(runstate.RunsDir(stateDir(cwd)), "20200101-000000-coder.json"), "{broken")
-
-			d := deps(cwd, taskstest.New(), pipelineNow, nil)
-			d.Pipeline = window
-			lines, err := Render(context.Background(), d)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := activityCount(t, lines, "picked"); got != 3 {
-				t.Errorf("picked = %d, want the 3 runs in the window", got)
-			}
-		})
 	}
 }
 
