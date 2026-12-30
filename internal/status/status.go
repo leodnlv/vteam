@@ -500,13 +500,7 @@ func (ps projectStatus) problems(ctx context.Context) []issue {
 			inUse = append(inUse, r.State.WorktreePath)
 		}
 	}
-	var leftovers []string
-	for _, dir := range statedir.WorktreeDirs(d.Project.Dir(), d.Cwd) {
-		if found, err := d.Orphans(ctx, d.Cwd, dir, inUse); err == nil {
-			leftovers = append(leftovers, found...)
-		}
-	}
-	if len(leftovers) > 0 {
+	if leftovers, err := d.Orphans(ctx, d.Cwd, statedir.WorktreesDir(d.Project.Dir()), inUse); err == nil && len(leftovers) > 0 {
 		lines := []string{fmt.Sprintf("%d worktree(s) with no running agent %s", len(leftovers), ansi.Muted("(run 'vteam clean')"))}
 		for _, p := range leftovers {
 			lines = append(lines, ansi.Muted(statedir.Short(p)))

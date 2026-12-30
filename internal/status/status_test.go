@@ -220,6 +220,28 @@ func TestRenderIgnoresOrphanLookupErrors(t *testing.T) {
 	}
 }
 
+func TestRenderLooksForOrphansOnlyInTheStateDirectory(t *testing.T) {
+	cwd := t.TempDir()
+	write(t, config.ConfigPath(cwd), `{"worktreeDir":".wt"}`)
+	for _, dir := range []string{".wt", ".vteam-worktrees"} {
+		if err := os.MkdirAll(filepath.Join(cwd, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := deps(cwd, taskstest.New(), time.Now(), nil)
+	var searched []string
+	d.Orphans = func(_ context.Context, _, dir string, _ []string) ([]string, error) {
+		searched = append(searched, dir)
+		return nil, nil
+	}
+	if _, err := Render(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{statedir.WorktreesDir(stateDir(cwd))}, searched); diff != "" {
+		t.Error(diff)
+	}
+}
+
 type failingTasks struct{ *taskstest.Fake }
 
 func (failingTasks) ListReady(context.Context) ([]model.Task, error) {

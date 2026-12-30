@@ -218,22 +218,6 @@ func TestPruneDeletesOnlyMissingProjects(t *testing.T) {
 	}
 }
 
-func TestLegacyWorktreesDir(t *testing.T) {
-	dir := repo(t, "app", "app")
-	if got := LegacyWorktreesDir(dir); got != "" {
-		t.Errorf("without a legacy dir = %q", got)
-	}
-	_ = os.MkdirAll(filepath.Join(dir, ".vteam-worktrees"), 0o755)
-	if got := LegacyWorktreesDir(dir); got != filepath.Join(dir, ".vteam-worktrees") {
-		t.Errorf("default legacy dir = %q", got)
-	}
-	_ = os.WriteFile(config.ConfigPath(dir), []byte(`{"worktreeDir":".wt"}`), 0o644)
-	_ = os.MkdirAll(filepath.Join(dir, ".wt"), 0o755)
-	if diff := cmp.Diff([]string{"/s/worktrees", filepath.Join(dir, ".wt")}, WorktreeDirs("/s", dir)); diff != "" {
-		t.Error(diff)
-	}
-}
-
 func TestShort(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	if got := Short(filepath.Join(home, ".local", "state")); got != filepath.Join("~", ".local", "state") {

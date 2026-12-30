@@ -304,32 +304,3 @@ func Short(path string) string {
 	}
 	return path
 }
-
-// LegacyWorktreesDir is the in-repo worktree directory of vteam versions before the central state (worktreeDir
-// in vteam.config.json, default .vteam-worktrees), or "" when it does not exist. Worktrees left there are still
-// cleaned up, but no new ones go there.
-func LegacyWorktreesDir(repo string) string {
-	var raw struct {
-		WorktreeDir string `json:"worktreeDir"`
-	}
-	dir := ".vteam-worktrees"
-	if data, err := os.ReadFile(config.ConfigPath(repo)); err == nil && json.Unmarshal(data, &raw) == nil && raw.WorktreeDir != "" {
-		dir = raw.WorktreeDir
-	}
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(repo, dir)
-	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return ""
-	}
-	return dir
-}
-
-// WorktreeDirs are the directories vteam's worktrees of repo live in: the central one, then the legacy one.
-func WorktreeDirs(state, repo string) []string {
-	dirs := []string{WorktreesDir(state)}
-	if legacy := LegacyWorktreesDir(repo); legacy != "" {
-		dirs = append(dirs, legacy)
-	}
-	return dirs
-}

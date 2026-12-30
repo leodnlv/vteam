@@ -68,15 +68,7 @@ func cleanup(ctx context.Context, d Deps) ([]string, error) {
 	inUse := func() []string {
 		return append(runstate.LiveWorktreePaths(runstate.FindLive(d.State)), session.WorktreePaths(d.State)...)
 	}
-	var cleaned []string
-	for _, dir := range statedir.WorktreeDirs(d.State, d.Cwd) {
-		removed, err := d.Cleanup(ctx, d.Cwd, dir, inUse)
-		if err != nil {
-			return nil, err
-		}
-		cleaned = append(cleaned, removed...)
-	}
-	return cleaned, nil
+	return d.Cleanup(ctx, d.Cwd, statedir.WorktreesDir(d.State), inUse)
 }
 
 func pruneOldFiles(state string, p func(string, ...any)) {
