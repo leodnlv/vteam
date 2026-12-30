@@ -377,6 +377,8 @@ All three must pass before any commit or PR:
 2. **`just lint`** — no `go vet` or golangci-lint issues
 3. **`just build`** — clean compilation to `dist/vteam`
 
+CI (`.github/workflows/ci.yml`) runs the same three on Linux for every pull request and push to `main`, with a pinned `aven` release so the aven-backed tests run too.
+
 ## v1 scope and constraints
 
 - Ships with five default agents (`improver`, `security-analyst`, `coder`, `test-writer`, `reviewer`). The `reviewer` template (`input: "review"`, `opus`, a phased prompt: change and ticket, full files, the CI config for the changed paths read without running repository scripts, findings tagged 🔴/🟡/🔵 as inline comments only, no summary, no `approve`; tools: read, git, `Agent`, `go vet`, no script runners because they would run PR-controlled code unattended, `reviewFilter.authors` empty for the user to fill in, `skipLabels: ["no-bot-review"]`) posts through the user's `gh`/`glab` login. Custom agents supported by creating `vteam/agents/<name>/AGENT.md`.
