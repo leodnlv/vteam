@@ -15,7 +15,9 @@ Shows what is happening now and what will happen next. It reads local state and 
 - **Up next**: for each `input: "task"` agent, the task it would pick if it ran now (same routing, retry limit, and ordering as `vteam run`), marked `(PR follow-up)` when it would continue an existing PR. `input: "pr"` agents show the PR label they watch, and `input: "review"` agents the authors whose PRs they review.
 - **Interactive sessions**: open sessions, and abandoned ones whose worktree still exists.
 - **Awaiting merge**: tasks [in review](/concepts/task-lifecycle/#in-review), whose PR is open.
-- **Waiting on you**: what needs a human. First what's broken: agents whose `agent.json` fails to load, `todo` tasks no agent's `taskFilter` matches, `todo` tasks at `maxRetries`, `active` tasks (other than those in review) whose claiming process on this machine is dead or that have no vteam claim, worktrees no running agent is using, and memory `facts.md` files over 50 lines. Then the 5 oldest tasks to triage (in `inbox`) and PRs to review (open, not yet merged), each with how long it has waited, flagged `!` after a day.
+- **Waiting on you**: what needs a human. First what's broken: agents whose `agent.json` fails to load, agents whose last 3 runs all failed (with the last error, e.g. an expired Claude login), `todo` tasks no agent's `taskFilter` matches, `todo` tasks at `maxRetries`, `active` tasks (other than those in review) whose claiming process on this machine is dead or that have no vteam claim, worktrees no running agent is using, and memory `facts.md` files over 50 lines. Then the 5 oldest tasks to triage (in `inbox`) and PRs to review (open, not yet merged), each with how long it has waited, flagged `!` after a day.
+
+A stopped or unfinished run neither counts as a failure nor ends a streak of them. Any other run ends it, including one that finds no work, so an agent that recovers with an empty queue is no longer listed.
 
 For the full task list, use aven (`aven list --label vteam`).
 

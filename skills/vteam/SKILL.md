@@ -34,7 +34,7 @@ vteam submit                            # (inside an interactive session) submit
 vteam run                               # (no agent) list available agents
 vteam status --all                      # a Projects list (repo, in-flight task bar, tally), then every project in one set of sections, rows tagged by project, from any directory
 vteam projects                          # registered projects, their repositories and state directories; `prune` forgets ones whose repository is gone
-vteam status                            # running agents (pid, task, worktree), scheduler state + next fires, each task agent's next pick, PRs awaiting merge, tasks/worktrees needing attention
+vteam status                            # running agents (pid, task, worktree), scheduler state + next fires, each task agent's next pick, PRs awaiting merge, agents whose last 3 runs failed, tasks/worktrees needing attention
 vteam clean                             # remove worktrees no running agent uses, break stale locks, release orphaned active tasks
 vteam ensure-merge                      # mark tasks in review done when their PR merged, cancel closed ones, reopen ones whose PR is labelled or conflicting (hidden from --help, still works)
 vteam cron enable <agent> [expr]        # enable an agent's cron (or merge-ensurer's); expr defaults to the agent.json cron
@@ -353,6 +353,7 @@ Common `allowedTools` presets:
 ## Troubleshooting
 
 - **Stuck lock**: If the holding process is dead, the next run or `vteam clean` breaks it. If it is alive, the run is still going — kill it first.
+- **Agent keeps failing**: `vteam status` lists agents whose last 3 runs all failed under Waiting on you, with the last error (including Claude's own message, e.g. `Not logged in · Please run /login`). The next run that succeeds or finds no work clears it; stopped runs do not count either way.
 - **Orphaned worktree**: `vteam status` lists worktrees no running agent uses. Run `vteam clean` to remove them; it keeps worktrees a running agent is using.
 - **Agent produced no changes**: Check the task's `retry-count` metadata (`aven show <ref>`). After `maxRetries` failures, the task is skipped.
 - **PR creation failed**: Verify `gh` or `glab` is installed and authenticated. The branch is still pushed — create the PR manually.

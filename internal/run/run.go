@@ -311,6 +311,9 @@ func (r *runner) execute() (*lock.Lock, error) {
 	}
 
 	if done, err := r.pickWork(); done || err != nil {
+		if err == nil {
+			r.recordRecovery()
+		}
 		return agentLock, err
 	}
 
@@ -342,6 +345,16 @@ func (r *runner) execute() (*lock.Lock, error) {
 	// A stop from here on would cut a push off from its PR and task update, so the output is applied in full.
 	r.ctx = context.WithoutCancel(r.stopCtx)
 	return agentLock, r.applyOutput(out)
+}
+
+// recordRecovery ends a streak of failures when a run got as far as finding no work, which otherwise leaves no
+// state, so an agent with an empty queue is not reported as failing forever.
+func (r *runner) recordRecovery() {
+	if len(runstate.Failing(r.State, []string{r.agent.Name}, 1)) == 0 {
+		return
+	}
+	r.state = model.RunState{RunID: r.runID, Agent: r.agent.Name, Status: model.RunIdle, StartedAt: r.startedAt, CompletedAt: model.ISOTime(r.Now())}
+	r.writeState()
 }
 
 func (r *runner) logIdentity() error {
@@ -591,7 +604,11 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 		return model.AgentOutput{}, err
 	}
 	if res.ExitCode != 0 {
-		return model.AgentOutput{}, fmt.Errorf("claude exited with code %d", res.ExitCode)
+		err := fmt.Errorf("claude exited with code %d", res.ExitCode)
+		if message := res.FailureMessage(); message != "" {
+			err = fmt.Errorf("%w: %s", err, message)
+		}
+		return model.AgentOutput{}, err
 	}
 	answer := res.StructuredOutput
 	if answer == "" {

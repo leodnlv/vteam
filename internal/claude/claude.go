@@ -23,6 +23,8 @@ import (
 
 const DefaultTimeout = 30 * time.Minute
 
+const maxFailureLength = 200
+
 type Options struct {
 	SystemPrompt    string
 	UserPrompt      string
@@ -43,8 +45,20 @@ type Result struct {
 	ResultText string
 	// StructuredOutput is the schema-validated final answer as JSON, "" when the run had no JSONSchema or Claude gave none.
 	StructuredOutput string
-	CostUSD          *float64
-	Duration         *time.Duration
+	// ErrorText is Claude's own message when the result event reports an error.
+	ErrorText string
+	CostUSD   *float64
+	Duration  *time.Duration
+}
+
+// FailureMessage says on one short line why Claude failed: its error result, else the last line of stderr, else "".
+func (r Result) FailureMessage() string {
+	text := r.ErrorText
+	if strings.TrimSpace(text) == "" {
+		lines := strings.Split(strings.TrimSpace(r.Stderr), "\n")
+		text = lines[len(lines)-1]
+	}
+	return log.OneLine(text, maxFailureLength)
 }
 
 type Runner interface {
@@ -63,7 +77,10 @@ func New(logger *log.Logger) *CLI {
 }
 
 type streamEvent struct {
-	Type    string `json:"type"`
+	Type    string   `json:"type"`
+	Subtype string   `json:"subtype"`
+	IsError bool     `json:"is_error"`
+	Errors  []string `json:"errors"`
 	Message *struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -72,6 +89,13 @@ type streamEvent struct {
 	TotalCostUSD     *float64        `json:"total_cost_usd"`
 	DurationMS       *int64          `json:"duration_ms"`
 	NumTurns         *int            `json:"num_turns"`
+}
+
+func (e streamEvent) errorText() string {
+	if !e.IsError && !strings.HasPrefix(e.Subtype, "error") {
+		return ""
+	}
+	return firstNonEmpty(e.Result, strings.Join(e.Errors, "; "), e.Subtype)
 }
 
 func (e streamEvent) blocks() []ContentBlock {
@@ -164,6 +188,7 @@ func (s *stream) record(e streamEvent) {
 	if raw := strings.TrimSpace(string(e.StructuredOutput)); raw != "" && raw != "null" {
 		s.res.StructuredOutput = raw
 	}
+	s.res.ErrorText = e.errorText()
 	s.res.CostUSD = e.TotalCostUSD
 	s.turns = e.NumTurns
 	s.res.Duration = nil

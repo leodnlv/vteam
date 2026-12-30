@@ -361,3 +361,35 @@ func TestRenderAllListsEveryProjectFirst(t *testing.T) {
 		t.Errorf("(-want +got):\n%s", diff)
 	}
 }
+
+func TestRenderListsAgentsWhoseLastRunsAllFailed(t *testing.T) {
+	cwd := t.TempDir()
+	now := time.Now()
+	for _, name := range []string{"coder", "improver", "reviewer"} {
+		agent(t, cwd, name, `{}`)
+	}
+	record := func(name string, i int, status model.RunStatus, message string) {
+		t.Helper()
+		started := now.Add(time.Duration(i-10) * time.Hour)
+		if err := runstate.Write(stateDir(cwd), model.RunState{RunID: started.Format("20060102-150405") + "-" + name, Agent: name, Status: status,
+			StartedAt: model.ISOTime(started), Error: message}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range failedRunsThreshold {
+		record("improver", i, model.RunFailed, fmt.Sprintf("claude exited with code 1:\n  attempt %d", i+1))
+		record("coder", i, model.RunFailed, "offline")
+	}
+	record("coder", failedRunsThreshold, model.RunCompleted, "")
+	record("reviewer", 0, model.RunFailed, "offline")
+
+	lines, err := Render(context.Background(), deps(cwd, taskstest.New(), now, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(lines, "\n")
+	want := "  ✗ improver failed its last 3 runs, latest 8h 0m ago\n    error claude exited with code 1: attempt 3"
+	if !strings.Contains(joined, want) || strings.Contains(joined, "coder failed") || strings.Contains(joined, "reviewer failed") {
+		t.Errorf("output:\n%s", joined)
+	}
+}

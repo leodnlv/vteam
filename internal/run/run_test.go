@@ -23,6 +23,7 @@ import (
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/prompt"
+	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/statedir"
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
@@ -1502,5 +1503,46 @@ func TestNewDepsIdentity(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, c.err)
 			}
 		})
+	}
+}
+
+func TestFailureKeepsClaudesMessage(t *testing.T) {
+	h := setup(t, project{})
+	h.claude.then(func(claude.Options) claude.Result {
+		return claude.Result{ExitCode: 1, ErrorText: "Not logged in · Please run /login"}
+	})
+	if err := h.run("test-agent", ""); !errors.Is(err, ErrFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	last := runstate.Failing(h.state, []string{"test-agent"}, 1)["test-agent"]
+	if want := "claude exited with code 1: Not logged in · Please run /login"; last.Error != want {
+		t.Errorf("error = %q, want %q", last.Error, want)
+	}
+}
+
+func TestIdleRunWritesStateOnlyAfterAFailure(t *testing.T) {
+	h := setup(t, project{agent: obj{"input": "task"}})
+	states := func() []model.RunState { return runstate.List(h.state) }
+
+	h.mustRun()
+	if got := states(); len(got) != 0 {
+		t.Fatalf("run states = %+v, want none", got)
+	}
+
+	if err := runstate.Write(h.state, model.RunState{RunID: "20260101-100000-test-agent", Agent: "test-agent", Status: model.RunFailed}); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRun()
+	got := states()
+	if len(got) != 2 || got[1].Status != model.RunIdle || got[1].CompletedAt == "" {
+		t.Fatalf("run states = %+v, want the failure and an idle run", got)
+	}
+	if failing := runstate.Failing(h.state, []string{"test-agent"}, 1); len(failing) != 0 {
+		t.Errorf("still failing: %+v", failing)
+	}
+
+	h.mustRun()
+	if got := states(); len(got) != 2 {
+		t.Errorf("run states = %+v, want no second idle run", got)
 	}
 }
