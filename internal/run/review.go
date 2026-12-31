@@ -24,7 +24,7 @@ func (r *runner) reviewerLogin() (string, error) {
 			return fields[0], nil
 		}
 	}
-	login, err := r.Platform.CurrentLogin(r.ctx)
+	login, err := r.Platform(r.ctx).CurrentLogin(r.ctx)
 	if err != nil {
 		return "", fmt.Errorf("look up the reviewing account: %w", err)
 	}
@@ -49,7 +49,7 @@ func ownBodies(bodies []model.ReviewBody, login string) []string {
 // pickPRToReview returns the oldest open PR the agent's reviewFilter accepts whose head it has not reviewed yet,
 // or nil when there is none. Earlier reviews are found by the marker they end with, so the platform is the record.
 func (r *runner) pickPRToReview() (*model.CodeReviewContext, error) {
-	open, err := r.Platform.OpenPRs(r.ctx)
+	open, err := r.Platform(r.ctx).OpenPRs(r.ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (r *runner) pickPRToReview() (*model.CodeReviewContext, error) {
 		if err := r.ctx.Err(); err != nil {
 			return nil, err
 		}
-		bodies, err := r.Platform.ReviewBodies(r.ctx, pr.Number)
+		bodies, err := r.Platform(r.ctx).ReviewBodies(r.ctx, pr.Number)
 		if err != nil {
 			if stop := skip(pr, err); stop != nil {
 				return nil, stop
@@ -85,14 +85,14 @@ func (r *runner) pickPRToReview() (*model.CodeReviewContext, error) {
 		if slices.ContainsFunc(reviewed, func(rec review.Record) bool { return rec.SHA == head }) {
 			continue
 		}
-		diff, err := r.Platform.PRDiff(r.ctx, pr)
+		diff, err := r.Platform(r.ctx).PRDiff(r.ctx, pr)
 		if err != nil {
 			if stop := skip(pr, err); stop != nil {
 				return nil, stop
 			}
 			continue
 		}
-		threads, err := r.Platform.OpenReviewThreads(r.ctx, pr.Number)
+		threads, err := r.Platform(r.ctx).OpenReviewThreads(r.ctx, pr.Number)
 		if err != nil {
 			if stop := skip(pr, err); stop != nil {
 				return nil, stop
@@ -186,7 +186,7 @@ func (r *runner) postReview(out model.AgentOutput) error {
 			folded, post.Comments = append(append([]model.ReviewLineComment(nil), outside...), anchored...), nil
 		}
 		post.Body = review.Body(r.agent.Name, cr.Refs.Head, len(post.Comments), folded, a.approve)
-		failed, err = r.Platform.PostReview(r.ctx, number, cr.Refs, post)
+		failed, err = r.Platform(r.ctx).PostReview(r.ctx, number, cr.Refs, post)
 		if err == nil || i == len(attempts)-1 {
 			break
 		}
@@ -221,7 +221,7 @@ func (r *runner) postReview(out model.AgentOutput) error {
 			lost[i] = anchored[idx]
 		}
 		r.Log.Warn(fmt.Sprintf("%d inline comments were rejected", len(failed)))
-		if err := r.Platform.PostComment(r.ctx, number, review.FailedCommentsNote(r.agent.Name, lost)); err != nil {
+		if err := r.Platform(r.ctx).PostComment(r.ctx, number, review.FailedCommentsNote(r.agent.Name, lost)); err != nil {
 			r.Log.Warn("failed to post them as a comment: " + err.Error())
 		} else {
 			r.Log.Step("posted them as a comment")
@@ -251,7 +251,7 @@ func (r *runner) withdrawApproval() {
 	mine := func(author, body string) bool {
 		return strings.EqualFold(author, login) && review.IsMarkedBy(body, r.agent.Name)
 	}
-	if err := r.Platform.WithdrawApproval(r.ctx, cr.PR.Number, message, mine); err != nil {
+	if err := r.Platform(r.ctx).WithdrawApproval(r.ctx, cr.PR.Number, message, mine); err != nil {
 		r.Log.Warn(fmt.Sprintf("failed to withdraw the approval of %s: %s", short(cr.PreviousSHA), err))
 		return
 	}
