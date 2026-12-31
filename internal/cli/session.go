@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/leodnlv/vteam/internal/config"
@@ -69,17 +68,24 @@ func findSession(ctx context.Context, project, id string) (string, statedir.Proj
 	return project, p, s, err
 }
 
+func checkOpen(s session.Session) error {
+	switch s.Status {
+	case session.Open:
+		return nil
+	case session.Abandoned, session.Removed:
+		return errors.New("this session was abandoned (its window was closed) and its task was released; it can no longer be submitted")
+	default:
+		return errors.New("this session was already submitted")
+	}
+}
+
 func submit(ctx context.Context, project, id string, input io.Reader) error {
 	project, p, s, err := findSession(ctx, project, id)
 	if err != nil {
 		return err
 	}
-	switch s.Status {
-	case session.Open:
-	case session.Abandoned, session.Removed:
-		return errors.New("this session was abandoned (its window was closed) and its task was released; it can no longer be submitted")
-	default:
-		return errors.New("this session was already submitted")
+	if err := checkOpen(s); err != nil {
+		return err
 	}
 	data, err := io.ReadAll(input)
 	if err != nil {
@@ -90,7 +96,7 @@ func submit(ctx context.Context, project, id string, input io.Reader) error {
 		return fmt.Errorf("%w (fix the JSON and submit again)", err)
 	}
 
-	l, err := lock.Acquire(ctx, filepath.Join(session.Dir(p.Dir(), s.RunID), "submit"), "submit", 30*time.Second)
+	l, err := lock.Acquire(ctx, session.SubmitLock(p.Dir(), s.RunID), "submit", 30*time.Second)
 	if err != nil {
 		return err
 	}
@@ -98,8 +104,8 @@ func submit(ctx context.Context, project, id string, input io.Reader) error {
 	if s, err = session.Load(p.Dir(), s.RunID); err != nil {
 		return err
 	}
-	if s.Status != session.Open {
-		return errors.New("this session was already submitted")
+	if err := checkOpen(s); err != nil {
+		return err
 	}
 
 	logger := log.Std()

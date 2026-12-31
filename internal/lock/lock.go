@@ -126,6 +126,21 @@ func Acquire(ctx context.Context, resource, agent string, timeout time.Duration)
 	return nil, fmt.Errorf("timeout acquiring lock on %s", resource)
 }
 
+// ErrHeld is returned by TryAcquire when a live process holds the lock.
+var ErrHeld = errors.New("lock is held")
+
+// TryAcquire is Acquire without waiting: it still breaks a stale lock.
+func TryAcquire(resource, agent string) (*Lock, error) {
+	// Acquire looks at the context only when it is about to wait, so a canceled one makes it give up right there.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	l, err := Acquire(ctx, resource, agent, time.Minute)
+	if errors.Is(err, context.Canceled) {
+		return nil, ErrHeld
+	}
+	return l, err
+}
+
 // BreakStale removes the lock when its holder is dead, or when it has no readable info and is older than StaleAfter.
 func BreakStale(resource string) bool {
 	dir := Dir(resource)

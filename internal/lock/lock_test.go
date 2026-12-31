@@ -166,6 +166,27 @@ func TestAcquire(t *testing.T) {
 	})
 }
 
+func TestTryAcquire(t *testing.T) {
+	resource := filepath.Join(t.TempDir(), "my-agent")
+	writeLock(t, resource, Info{PID: deadPID, Agent: "dead"})
+	l, err := TryAcquire(resource, "first")
+	if err != nil {
+		t.Fatalf("a dead holder's lock was not taken: %v", err)
+	}
+	start := time.Now()
+	if _, err := TryAcquire(resource, "second"); !errors.Is(err, ErrHeld) {
+		t.Errorf("err = %v, want ErrHeld", err)
+	}
+	if waited := time.Since(start); waited > 400*time.Millisecond {
+		t.Errorf("waited %s for a held lock", waited)
+	}
+	l.Release()
+	if l, err = TryAcquire(resource, "third"); err != nil {
+		t.Errorf("a released lock was not taken: %v", err)
+	}
+	l.Release()
+}
+
 func TestReadLive(t *testing.T) {
 	resource := filepath.Join(t.TempDir(), "x")
 	writeLock(t, resource, Info{PID: deadPID, Agent: "dead"})
