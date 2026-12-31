@@ -286,7 +286,7 @@ func TestSchemaOffersEveryAgentOutputField(t *testing.T) {
 	}
 }
 
-// The validator ignores unknown keys, so a field only it knows is invisible from outside and is read from its source.
+// The validator ignores unknown keys, so the names of the fields it reads are taken from its source.
 func validatorKeys(t *testing.T) []string {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), "output.go", nil, 0)
@@ -299,7 +299,7 @@ func validatorKeys(t *testing.T) []string {
 			accessors[fn.Name.Name] = true
 		}
 	}
-	var keys []string
+	keys := map[string]bool{}
 	ast.Inspect(file, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok || len(call.Args) == 0 {
@@ -311,27 +311,46 @@ func validatorKeys(t *testing.T) []string {
 		}
 		if key, ok := call.Args[0].(*ast.BasicLit); ok && key.Kind == token.STRING {
 			name, _ := strconv.Unquote(key.Value)
-			keys = append(keys, name)
+			keys[name] = true
 		}
 		return true
 	})
-	return keys
+	return slices.Sorted(maps.Keys(keys))
 }
 
-func TestSchemaOffersEveryFieldTheValidatorReads(t *testing.T) {
-	offered := map[string]bool{}
-	for _, c := range contracts(t) {
-		for _, path := range schemaFields(c.schema, "") {
-			offered[path[strings.LastIndex(path, ".")+1:]] = true
+func eachObject(schema obj, value any, path string, visit func(path string, schema, object obj)) {
+	switch value := value.(type) {
+	case []any:
+		eachObject(schema["items"].(obj), value[0], path+"[0]", visit)
+	case obj:
+		visit(path, schema, value)
+		for key, property := range props(schema) {
+			eachObject(property.(obj), value[key], strings.TrimPrefix(path+"."+key, "."), visit)
 		}
 	}
+}
+
+// The validator rejects null for every key it reads, so a null it accepts is a key it does not read at that place.
+func TestValidatorReadsOnlyFieldsTheSchemaOffers(t *testing.T) {
 	keys := validatorKeys(t)
 	if len(keys) == 0 {
 		t.Fatal("found no fields in the validator")
 	}
-	for _, key := range keys {
-		if !offered[key] {
-			t.Errorf("the validator reads %q, which no schema offers", key)
-		}
+	for _, c := range contracts(t) {
+		t.Run(c.name, func(t *testing.T) {
+			doc := fullDocument(c.schema)
+			eachObject(c.schema, doc, "", func(path string, schema, object obj) {
+				for _, key := range keys {
+					if _, offered := props(schema)[key]; offered || path == "" && slices.Contains(c.notOffered, key) {
+						continue
+					}
+					object[key] = nil
+					if err := validate(doc, c.interactive); err != nil {
+						t.Errorf("the validator reads a field the schema does not offer there: %v", err)
+					}
+					delete(object, key)
+				}
+			})
+		})
 	}
 }
