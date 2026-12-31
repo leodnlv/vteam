@@ -80,6 +80,27 @@ func PickNext(ready []model.Task, filter config.TaskFilter, maxRetries int) (mod
 	return model.Task{}, false
 }
 
+// Pickability is whether any agent can pick a todo task.
+type Pickability int
+
+const (
+	Pickable Pickability = iota
+	// Unrouted is a task no agent's taskFilter matches, whatever its retry count.
+	Unrouted
+	RetriesExhausted
+)
+
+// PickabilityOf classifies the todo task t against the filters of every input: "task" agent.
+func PickabilityOf(t model.Task, filters []config.TaskFilter, maxRetries int) Pickability {
+	switch {
+	case !slices.ContainsFunc(filters, func(f config.TaskFilter) bool { return MatchesFilter(t, f) }):
+		return Unrouted
+	case t.RetryCount >= maxRetries:
+		return RetriesExhausted
+	}
+	return Pickable
+}
+
 func FormatDescription(body model.TaskContentBody) string {
 	sections := []string{"## Description\n\n" + body.Description}
 	if body.SuggestedFix != "" {

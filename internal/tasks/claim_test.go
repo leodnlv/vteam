@@ -36,6 +36,38 @@ func refs(ts []model.Task) []string {
 	return out
 }
 
+func TestHolderOf(t *testing.T) {
+	const pr = "https://example.com/pr/1"
+	with := func(meta map[string]string, key, value string) map[string]string {
+		meta[key] = value
+		return meta
+	}
+	for _, c := range []struct {
+		name string
+		meta map[string]string
+		want tasks.Holder
+	}{
+		{"in review", map[string]string{"pr-url": pr}, tasks.HolderReview},
+		{"interactive session", tasks.SessionClaimMetadata("run", "box"), tasks.HolderSession},
+		{"interactive session on another host", tasks.SessionClaimMetadata("run", "other"), tasks.HolderSession},
+		{"interactive session on a PR follow-up", with(tasks.SessionClaimMetadata("run", "box"), "pr-url", pr), tasks.HolderSession},
+		{"no claim", nil, tasks.HolderNone},
+		{"claim without a pid", map[string]string{"claimed-by": "run", "claimed-host": "box"}, tasks.HolderNone},
+		{"claim with an unreadable pid", claim("garbage", "box"), tasks.HolderNone},
+		{"live pid on another host", claim("100", "other"), tasks.HolderOtherHost},
+		{"dead pid on another host", claim("200", "other"), tasks.HolderOtherHost},
+		{"pid without a host", map[string]string{"claimed-by": "run", "claimed-pid": "200"}, tasks.HolderOtherHost},
+		{"live process", claim("100", "box"), tasks.HolderLiveProcess},
+		{"live process on a PR follow-up", with(claim("100", "box"), "pr-url", pr), tasks.HolderLiveProcess},
+		{"dead process", claim("200", "box"), tasks.HolderDeadProcess},
+		{"dead process on a PR follow-up", with(claim("200", "box"), "pr-url", pr), tasks.HolderDeadProcess},
+	} {
+		if got := tasks.HolderOf(active("A", c.meta), "box", alive); got != c.want {
+			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 func TestReleaseOrphaned(t *testing.T) {
 	ctx := context.Background()
 

@@ -221,13 +221,13 @@ func (ps projectStatus) boardTasks(name string, now time.Time, window time.Durat
 	for _, t := range ps.ready {
 		ready[t.Ref] = true
 	}
-	var taskAgents []*config.Agent
+	var filters []config.TaskFilter
 	nextPicks := map[string][]string{}
 	for _, a := range ps.loaded.agents {
 		if a.Input != config.InputTask {
 			continue
 		}
-		taskAgents = append(taskAgents, a)
+		filters = append(filters, a.TaskFilter)
 		if t, ok := tasks.PickNext(ps.ready, a.TaskFilter, maxRetries); ok {
 			nextPicks[t.Ref] = append(nextPicks[t.Ref], a.Name)
 		}
@@ -259,27 +259,23 @@ func (ps projectStatus) boardTasks(name string, now time.Time, window time.Durat
 			bt.Stage = StageQueued
 			bt.Ready = ready[t.Ref]
 			bt.NextPickOf = nextPicks[t.Ref]
-			for _, a := range taskAgents {
-				if tasks.MatchesFilter(t, a.TaskFilter) {
-					bt.Routed = true
-					break
-				}
-			}
-			if !bt.Routed || bt.Exhausted() {
+			pickability := tasks.PickabilityOf(t, filters, maxRetries)
+			bt.Routed = pickability != tasks.Unrouted
+			if pickability != tasks.Pickable {
 				bt.Stage, bt.Need = StageNeedsYou, NeedStuck
 			}
 		case stageActive:
 			bt.Stage = StageWorking
-			pid := tasks.ClaimedPID(t)
+			holder := tasks.HolderOf(t, d.Host, d.IsAlive)
 			switch {
-			case tasks.HeldBySession(t):
+			case holder == tasks.HolderSession:
 				bt.ClaimedBy, bt.Interactive = sessionAgents[t.Metadata[model.MetaClaimedSession]], true
 			case runners[t.Ref] != "":
 				bt.ClaimedBy = runners[t.Ref]
-			case pid == 0:
+			case holder == tasks.HolderNone:
 				bt.Unclaimed = true
-			case t.Metadata[model.MetaClaimedHost] == d.Host && !d.IsAlive(pid):
-				bt.Dead, bt.DeadPID = true, pid
+			case holder == tasks.HolderDeadProcess:
+				bt.Dead, bt.DeadPID = true, tasks.ClaimedPID(t)
 			}
 			if bt.Dead || bt.Unclaimed {
 				bt.Stage, bt.Need = StageNeedsYou, NeedStuck

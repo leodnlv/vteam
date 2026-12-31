@@ -135,6 +135,33 @@ func TestPickNext(t *testing.T) {
 	})
 }
 
+func TestPickabilityOf(t *testing.T) {
+	improver := config.TaskFilter{"found-by": {"improver"}}
+	human := config.TaskFilter{"found-by": {"human"}}
+	for _, c := range []struct {
+		name    string
+		filters []config.TaskFilter
+		retries int
+		want    Pickability
+	}{
+		{"matched", []config.TaskFilter{improver}, 0, Pickable},
+		{"matched by a later filter", []config.TaskFilter{human, improver}, 0, Pickable},
+		{"matched by an agent without a filter", []config.TaskFilter{nil}, 0, Pickable},
+		{"last retry left", []config.TaskFilter{improver}, 2, Pickable},
+		{"at the retry limit", []config.TaskFilter{improver}, 3, RetriesExhausted},
+		{"over the retry limit", []config.TaskFilter{improver}, 4, RetriesExhausted},
+		{"no matching filter", []config.TaskFilter{human}, 0, Unrouted},
+		{"no matching filter at the retry limit", []config.TaskFilter{human}, 3, Unrouted},
+		{"no task agents", nil, 0, Unrouted},
+	} {
+		todo := task(map[string]string{"found-by": "improver"})
+		todo.RetryCount = c.retries
+		if got := PickabilityOf(todo, c.filters, 3); got != c.want {
+			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 func TestToAvenLabel(t *testing.T) {
 	var cases []struct{ Input, Expected string }
 	golden.Load(t, "aven-label", &cases)
