@@ -292,7 +292,7 @@ Agents with `worktree: true` get an isolated git worktree, branched from a fresh
 
 ## Locking
 
-Advisory file locking via atomic `mkdir`. Each lock contains PID + timestamp. A lock is stale only when its holding process is dead (or it has no info file and is older than 30 minutes); a live run keeps its lock however long it takes. Same-agent runs are serialized; different agents can run concurrently. Task picking is serialized across all agents by the `task-claim` lock. `vteam clean` breaks only stale locks.
+Advisory file locking via atomic `mkdir`. Each lock contains PID + timestamp, plus the run ID for an agent run. A lock is stale only when its holding process is dead (or it has no info file and is older than 30 minutes); a live run keeps its lock however long it takes. Same-agent runs are serialized; different agents can run concurrently. Task picking is serialized across all agents by the `task-claim` lock. `vteam clean` breaks only stale locks.
 
 ## Scheduling
 

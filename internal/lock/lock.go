@@ -19,6 +19,8 @@ type Info struct {
 	PID       int    `json:"pid"`
 	Timestamp int64  `json:"timestamp"`
 	Agent     string `json:"agent"`
+	// RunID is empty in locks no agent run holds, and in those written by versions that did not record it.
+	RunID string `json:"runId,omitempty"`
 }
 
 func (i Info) Time() time.Time { return time.UnixMilli(i.Timestamp) }
@@ -98,12 +100,17 @@ func removeStale(lockDir string) bool {
 }
 
 func Acquire(ctx context.Context, resource, agent string, timeout time.Duration) (*Lock, error) {
+	return AcquireForRun(ctx, resource, agent, "", timeout)
+}
+
+// AcquireForRun is Acquire for an agent run, whose ID the lock records.
+func AcquireForRun(ctx context.Context, resource, agent, runID string, timeout time.Duration) (*Lock, error) {
 	dir := Dir(resource)
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		err := os.Mkdir(dir, 0o755)
 		if err == nil {
-			info, _ := json.Marshal(Info{PID: os.Getpid(), Timestamp: time.Now().UnixMilli(), Agent: agent})
+			info, _ := json.Marshal(Info{PID: os.Getpid(), Timestamp: time.Now().UnixMilli(), Agent: agent, RunID: runID})
 			if err := writeInfo(dir, info); err != nil {
 				_ = os.RemoveAll(dir)
 				return nil, err

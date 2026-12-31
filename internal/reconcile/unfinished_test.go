@@ -57,10 +57,15 @@ func (k *killedRun) recover(t *testing.T) []WorktreeCheck {
 	return checks
 }
 
-func (k *killedRun) holdLock(t *testing.T, agent string, since time.Time) {
+func (k *killedRun) holdLock(t *testing.T, run model.RunState) {
 	t.Helper()
-	data, _ := json.Marshal(lock.Info{PID: os.Getpid(), Timestamp: since.UnixMilli(), Agent: agent})
-	gittest.WriteFile(t, runstate.LocksDir(k.state), agent+".lock/info.json", string(data))
+	k.writeLock(t, lock.Info{PID: os.Getpid(), Timestamp: time.Now().UnixMilli(), Agent: run.Agent, RunID: run.RunID})
+}
+
+func (k *killedRun) writeLock(t *testing.T, info lock.Info) {
+	t.Helper()
+	data, _ := json.Marshal(info)
+	gittest.WriteFile(t, runstate.LocksDir(k.state), info.Agent+".lock/info.json", string(data))
 }
 
 func TestRecoverWorktreesRemovesWhatIsOnTheRemote(t *testing.T) {
@@ -175,30 +180,33 @@ func TestRecoverWorktreesIgnoresWorktreesNoUnfinishedRunLeft(t *testing.T) {
 			saveSession(t, k, session.Open)
 		},
 		"live run": func(t *testing.T, k *killedRun) {
-			k.holdLock(t, "coder", time.Now())
+			k.holdLock(t, k.run)
+		},
+		"live run whose old lock has no run ID": func(t *testing.T, k *killedRun) {
+			k.writeLock(t, lock.Info{PID: os.Getpid(), Timestamp: time.Now().UnixMilli(), Agent: "coder"})
 		},
 		"live run of another agent on the same path": func(t *testing.T, k *killedRun) {
 			run := later(k.run)
 			run.RunID, run.Agent = "20260102-100000-fixer", "fixer"
 			k.save(t, run)
-			k.holdLock(t, "fixer", time.Now())
+			k.holdLock(t, run)
 		},
 		"live run in its on-finish hook": func(t *testing.T, k *killedRun) {
 			k.run.Status, k.run.CompletedAt = model.RunCompleted, model.ISOTime(time.Now())
-			k.holdLock(t, "coder", time.Now().Add(-time.Minute))
+			k.holdLock(t, k.run)
 			k.save(t, k.run)
 		},
 		"live run that waited for a run that started later and ended": func(t *testing.T, k *killedRun) {
 			done := later(k.run)
 			done.Status, done.WorktreePath, done.CompletedAt = model.RunCompleted, "", "2026-01-02T11:00:00.000Z"
 			k.save(t, done)
-			k.holdLock(t, "coder", time.Now().Add(-time.Minute))
+			k.holdLock(t, k.run)
 		},
 		"live run that waited for a run that started later and was killed": func(t *testing.T, k *killedRun) {
 			killed := later(k.run)
 			killed.WorktreePath = ""
 			k.save(t, killed)
-			k.holdLock(t, "coder", time.Now().Add(-time.Minute))
+			k.holdLock(t, k.run)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -261,8 +269,9 @@ func TestRecoverWorktreesKeepsUnsavedWorkOfAnEndedRun(t *testing.T) {
 
 func TestRecoverWorktreesWhileALaterRunOfTheAgentIsLive(t *testing.T) {
 	k := newKilledRun(t)
-	k.save(t, model.RunState{RunID: "20260102-100000-coder", Agent: "coder", Status: model.RunClaudeRunning, StartedAt: "2026-01-02T10:00:00.000Z"})
-	k.holdLock(t, "coder", time.Now().Add(time.Second))
+	later := model.RunState{RunID: "20260102-100000-coder", Agent: "coder", Status: model.RunClaudeRunning, StartedAt: "2026-01-02T10:00:00.000Z"}
+	k.save(t, later)
+	k.holdLock(t, later)
 	if checks := k.recover(t); len(checks) != 1 || checks[0].Kept != "" {
 		t.Errorf("checks = %+v", checks)
 	}
@@ -289,9 +298,10 @@ func (g hookedGit) HasUnpushedCommits(ctx context.Context, worktree string) (boo
 func TestRecoverWorktreesKeepsAWorktreeTakenIntoUseMeanwhile(t *testing.T) {
 	k := newKilledRun(t)
 	g := hookedGit{k.git, func() {
-		k.save(t, model.RunState{RunID: "20260102-100000-fixer", Agent: "fixer", Status: model.RunStarted,
-			StartedAt: "2026-01-02T10:00:00.000Z", WorktreePath: k.run.WorktreePath})
-		k.holdLock(t, "fixer", time.Now())
+		run := model.RunState{RunID: "20260102-100000-fixer", Agent: "fixer", Status: model.RunStarted,
+			StartedAt: "2026-01-02T10:00:00.000Z", WorktreePath: k.run.WorktreePath}
+		k.save(t, run)
+		k.holdLock(t, run)
 	}}
 	checks, err := RecoverWorktrees(context.Background(), k.repo, k.state, g)
 	if err != nil || len(checks) != 0 || !gittest.Exists(k.run.WorktreePath) {

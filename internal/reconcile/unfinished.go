@@ -88,7 +88,7 @@ func reasonToKeep(ctx context.Context, g WorktreeGit, run model.RunState, path s
 }
 
 // unfinishedRuns maps the real path of each worktree that still exists to the last run that used it, when that run should
-// have removed it and is not alive.
+// have removed it. The run may still be alive.
 func unfinishedRuns(state string) map[string]model.RunState {
 	if entries, err := os.ReadDir(statedir.WorktreesDir(state)); err != nil || len(entries) == 0 {
 		return nil
@@ -106,9 +106,8 @@ func unfinishedRuns(state string) map[string]model.RunState {
 			last[path] = run
 		}
 	}
-	live := runstate.FindLive(state)
 	for path, run := range last {
-		if !leavesWorktreeBehind(run) || mayBeLive(state, run, live) {
+		if !leavesWorktreeBehind(run) {
 			delete(last, path)
 		}
 	}
@@ -121,19 +120,6 @@ func leavesWorktreeBehind(run model.RunState) bool {
 	switch run.Status {
 	case model.RunStarted, model.RunClaudeRunning, model.RunProcessing, model.RunCompleted, model.RunFailed:
 		return !run.WorktreeKept
-	}
-	return false
-}
-
-// mayBeLive reports whether run may be the one holding its agent's lock. FindLive can take another run for it: one that
-// started later, got the lock first, and was killed. The holder writes its state only after it got the lock, so a
-// state last written before that is an earlier run's.
-func mayBeLive(state string, run model.RunState, live []runstate.LiveRun) bool {
-	for _, l := range live {
-		if l.Name == run.Agent {
-			info, err := os.Stat(filepath.Join(runstate.RunsDir(state), run.RunID+".json"))
-			return err != nil || !info.ModTime().Before(l.Lock.Time())
-		}
 	}
 	return false
 }

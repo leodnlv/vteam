@@ -316,7 +316,7 @@ func (r *runner) fail(err error) {
 // execute does the run. It returns the agent lock so the caller can release it after cleanup.
 func (r *runner) execute() (*lock.Lock, error) {
 	r.Log.Section("Setup")
-	agentLock, err := lock.Acquire(r.ctx, filepath.Join(LocksDir(r.State), r.agent.Name), r.agent.Name, r.LockTimeout)
+	agentLock, err := lock.AcquireForRun(r.ctx, filepath.Join(LocksDir(r.State), r.agent.Name), r.agent.Name, r.runID, r.LockTimeout)
 	if err != nil {
 		return nil, err
 	}

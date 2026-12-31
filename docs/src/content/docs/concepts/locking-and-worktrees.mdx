@@ -5,7 +5,7 @@ description: How vteam keeps concurrent runs apart and isolates changes.
 
 ## Locking
 
-vteam uses advisory file locking via atomic `mkdir` (POSIX guarantees this is atomic). Each lock directory contains an `info.json` with the holding PID and timestamp.
+vteam uses advisory file locking via atomic `mkdir` (POSIX guarantees this is atomic). Each lock directory contains an `info.json` with the holding PID and timestamp, and for an agent run its run ID, which tells `vteam clean` and `vteam status` which worktree is in use.
 
 - **Stale detection**: A lock is considered stale only if the holding process is dead (checked via `kill -0`), so a long run keeps its lock however long it takes. A lock directory without its info file (a crash right after `mkdir`) is stale after 30 minutes. Stale locks are renamed aside and checked again before being deleted, and a process only releases a lock it still owns.
 - **Not distributed**: Locks are local to the filesystem. If you run vteam from multiple machines against the same repo (e.g., via NFS), locks won't protect against concurrent runs.

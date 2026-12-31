@@ -125,6 +125,20 @@ func TestAcquire(t *testing.T) {
 			t.Errorf("info = %+v ok=%v", info, ok)
 		}
 	})
+	t.Run("records the run ID only for a run", func(t *testing.T) {
+		for _, runID := range []string{"", "20260101-100000-coder"} {
+			resource := filepath.Join(t.TempDir(), "coder")
+			l, err := AcquireForRun(context.Background(), resource, "coder", runID, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := os.ReadFile(filepath.Join(Dir(resource), "info.json"))
+			if info, ok := ReadLive(Dir(resource)); !ok || info.RunID != runID || strings.Contains(string(data), "runId") != (runID != "") {
+				t.Errorf("info = %s, want run ID %q", data, runID)
+			}
+			l.Release()
+		}
+	})
 	t.Run("times out when lock is held by a live process", func(t *testing.T) {
 		resource := filepath.Join(t.TempDir(), "my-agent")
 		l := acquire(t, resource, "holder", time.Second)

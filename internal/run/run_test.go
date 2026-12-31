@@ -1372,6 +1372,35 @@ func TestRunMarksItsWorktreeInUseBeforeCreatingIt(t *testing.T) {
 		}
 	})
 
+	t.Run("after waiting for a run that started later and was killed", func(t *testing.T) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+		seedTask(h, model.Task{})
+		now := time.Now()
+		if err := runstate.Write(h.state, model.RunState{RunID: RunID("test-agent", now.Add(-time.Minute)), Agent: "test-agent",
+			Status: model.RunClaudeRunning, StartedAt: model.ISOTime(now.Add(-time.Minute)), WorktreePath: "/wt/killed"}); err != nil {
+			t.Fatal(err)
+		}
+		var created string
+		var inUse []string
+		h.git.onAdd = func(path string) error {
+			created, inUse = path, liveWorktrees(h)
+			return nil
+		}
+		agentEditing(h, nil, true)
+		d := h.deps()
+		d.Now = func() time.Time { return now.Add(-2 * time.Minute) }
+		agent, err := config.ResolveAgent("test-agent", h.cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Run(context.Background(), d, agent, Options{}); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{created}, inUse); diff != "" {
+			t.Error(diff)
+		}
+	})
+
 	t.Run("a PR follow-up, also while its base is merged", func(t *testing.T) {
 		h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
 		seedDoneTaskReopened(h)
