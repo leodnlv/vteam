@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/leodnlv/vteam/internal/model"
-	"github.com/leodnlv/vteam/internal/tasks"
 )
 
 // publish commits the agent's changes (or pushes a clean base merge), pushes, and settles PR and task.
@@ -49,24 +48,8 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 		return r.parkTaskWithoutPR(prErr)
 	}
 	if r.task != nil {
-		u := tasks.Update{
-			Status:         model.StatusDone,
-			Metadata:       map[string]string{model.MetaCompleted: model.ISOTime(r.Now()), model.MetaBranch: wt.Branch, model.MetaPRURL: r.prURL},
-			RemoveMetadata: r.claimKeys(),
-			AddLabels:      tasks.AgentLabels(r.Config.Tasks, r.agent.Name),
-		}
-		if r.prURL != "" {
-			u.Status = model.StatusActive
-			u.AddLabels = append(u.AddLabels, tasks.ReviewLabel)
-		}
-		if err := r.Tasks.Update(r.ctx, r.task.Ref, u); err != nil {
+		if err := r.settleFinished(wt.Branch, r.prURL); err != nil {
 			return err
-		}
-		r.settled = true
-		if r.prURL != "" {
-			r.Log.OK(fmt.Sprintf("task %s in review", r.task.Ref))
-		} else {
-			r.Log.OK(fmt.Sprintf("task %s done", r.task.Ref))
 		}
 		r.notifyPublished(taskLine(r.task.Ref, r.task.Title))
 	} else if r.prURL != "" {
@@ -114,16 +97,10 @@ func (r *runner) recordNoChanges(out model.AgentOutput, unresolved []string) err
 	if r.task == nil {
 		return nil
 	}
-	retries := r.task.RetryCount + 1
-	err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
-		Status:         model.StatusTodo,
-		Metadata:       map[string]string{model.MetaRetryCount: fmt.Sprint(retries)},
-		RemoveMetadata: r.claimKeys(),
-	})
+	retries, err := r.settleForRetry()
 	if err != nil {
 		return err
 	}
-	r.settled = true
-	r.Log.Field("retries", fmt.Sprintf("%d/%d", retries, r.Config.Tasks.MaxRetries))
+	r.Log.Field("retries", retries)
 	return nil
 }

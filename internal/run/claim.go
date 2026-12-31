@@ -63,12 +63,49 @@ func (r *runner) claimKeys() []string {
 	return tasks.ClaimKeys
 }
 
-func (r *runner) parkTaskWithClosedPR(pr model.PullRequestInfo) error {
-	r.Log.Warn(fmt.Sprintf("PR %s is %s, moving task to backlog", pr.URL, pr.State))
-	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{Status: model.StatusBacklog, RemoveMetadata: r.claimKeys()}); err != nil {
+// settle ends the run's hold on its task: u says where the task goes, and the claim is removed with it.
+func (r *runner) settle(u tasks.Update) error {
+	u.RemoveMetadata = append(slices.Clone(r.claimKeys()), u.RemoveMetadata...)
+	if err := r.Tasks.Update(r.ctx, r.task.Ref, u); err != nil {
 		return err
 	}
 	r.settled = true
+	return nil
+}
+
+// settleFinished puts the task in review when its work has a PR, and otherwise marks it done.
+func (r *runner) settleFinished(branch, prURL string) error {
+	u := tasks.Update{
+		Status:    model.StatusDone,
+		Metadata:  map[string]string{model.MetaCompleted: model.ISOTime(r.Now()), model.MetaBranch: branch, model.MetaPRURL: prURL},
+		AddLabels: tasks.AgentLabels(r.Config.Tasks, r.agent.Name),
+	}
+	outcome := "done"
+	if prURL != "" {
+		u.Status = model.StatusActive
+		u.AddLabels = append(u.AddLabels, tasks.ReviewLabel)
+		outcome = "in review"
+	}
+	if err := r.settle(u); err != nil {
+		return err
+	}
+	r.Log.OK(fmt.Sprintf("task %s %s", r.task.Ref, outcome))
+	return nil
+}
+
+// settleForRetry returns the task to todo with one more retry, so a task the agent keeps failing on stops being
+// picked. It returns the retries used, for the log.
+func (r *runner) settleForRetry() (string, error) {
+	retries := r.task.RetryCount + 1
+	err := r.settle(tasks.Update{Status: model.StatusTodo, Metadata: map[string]string{model.MetaRetryCount: fmt.Sprint(retries)}})
+	return fmt.Sprintf("%d/%d", retries, r.Config.Tasks.MaxRetries), err
+}
+
+func (r *runner) parkTaskWithClosedPR(pr model.PullRequestInfo) error {
+	r.Log.Warn(fmt.Sprintf("PR %s is %s, moving task to backlog", pr.URL, pr.State))
+	if err := r.settle(tasks.Update{Status: model.StatusBacklog}); err != nil {
+		return err
+	}
 	r.addNote(r.task.Ref, fmt.Sprintf("%s: skipped\n\nPR %s is %s, so there is no branch to push to. Remove the pr-url metadata and move the task to todo to start over on a new branch.", r.agent.Name, pr.URL, pr.State))
 	return nil
 }
@@ -76,18 +113,13 @@ func (r *runner) parkTaskWithClosedPR(pr model.PullRequestInfo) error {
 // parkTaskWithoutPR moves the task to backlog, not todo, because a retry would redo the pushed work on a new branch.
 func (r *runner) parkTaskWithoutPR(prErr error) error {
 	branch := r.worktree.Branch
-	remove := slices.Clone(r.claimKeys())
+	u := tasks.Update{Status: model.StatusBacklog, Metadata: map[string]string{model.MetaBranch: branch}}
 	if r.task.Metadata[model.MetaCompleted] != "" {
-		remove = append(remove, model.MetaCompleted)
+		u.RemoveMetadata = []string{model.MetaCompleted}
 	}
-	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
-		Status:         model.StatusBacklog,
-		Metadata:       map[string]string{model.MetaBranch: branch},
-		RemoveMetadata: remove,
-	}); err != nil {
+	if err := r.settle(u); err != nil {
 		return err
 	}
-	r.settled = true
 	r.Log.Warn(fmt.Sprintf("task %s moved to backlog", r.task.Ref))
 	reason := prErr.Error()
 	var cmdErr *execx.Error
@@ -99,35 +131,17 @@ func (r *runner) parkTaskWithoutPR(prErr error) error {
 	return nil
 }
 
-// settleWithoutPR settles the task of an agent that never pushes: done when it completed, otherwise back to todo
-// with one more retry, so a task the agent keeps failing on stops being picked.
+// settleWithoutPR settles the task of an agent that never pushes: done when it completed, otherwise back to todo.
 func (r *runner) settleWithoutPR(out model.AgentOutput) error {
 	if out.Status == model.OutputCompleted {
-		err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
-			Status:         model.StatusDone,
-			Metadata:       map[string]string{model.MetaCompleted: model.ISOTime(r.Now())},
-			RemoveMetadata: r.claimKeys(),
-			AddLabels:      tasks.AgentLabels(r.Config.Tasks, r.agent.Name),
-		})
-		if err != nil {
-			return err
-		}
-		r.settled = true
-		r.Log.OK(fmt.Sprintf("task %s done", r.task.Ref))
-		return nil
+		return r.settleFinished("", "")
 	}
-	retries := r.task.RetryCount + 1
-	err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
-		Status:         model.StatusTodo,
-		Metadata:       map[string]string{model.MetaRetryCount: fmt.Sprint(retries)},
-		RemoveMetadata: r.claimKeys(),
-	})
+	retries, err := r.settleForRetry()
 	if err != nil {
 		return err
 	}
-	r.settled = true
 	r.Log.Warn(fmt.Sprintf("task %s back to todo (agent %s)", r.task.Ref, out.Status))
-	r.Log.Field("retries", fmt.Sprintf("%d/%d", retries, r.Config.Tasks.MaxRetries))
+	r.Log.Field("retries", retries)
 	return nil
 }
 
@@ -135,7 +149,7 @@ func (r *runner) releaseTask() {
 	if r.task == nil || r.settled {
 		return
 	}
-	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{Status: model.StatusTodo, RemoveMetadata: r.claimKeys()}); err != nil {
+	if err := r.settle(tasks.Update{Status: model.StatusTodo}); err != nil {
 		r.Log.Warn(fmt.Sprintf("failed to return task %s to todo: %s", r.task.Ref, err))
 	}
 	r.settled = true
