@@ -112,9 +112,8 @@ func (r *runner) logEntry() string {
 	if r.task != nil {
 		head = append(head, fmt.Sprintf("task %q", r.task.Title))
 	}
-	if r.codeReview != nil {
-		pr := r.codeReview.PR
-		head = append(head, fmt.Sprintf("reviewed #%d %q by @%s", pr.Number, pr.Title, pr.Author))
+	if heading := r.work.context().logHeading; heading != "" {
+		head = append(head, heading)
 	} else if o.ReviewedPR != nil {
 		head = append(head, fmt.Sprintf("PR #%d %q", o.ReviewedPR.Number, o.ReviewedPR.Title))
 	}
