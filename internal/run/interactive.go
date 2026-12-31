@@ -245,6 +245,50 @@ func (r *runner) recordCreatedTask(ref string, body model.TaskContentBody, notIn
 	r.saveProgress()
 }
 
+// repliedEarlier returns the labels of the threads earlier submits replied to, and resolves those still unresolved.
+func (r *runner) repliedEarlier() map[string]bool {
+	earlier := map[string]bool{}
+	for i, t := range r.followUp.Threads {
+		replied := r.repliedThread(t.ID)
+		if replied == nil {
+			continue
+		}
+		label := prompt.ThreadRef(i)
+		earlier[label] = true
+		if !replied.Resolved {
+			r.resolveThread(label, t.ID)
+		}
+	}
+	return earlier
+}
+
+func (r *runner) repliedThread(id string) *session.RepliedThread {
+	if r.submitted == nil {
+		return nil
+	}
+	for i := range r.submitted.RepliedThreads {
+		if replied := &r.submitted.RepliedThreads[i]; replied.ID == id {
+			return replied
+		}
+	}
+	return nil
+}
+
+func (r *runner) recordReply(id string) {
+	if r.submitted == nil || r.repliedThread(id) != nil {
+		return
+	}
+	r.submitted.RepliedThreads = append(r.submitted.RepliedThreads, session.RepliedThread{ID: id})
+	r.saveProgress()
+}
+
+func (r *runner) recordResolved(id string) {
+	if replied := r.repliedThread(id); replied != nil {
+		replied.Resolved = true
+		r.saveProgress()
+	}
+}
+
 // push pushes sha, the worktree's HEAD. A submit records what it pushes before and after, so that the lease of the next
 // submit expects the session's own push and still rejects anyone else's.
 func (r *runner) push(sha string) error {

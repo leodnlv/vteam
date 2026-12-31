@@ -776,9 +776,8 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 	switch {
 	case r.followUp != nil:
 		r.Log.OK("updated PR " + r.followUp.PR.URL)
-		if len(out.ThreadReplies) > 0 {
-			posted := r.postThreadReplies(out.ThreadReplies, sha)
-			note := fmt.Sprintf("Replied to %d of %d review threads.", posted, len(out.ThreadReplies))
+		if posted, total := r.postThreadReplies(out.ThreadReplies, sha); total > 0 {
+			note := fmt.Sprintf("Replied to %d of %d review threads.", posted, total)
 			r.extraNotes = append(r.extraNotes, note)
 			r.Log.Step(note)
 		}
@@ -1006,14 +1005,21 @@ func short(sha string) string {
 	return sha
 }
 
-func (r *runner) postThreadReplies(replies []model.ThreadReply, sha string) int {
+// postThreadReplies returns how many threads have a reply and how many should. Both include the replies of earlier submits.
+func (r *runner) postThreadReplies(replies []model.ThreadReply, sha string) (posted, total int) {
 	threads := map[string]model.ReviewThread{}
 	for i, t := range r.followUp.Threads {
 		threads[prompt.ThreadRef(i)] = t
 	}
-	posted := 0
+	earlier := r.repliedEarlier()
+	posted, total = len(earlier), len(earlier)
 	number := r.followUp.PR.Number
 	for _, reply := range replies {
+		if earlier[reply.Thread] {
+			r.Log.Step(fmt.Sprintf("review thread %s was replied to by an earlier submit", reply.Thread))
+			continue
+		}
+		total++
 		thread, ok := threads[reply.Thread]
 		if !ok {
 			r.Log.Warn("skipping reply to unknown review thread " + reply.Thread)
@@ -1025,13 +1031,21 @@ func (r *runner) postThreadReplies(replies []model.ThreadReply, sha string) int 
 			continue
 		}
 		posted++
-		if r.agent.ResolveThreads {
-			if err := r.Platform(r.ctx).ResolveThread(r.ctx, number, thread.ID); err != nil {
-				r.Log.Warn(fmt.Sprintf("failed to resolve review thread %s: %s", reply.Thread, err))
-			}
-		}
+		r.recordReply(thread.ID)
+		r.resolveThread(reply.Thread, thread.ID)
 	}
-	return posted
+	return posted, total
+}
+
+func (r *runner) resolveThread(label, id string) {
+	if !r.agent.ResolveThreads {
+		return
+	}
+	if err := r.Platform(r.ctx).ResolveThread(r.ctx, r.followUp.PR.Number, id); err != nil {
+		r.Log.Warn(fmt.Sprintf("failed to resolve review thread %s: %s", label, err))
+		return
+	}
+	r.recordResolved(id)
 }
 
 func prTaskTitle(out model.AgentOutput) string {

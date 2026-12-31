@@ -60,6 +60,8 @@ type Session struct {
 	InUserSession bool `json:"inUserSession,omitempty"`
 	// CreatedTasks are the findings already turned into tasks, saved one by one so a resubmit does not create them again.
 	CreatedTasks []CreatedTask `json:"createdTasks,omitempty"`
+	// RepliedThreads are the review threads already replied to, saved one by one so a resubmit does not reply again.
+	RepliedThreads []RepliedThread `json:"repliedThreads,omitempty"`
 	// Outcome, MemoryUpdate, and MemoryFacts are set by submit for the detached finalize step.
 	Outcome      *model.RunOutcome `json:"outcome,omitempty"`
 	MemoryUpdate string            `json:"memoryUpdate,omitempty"`
@@ -76,6 +78,12 @@ type CreatedTask struct {
 	Files []string `json:"files,omitempty"`
 	// NotInInbox means aven added the task but the edit that keeps it in inbox failed.
 	NotInInbox bool `json:"notInInbox,omitempty"`
+}
+
+// RepliedThread is a review thread a submit replied to, by its platform ID.
+type RepliedThread struct {
+	ID       string `json:"id"`
+	Resolved bool   `json:"resolved,omitempty"`
 }
 
 // Root takes the project state directory (statedir.Project.Dir); so do the other functions here.
