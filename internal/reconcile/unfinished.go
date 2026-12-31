@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leodnlv/vteam/internal/git"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/statedir"
@@ -18,12 +19,18 @@ type WorktreeGit interface {
 	UncommittedChanges(ctx context.Context, dir string) (bool, error)
 	HasUnpushedCommits(ctx context.Context, worktree string) (bool, error)
 	RemoveSavedWorktree(ctx context.Context, repoRoot, worktreeDir, path string) error
+	CommitSHA(ctx context.Context, dir string) (string, error)
+	DeleteBranchAt(ctx context.Context, repoRoot, branch string, commits ...string) (bool, error)
 }
 
 type WorktreeCheck struct {
 	RunID, Path string
 	// Kept is why the worktree was left alone, "" when it was removed.
 	Kept string
+	// Branch is the run's local branch, "" when the run created none or the worktree was kept.
+	Branch string
+	// BranchKept is why Branch was left alone, "" when it was deleted.
+	BranchKept string
 }
 
 // RecoverWorktrees removes the worktrees of unfinished runs, those that ended or were killed without removing theirs, as
@@ -47,6 +54,7 @@ func RecoverWorktrees(ctx context.Context, repoRoot, state string, g WorktreeGit
 		if !ok {
 			continue
 		}
+		head, headErr := g.CommitSHA(ctx, path)
 		c := WorktreeCheck{RunID: run.RunID, Path: path, Kept: reasonToKeep(ctx, g, run, path)}
 		if ctx.Err() != nil {
 			return checks, ctx.Err()
@@ -60,13 +68,35 @@ func RecoverWorktrees(ctx context.Context, repoRoot, state string, g WorktreeGit
 			if !slices.Contains(now, path) {
 				continue
 			}
+			ownBranch := createdBranch(state, run, path)
 			if err := g.RemoveSavedWorktree(context.WithoutCancel(ctx), repoRoot, statedir.WorktreesDir(state), path); err != nil {
 				c.Kept = "it could not be removed: " + err.Error()
+			} else if ownBranch && headErr == nil {
+				c.Branch = run.BranchName
+				c.BranchKept = deleteBranchAt(context.WithoutCancel(ctx), g, repoRoot, c.Branch, head)
 			}
 		}
 		checks = append(checks, c)
 	}
 	return checks, nil
+}
+
+// createdBranch reports whether run created its branch with the worktree. Follow-ups and reviews record the PR's branch,
+// but have a worktree directory of their own and a detached HEAD.
+func createdBranch(state string, run model.RunState, path string) bool {
+	return realPath(git.WorktreePath(statedir.WorktreesDir(state), run.BranchName)) == realPath(path)
+}
+
+// deleteBranchAt deletes the branch if it is at commit, which is on the remote, and otherwise returns why it was kept.
+func deleteBranchAt(ctx context.Context, g WorktreeGit, repoRoot, branch, commit string) string {
+	deleted, err := g.DeleteBranchAt(ctx, repoRoot, branch, commit)
+	switch {
+	case err != nil:
+		return "it could not be deleted: " + err.Error()
+	case !deleted:
+		return "it is not at the commit the worktree had checked out"
+	}
+	return ""
 }
 
 func reasonToKeep(ctx context.Context, g WorktreeGit, run model.RunState, path string) string {

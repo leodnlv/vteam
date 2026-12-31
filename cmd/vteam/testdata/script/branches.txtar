@@ -1,0 +1,45 @@
+# vteam clean deletes the local branches earlier runs left behind, unless they hold commits the remote does not have.
+exec git init -q --bare origin.git
+mkdir app/vteam
+cd app
+exec git init -q -b main
+cp ../files/vteam.config.json vteam/vteam.config.json
+exec git add -A
+exec git commit -q -m init
+exec git remote add origin $WORK/origin.git
+exec git push -q origin main
+
+exec git branch vteam/nothing-done-20260101-100000-coder
+exec git branch vteam/foo
+exec git checkout -q -b vteam/squashed-20260101-110000-coder
+exec git commit -q --allow-empty -m squashed
+exec git checkout -q main
+
+# The remote is out of reach: nothing is deleted.
+exec git remote set-url origin $WORK/gone.git
+exec vteam clean
+stdout 'Kept 2 local branch\(es\) of earlier runs, cannot tell whether their commits are on the remote: .*gone.git'
+exec git branch --list
+stdout 'vteam/nothing-done-'
+
+exec git remote set-url origin $WORK/origin.git
+exec vteam clean
+stdout 'Deleted 1 local branch\(es\) of earlier runs.'
+stdout 'Kept 1 local branch\(es\) with commits that are missing on the remote'
+stdout '^  git branch -D vteam/squashed-20260101-110000-coder$'
+! stdout 'vteam/foo'
+exec git branch --list
+! stdout 'vteam/nothing-done-'
+stdout 'vteam/squashed-'
+stdout 'vteam/foo'
+
+exec git branch -D vteam/squashed-20260101-110000-coder
+exec vteam clean
+stdout 'No leftover local branches found.'
+
+-- files/vteam.config.json --
+{
+  "baseBranch": "main",
+  "platform": "github",
+  "tasks": { "project": "e2e" }
+}

@@ -1510,6 +1510,104 @@ func TestRunRecordsAWorktreeKeptByALateStop(t *testing.T) {
 	}
 }
 
+func TestRunDeletesItsLocalBranch(t *testing.T) {
+	branches := func(t *testing.T, h *harness) string {
+		return gittest.Run(t, h.cwd, "for-each-ref", "--format=%(refname:short)", "refs/heads/vteam")
+	}
+	nothingToCommit := obj{"status": "completed", "summary": "Nothing to fix.", "commitMessage": nil}
+	commitsItself := func(t *testing.T, opts claude.Options) { gittest.Commit(t, opts.Dir, "own.txt", "own\n") }
+	for name, tc := range map[string]struct {
+		output  obj
+		work    func(*testing.T, claude.Options)
+		stop    error
+		reject  bool
+		kept    bool
+		message string
+	}{
+		"pushed": {work: func(t *testing.T, opts claude.Options) {
+			writeFile(t, filepath.Join(opts.Dir, "fix.txt"), "fix")
+		}, message: "local branch deleted"},
+		"nothing committed":             {output: nothingToCommit, message: "local branch deleted"},
+		"stopped":                       {stop: context.Canceled, message: "local branch deleted"},
+		"stopped, keeping the worktree": {stop: ErrStopKeepWorktree, kept: true, message: "worktree kept"},
+		"push rejected": {work: func(t *testing.T, opts claude.Options) {
+			writeFile(t, filepath.Join(opts.Dir, "fix.txt"), "fix")
+		}, reject: true, kept: true, message: "local branch kept, it has commits that were not pushed"},
+		"committed by the agent and not pushed": {output: nothingToCommit, work: commitsItself, kept: true,
+			message: "local branch kept, it has commits that were not pushed"},
+		"stopped after the agent committed": {stop: context.Canceled, work: commitsItself, kept: true,
+			message: "local branch kept, it has commits that were not pushed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+			realRepo(t, h)
+			seedTask(h, model.Task{})
+			h.realGit = &pushHook{Git: git.New(log.Discard())}
+			ctx, cancel := context.WithCancelCause(context.Background())
+			t.Cleanup(func() { cancel(nil) })
+			h.claude.then(func(opts claude.Options) claude.Result {
+				if tc.work != nil {
+					tc.work(t, opts)
+				}
+				if tc.reject {
+					gittest.Run(t, h.cwd, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+				}
+				if tc.stop != nil {
+					cancel(tc.stop)
+					return claude.Result{}
+				}
+				out := obj{"status": "completed", "summary": "Fixed.", "commitMessage": obj{"subject": "fix", "body": "it"}}
+				for k, v := range tc.output {
+					if v == nil {
+						delete(out, k)
+					} else {
+						out[k] = v
+					}
+				}
+				return result(jsonText(out), 0)
+			})
+			agent, err := config.ResolveAgent("test-agent", h.cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = Run(ctx, h.deps(), agent, Options{})
+			if (err != nil) != (tc.stop != nil || tc.reject) {
+				t.Fatalf("err = %v\n%s", err, h.out.String())
+			}
+			if left := branches(t, h); (left != "") != tc.kept {
+				t.Errorf("local branches = %q", left)
+			}
+			requireContains(t, h.out.String(), tc.message)
+		})
+	}
+}
+
+func TestFollowUpLeavesALocalBranchOfThePRAlone(t *testing.T) {
+	h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+	_, origin := realRepo(t, h)
+	gittest.Run(t, origin, "branch", prBranch)
+	gittest.Run(t, h.cwd, "fetch", "-q", "origin")
+	gittest.Run(t, h.cwd, "branch", "--no-track", prBranch, "origin/"+prBranch)
+	h.realGit = &pushHook{Git: git.New(log.Discard())}
+	seedDoneTaskReopened(h)
+	mockPR(h, "open", "mergeable")
+	agentEditing(h, nil, true)
+	h.mustRun()
+	gittest.Run(t, h.cwd, "rev-parse", "--verify", "refs/heads/"+prBranch)
+}
+
+// realRepo makes the harness's project a repository with an origin.
+func realRepo(t *testing.T, h *harness) (cwd, origin string) {
+	t.Helper()
+	origin = gittest.Init(t)
+	gittest.Run(t, h.cwd, "init", "-q", "-b", "main")
+	gittest.Run(t, h.cwd, "config", "user.email", "test@example.com")
+	gittest.Run(t, h.cwd, "config", "user.name", "test")
+	gittest.Run(t, h.cwd, "remote", "add", "origin", origin)
+	return h.cwd, origin
+}
+
 func (h *harness) runState() model.RunState {
 	h.t.Helper()
 	states := runstate.ListSince(h.state, time.Time{})

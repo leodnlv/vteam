@@ -286,7 +286,15 @@ func recoverWorktrees(ctx context.Context, d Deps, section func()) []reconcile.W
 		}
 		d.Log.OK(name)
 		d.Log.Field("run", c.RunID)
-		d.Log.Field("action", "worktree removed")
+		switch {
+		case c.Branch == "":
+			d.Log.Field("action", "worktree removed")
+		case c.BranchKept == "":
+			d.Log.Field("action", "worktree removed, local branch deleted")
+		default:
+			d.Log.Field("action", "worktree removed")
+			d.Log.Field("branch", c.Branch+" kept, "+c.BranchKept)
+		}
 	}
 	if err != nil {
 		section()

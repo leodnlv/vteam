@@ -196,6 +196,10 @@ func (f *fakeWorktrees) DeleteBranch(_ context.Context, _, branch string) error 
 	return nil
 }
 
+func (f *fakeWorktrees) DeleteBranchAt(ctx context.Context, repoRoot, branch string, _ ...string) (bool, error) {
+	return true, f.DeleteBranch(ctx, repoRoot, branch)
+}
+
 // pushHook is real git with a hook that runs after each push and may replace its error or panic, like a crash.
 type pushHook struct {
 	*git.Git

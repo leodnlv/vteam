@@ -20,6 +20,7 @@ import (
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/runlog"
 	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/session"
@@ -44,6 +45,10 @@ type cleanupCall struct {
 	inUse []string
 }
 
+type noBranches struct{ reconcile.BranchGit }
+
+func (noBranches) LeftoverBranches(context.Context, string) ([]string, error) { return nil, nil }
+
 func TestRun(t *testing.T) {
 	cwd := t.TempDir()
 	state := filepath.Join(cwd, "state")
@@ -63,7 +68,7 @@ func TestRun(t *testing.T) {
 	var calls []cleanupCall
 	var out bytes.Buffer
 	Run(context.Background(), Deps{
-		Cwd: cwd, State: state, Out: &out, Host: "box", IsAlive: lock.IsProcessAlive,
+		Cwd: cwd, State: state, Out: &out, Host: "box", IsAlive: lock.IsProcessAlive, Git: noBranches{},
 		Cleanup: func(_ context.Context, _, dir string, inUse func() []string) ([]string, error) {
 			calls = append(calls, cleanupCall{dir, inUse()})
 			return []string{filepath.Join(dir, "idle")}, nil
@@ -81,6 +86,7 @@ func TestRun(t *testing.T) {
 Kept 1 worktree(s) in use by a running agent.
 Removed 1 worktree(s):
   ` + filepath.Join(worktrees, "idle") + `
+No leftover local branches found.
 Broke stale lock: improver.lock
 Returned 1 orphaned task(s) to todo:
   A Dead claim
@@ -141,11 +147,11 @@ Left active (no vteam claim, reset manually if stuck):
 			_ = os.MkdirAll(runstate.LocksDir(state), 0o755)
 			var out bytes.Buffer
 			Run(context.Background(), Deps{
-				Cwd: t.TempDir(), State: state, Out: &out, Host: "box", IsAlive: lock.IsProcessAlive,
+				Cwd: t.TempDir(), State: state, Out: &out, Host: "box", IsAlive: lock.IsProcessAlive, Git: noBranches{},
 				Cleanup: func(context.Context, string, string, func() []string) ([]string, error) { return nil, nil },
 				Tasks:   func() (tasks.Manager, error) { return fake, nil },
 			})
-			want := "=== vteam clean ===\n\nNo orphaned worktrees found.\nNo stale locks found.\n" + tc.want + "\nDone.\n"
+			want := "=== vteam clean ===\n\nNo orphaned worktrees found.\nNo leftover local branches found.\nNo stale locks found.\n" + tc.want + "\nDone.\n"
 			if diff := cmp.Diff(want, out.String()); diff != "" {
 				t.Errorf("(-want +got):\n%s", diff)
 			}
@@ -158,7 +164,7 @@ func TestRunOnAQuietProject(t *testing.T) {
 	_ = os.MkdirAll(runstate.LocksDir(state), 0o755)
 	var out bytes.Buffer
 	Run(context.Background(), Deps{
-		Cwd: cwd, State: state, Out: &out, IsAlive: lock.IsProcessAlive,
+		Cwd: cwd, State: state, Out: &out, IsAlive: lock.IsProcessAlive, Git: noBranches{},
 		Cleanup: func(_ context.Context, _, dir string, _ func() []string) ([]string, error) {
 			if dir != filepath.Join(state, "worktrees") {
 				t.Errorf("default worktree dir = %q", dir)
@@ -167,7 +173,7 @@ func TestRunOnAQuietProject(t *testing.T) {
 		},
 		Tasks: func() (tasks.Manager, error) { return taskstest.New(), nil },
 	})
-	want := "=== vteam clean ===\n\nNo orphaned worktrees found.\nNo stale locks found.\nNo orphaned active tasks found.\n\nDone.\n"
+	want := "=== vteam clean ===\n\nNo orphaned worktrees found.\nNo leftover local branches found.\nNo stale locks found.\nNo orphaned active tasks found.\n\nDone.\n"
 	if diff := cmp.Diff(want, out.String()); diff != "" {
 		t.Error(diff)
 	}
@@ -176,7 +182,7 @@ func TestRunOnAQuietProject(t *testing.T) {
 func TestRunWithoutGitOrConfig(t *testing.T) {
 	var out bytes.Buffer
 	Run(context.Background(), Deps{
-		Cwd: t.TempDir(), Out: &out, IsAlive: lock.IsProcessAlive,
+		Cwd: t.TempDir(), Out: &out, IsAlive: lock.IsProcessAlive, Git: noBranches{},
 		Cleanup: func(context.Context, string, string, func() []string) ([]string, error) {
 			return nil, errors.New("not a git repo")
 		},
@@ -216,7 +222,7 @@ func TestRunRemovesOnlyUnusedDetachedWorktrees(t *testing.T) {
 	}
 
 	Run(ctx, Deps{
-		Cwd: repo, State: state, Out: &bytes.Buffer{}, IsAlive: lock.IsProcessAlive, Cleanup: g.CleanupOrphaned,
+		Cwd: repo, State: state, Out: &bytes.Buffer{}, IsAlive: lock.IsProcessAlive, Cleanup: g.CleanupOrphaned, Git: g,
 		Tasks: func() (tasks.Manager, error) { return taskstest.New(), nil },
 	})
 
@@ -250,7 +256,7 @@ func TestRunKeepsTheWorktreeOfARunThatWaitedForAKilledOne(t *testing.T) {
 	writeRunLock(t, state, "coder", os.Getpid(), "20260101-100000-coder")
 
 	Run(context.Background(), Deps{
-		Cwd: repo, State: state, Out: &bytes.Buffer{}, IsAlive: lock.IsProcessAlive, Cleanup: g.CleanupOrphaned,
+		Cwd: repo, State: state, Out: &bytes.Buffer{}, IsAlive: lock.IsProcessAlive, Cleanup: g.CleanupOrphaned, Git: g,
 		Tasks: func() (tasks.Manager, error) { return taskstest.New(), nil },
 	})
 
@@ -281,7 +287,7 @@ func TestRunPrunesOldRunStatesAndLogs(t *testing.T) {
 	}
 	var out bytes.Buffer
 	Run(context.Background(), Deps{
-		Cwd: t.TempDir(), State: state, Out: &out, IsAlive: lock.IsProcessAlive,
+		Cwd: t.TempDir(), State: state, Out: &out, IsAlive: lock.IsProcessAlive, Git: noBranches{},
 		Cleanup: func(context.Context, string, string, func() []string) ([]string, error) { return nil, nil },
 		Tasks:   func() (tasks.Manager, error) { return taskstest.New(), nil },
 	})
