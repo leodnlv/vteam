@@ -37,10 +37,10 @@ func responder(responses map[string]string, failures ...string) *execx.Fake {
 }
 
 func TestNewPicksThePlatform(t *testing.T) {
-	if _, ok := New(model.GitHub, "/r").(*GitHub); !ok {
+	if _, ok := New(model.GitHub, "/r")(ctx).(*GitHub); !ok {
 		t.Error("github")
 	}
-	if gl, ok := New(model.GitLab, "/r").(*GitLab); !ok || gl.Dir != "/r" {
+	if gl, ok := New(model.GitLab, "/r")(ctx).(*GitLab); !ok || gl.Dir != "/r" {
 		t.Error("gitlab")
 	}
 }

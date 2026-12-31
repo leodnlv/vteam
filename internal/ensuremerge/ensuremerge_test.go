@@ -85,7 +85,7 @@ func newHarness(prFn func(string) (model.PullRequestInfo, error), ts ...model.Ta
 func (h *harness) sweep(t *testing.T) Result {
 	t.Helper()
 	l := log.New(&h.out, &h.out)
-	res, err := Sweep(context.Background(), Deps{Config: cfg, Log: l, Tasks: h.tasks, Platform: h.platform})
+	res, err := Sweep(context.Background(), Deps{Config: cfg, Log: l, Tasks: h.tasks, Platform: platform.Fixed(h.platform)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestSweepStop(t *testing.T) {
 		cancel()
 		return labelled(url)
 	}, reviewTask("A", map[string]string{"pr-url": prURL}), reviewTask("B", map[string]string{"pr-url": prURL}))
-	res, err := Sweep(ctx, Deps{Config: cfg, Log: log.New(&h.out, &h.out), Tasks: h.tasks, Platform: h.platform})
+	res, err := Sweep(ctx, Deps{Config: cfg, Log: log.New(&h.out, &h.out), Tasks: h.tasks, Platform: platform.Fixed(h.platform)})
 	if err != nil {
 		t.Fatal(err)
 	}

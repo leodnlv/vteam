@@ -58,7 +58,7 @@ type Deps struct {
 	Tasks    tasks.Manager
 	Claude   claude.Runner
 	Git      Worktrees
-	Platform platform.Platform
+	Platform platform.Lazy
 	Workmux  workmux.Client
 	// Notifier is optional; nil means no notifications.
 	Notifier notify.Notifier
@@ -408,14 +408,14 @@ func (r *runner) pickWork() (done bool, err error) {
 		if !r.agent.Worktree || existing == "" {
 			return false, nil
 		}
-		pr, err := r.Platform.PullRequest(r.ctx, existing)
+		pr, err := r.Platform(r.ctx).PullRequest(r.ctx, existing)
 		if err != nil {
 			return true, err
 		}
 		if pr.State != model.PROpen {
 			return true, r.parkTaskWithClosedPR(pr)
 		}
-		threads, err := r.Platform.OpenReviewThreads(r.ctx, pr.Number)
+		threads, err := r.Platform(r.ctx).OpenReviewThreads(r.ctx, pr.Number)
 		if err != nil {
 			return true, err
 		}
@@ -877,7 +877,7 @@ func (r *runner) createPR(out model.AgentOutput) error {
 	if summary != "" {
 		title += ": " + summary
 	}
-	url, err := r.Platform.CreatePR(r.ctx, platform.PRRequest{
+	url, err := r.Platform(r.ctx).CreatePR(r.ctx, platform.PRRequest{
 		Branch: r.worktree.Branch, BaseBranch: r.Config.BaseBranch, Title: title, Body: body, Labels: r.agent.PRCreateLabels,
 	})
 	if err == nil && url == "" {
@@ -899,7 +899,7 @@ func (r *runner) createPR(out model.AgentOutput) error {
 }
 
 func (r *runner) openPRForBranch(branch string) string {
-	prs, err := r.Platform.OpenPRs(r.ctx)
+	prs, err := r.Platform(r.ctx).OpenPRs(r.ctx)
 	if err != nil {
 		r.Log.Warn("failed to look for an open PR: " + err.Error())
 		return ""
@@ -1020,13 +1020,13 @@ func (r *runner) postThreadReplies(replies []model.ThreadReply, sha string) int 
 			continue
 		}
 		body := fmt.Sprintf("🤖 **vteam %s:** %s\n\nFixed in %s.", r.agent.Name, reply.Body, short(sha))
-		if err := r.Platform.ReplyToThread(r.ctx, number, thread.ID, body); err != nil {
+		if err := r.Platform(r.ctx).ReplyToThread(r.ctx, number, thread.ID, body); err != nil {
 			r.Log.Warn(fmt.Sprintf("failed to reply to review thread %s: %s", reply.Thread, err))
 			continue
 		}
 		posted++
 		if r.agent.ResolveThreads {
-			if err := r.Platform.ResolveThread(r.ctx, number, thread.ID); err != nil {
+			if err := r.Platform(r.ctx).ResolveThread(r.ctx, number, thread.ID); err != nil {
 				r.Log.Warn(fmt.Sprintf("failed to resolve review thread %s: %s", reply.Thread, err))
 			}
 		}

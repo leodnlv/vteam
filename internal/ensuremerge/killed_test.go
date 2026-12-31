@@ -13,6 +13,7 @@ import (
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/platform"
 	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/statedir"
 	"github.com/leodnlv/vteam/internal/tasks"
@@ -88,7 +89,7 @@ func sweepKilled(t *testing.T, ctx context.Context, state string, m tasks.Manage
 	var out bytes.Buffer
 	l := log.New(&out, &out)
 	p := &fakePlatform{pr: pr(nil), calls: &[]string{}}
-	res, err := Sweep(ctx, Deps{Cwd: state, State: state, Config: cfg, Log: l, Tasks: m, Platform: p, Git: g, IsAlive: lock.IsProcessAlive, Host: "box"})
+	res, err := Sweep(ctx, Deps{Cwd: state, State: state, Config: cfg, Log: l, Tasks: m, Platform: platform.Fixed(p), Git: g, IsAlive: lock.IsProcessAlive, Host: "box"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -37,7 +37,7 @@ type Deps struct {
 	Config   *config.Config
 	Log      *log.Logger
 	Tasks    tasks.Manager
-	Platform platform.Platform
+	Platform platform.Lazy
 	Workmux  workmux.Client
 	// Finalize starts a detached finalize of a submitted session; nil leaves such sessions alone.
 	Finalize func(session.Session) error
@@ -138,7 +138,7 @@ var mergeabilityText = map[model.PRMergeability]string{
 }
 
 func ensure(ctx context.Context, d Deps, t model.Task) (outcome, error) {
-	pr, err := d.Platform.PullRequest(ctx, t.Metadata[model.MetaPRURL])
+	pr, err := d.Platform(ctx).PullRequest(ctx, t.Metadata[model.MetaPRURL])
 	if err != nil {
 		return 0, err
 	}
@@ -183,7 +183,7 @@ func ensure(ctx context.Context, d Deps, t model.Task) (outcome, error) {
 	// Remove the label before reopening: if the task update then fails, the task stays in review and the label
 	// can be re-added, instead of the task reopening on every tick after each push.
 	if changesRequested {
-		if err := d.Platform.RemoveLabel(ctx, pr.Number, label); err != nil {
+		if err := d.Platform(ctx).RemoveLabel(ctx, pr.Number, label); err != nil {
 			return 0, err
 		}
 	}
