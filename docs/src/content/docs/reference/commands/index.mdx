@@ -13,6 +13,7 @@ vteam run <agent>                       # run a specific agent
 vteam run <agent> --focus "..."         # run with priority context injected into the prompt
 vteam run <agent> --task <ref>          # input: task agents: claim this task instead of the next by priority
 vteam run <agent> --interactive         # open the prompt in an interactive Claude session in a workmux window
+vteam submit                            # submit an interactive session's output (Claude runs this for you)
 vteam status                            # running agents, scheduler state, next picks, tasks needing attention
 vteam status --all                      # every registered project in one view
 vteam clean                             # remove unused worktrees, delete leftover local branches, break stale locks, release orphaned tasks, delete old logs
@@ -31,6 +32,7 @@ vteam skill uninstall                   # remove them again
 | `vteam` | [TUI](/reference/commands/tui/) |
 | `vteam init` | [init](/reference/commands/init/) |
 | `vteam run` | [run](/reference/commands/run/) |
+| `vteam submit` | [Interactive mode](/guides/interactive-mode/) |
 | `vteam cron` | [cron](/reference/commands/cron/) |
 | `vteam ensure-merge` | [ensure-merge](/reference/commands/ensure-merge/) |
 | `vteam status` | [status](/reference/commands/status/) |

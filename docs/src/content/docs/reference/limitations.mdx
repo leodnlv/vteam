@@ -5,7 +5,7 @@ description: Known limitations to keep in mind when running vteam.
 
 - **No budget caps**: There's no `--max-budget-usd` on agent runs. A single improver or coder invocation uses one Claude session with no spending limit. Monitor usage via your Anthropic dashboard.
 - **No rollback**: If the coder's changes break something, you close the PR. There's no automatic revert mechanism.
-- **Reviews post as you**: the [reviewer](/agents/reviewer/) posts through your `gh`/`glab` login, so teammates see the reviews under your name. Every review and inline comment is marked `🤖 vteam <agent>`.
+- **Reviews post as you**: the [reviewer](/agents/reviewer/) posts through your `gh`/`glab` login, so teammates see the reviews under your name, unless you give it a [bot identity](/configuration/identities/). Every review and inline comment is marked `🤖 vteam <agent>`.
 - **One reviewer run per head**: an interactive review session holds no lock on its PR, so a headless run of the same agent may review that PR before the session submits.
 - **Title-based dedup only**: Duplicate detection relies on Claude reading existing task titles in its prompt. Similar but differently-worded findings may slip through. See [Deduplication](/concepts/deduplication/).
 - **One `aven show` per task**: `aven list --json` doesn't include metadata or descriptions, so building the task index runs `aven show --full --json` for every labelled task (8 at a time). Large projects make prompt building slower.
