@@ -145,7 +145,7 @@ func TestConcurrentWritesOfOneRun(t *testing.T) {
 			if err := Write(cwd, state); err != nil {
 				t.Error(err)
 			}
-			if runs := List(cwd); len(runs) != 1 {
+			if runs := ListSince(cwd, time.Time{}); len(runs) != 1 {
 				t.Errorf("listed %d runs while writing, want 1", len(runs))
 			}
 		})
@@ -269,8 +269,8 @@ func TestListSinceSkipsOldFilesByName(t *testing.T) {
 	if diff := cmp.Diff(want, runIDs(ListSince(dir, since))); diff != "" {
 		t.Errorf("(-want +got):\n%s", diff)
 	}
-	if got := List(dir); len(got) != 6 {
-		t.Errorf("List = %v, want every state", runIDs(got))
+	if got := ListSince(dir, time.Time{}); len(got) != 6 {
+		t.Errorf("ListSince the zero time = %v, want every state", runIDs(got))
 	}
 }
 

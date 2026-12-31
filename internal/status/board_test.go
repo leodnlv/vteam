@@ -85,8 +85,8 @@ func TestLoadOverviewBuildsTheBoard(t *testing.T) {
 	if diff := cmp.Diff(wantRoles, roles); diff != "" {
 		t.Errorf("roles (-want +got):\n%s", diff)
 	}
-	if len(o.Board.Projects) != 1 || o.Board.Projects[0].Name != "app" || o.Board.Projects[0].Row != o.Projects[1] {
-		t.Errorf("projects = %+v", o.Board.Projects)
+	if rows := o.ProjectRows(); len(o.Projects) != 1 || o.Projects[0].Name != "app" || rows[0].Line != o.Lines()[2] {
+		t.Errorf("projects = %+v", o.Projects)
 	}
 }
 

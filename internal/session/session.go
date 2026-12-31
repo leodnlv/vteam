@@ -155,10 +155,16 @@ func List(state string) []Session {
 	return sessions
 }
 
+// IsOpen reports whether the session still works on its task.
+func (s Session) IsOpen() bool { return s.Status == Open || s.Status == Submitting }
+
+// HoldsWorktree reports whether the session is not yet submitted or removed, so its worktree must be left alone.
+func (s Session) HoldsWorktree() bool { return s.Status != Submitted && s.Status != Removed }
+
 func ListOpen(state string) []Session {
 	var open []Session
 	for _, s := range List(state) {
-		if s.Status == Open || s.Status == Submitting {
+		if s.IsOpen() {
 			open = append(open, s)
 		}
 	}
@@ -169,7 +175,7 @@ func ListOpen(state string) []Session {
 func WorktreePaths(state string) []string {
 	var paths []string
 	for _, s := range List(state) {
-		if s.Status != Submitted && s.Status != Removed {
+		if s.HoldsWorktree() {
 			paths = append(paths, s.WorktreePath)
 		}
 	}

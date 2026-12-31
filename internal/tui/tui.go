@@ -9,6 +9,7 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/leodnlv/vteam/internal/ansi"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/schedule"
@@ -77,10 +78,11 @@ type Deps struct {
 type overviewState struct {
 	window time.Duration
 	// gen counts restarts of the refresh loop (refresh, window switch); results and ticks of an older loop are dropped.
-	gen int
-	// sections are every status section after Projects; board is what Projects and the pipeline are drawn from.
+	gen      int
+	snapshot status.Overview
+	// rows and sections (every section after Projects, for scope) are rendered from snapshot by renderSnapshot.
+	rows     []status.ProjectRow
 	sections []string
-	board    status.Board
 	// scope is the project the pipeline shows, "" for all; focus the stage ⏎ lists.
 	scope string
 	focus status.Stage
@@ -121,6 +123,7 @@ func New(ctx context.Context, deps Deps) Model {
 }
 
 func Run(ctx context.Context, deps Deps) error {
+	ansi.DetectColors()
 	_, err := tea.NewProgram(New(ctx, deps), tea.WithContext(ctx)).Run()
 	return err
 }
@@ -188,14 +191,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.overview.err = firstLine(msg.err.Error())
 		} else {
-			m.overview.sections = splitLines(msg.overview.Sections)
-			m.overview.board = msg.overview.Board
-			for i := range m.overview.board.Projects {
-				m.overview.board.Projects[i].Sections = splitLines(m.overview.board.Projects[i].Sections)
-			}
-			if !slices.ContainsFunc(m.overview.board.Projects, func(p status.BoardProject) bool { return p.Name == m.overview.scope }) {
+			m.overview.snapshot = msg.overview
+			if !slices.ContainsFunc(m.overview.snapshot.Projects, func(p status.LoadedProject) bool { return p.Name == m.overview.scope }) {
 				m.overview.scope = ""
 			}
+			m = m.renderSnapshot()
 		}
 		wait := max(0, StatusRefreshInterval-m.deps.Now().Sub(msg.started))
 		gen := m.overview.gen

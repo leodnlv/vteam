@@ -34,6 +34,9 @@ type Job struct {
 // ID names the job across projects: <project key>/<name>.
 func (j Job) ID() string { return j.Project.Key + "/" + j.Name }
 
+// ShortID names the job within its project.
+func (j Job) ShortID() string { return j.Name }
+
 // FindJobs returns the enabled jobs of every registered project whose repository still uses it, sorted by
 // project and name. Jobs whose agent no longer loads are skipped.
 func FindJobs(root string) []Job {
@@ -93,15 +96,11 @@ func NextRun(expr string, now time.Time) time.Time {
 
 func padEnd(s string, n int) string { return log.PadEnd(s, n) }
 
-// RenderScheduler renders the Scheduler section shared by vteam status and vteam cron start. With a project, it
-// lists that project's crons by name; without one (nil), the crons of every project by ID.
-func RenderScheduler(root string, project *statedir.Project, now time.Time) []string {
+// RenderScheduler renders the Scheduler section shared by vteam status and vteam cron start: the state of the scheduler
+// with pid (0 when none runs) and jobs, each named by label.
+func RenderScheduler(pid int, jobs []Job, label func(Job) string, now time.Time) []string {
 	lines := []string{log.FormatSection("Scheduler")}
-	jobs, label := FindJobs(root), Job.ID
-	if project != nil {
-		jobs, label = ProjectJobs(*project), func(j Job) string { return j.Name }
-	}
-	switch pid := ReadPID(root); {
+	switch {
 	case pid != 0:
 		lines = append(lines, log.FormatListItem(ansi.OK("✓"), "running "+ansi.Muted(fmt.Sprintf("(pid %d)", pid))))
 	case len(jobs) > 0:
@@ -226,7 +225,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	}
 	defer func() { _ = os.Remove(PIDPath(s.Root)) }()
 
-	s.Log.Println(strings.Join(RenderScheduler(s.Root, nil, s.Now()), "\n"))
+	s.Log.Println(strings.Join(RenderScheduler(ReadPID(s.Root), FindJobs(s.Root), Job.ID, s.Now()), "\n"))
 	s.Log.Section("Activity")
 	s.Log.Step("waiting for jobs " + ansi.Muted("(Ctrl+C to stop)"))
 

@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/schedule"
 	"github.com/leodnlv/vteam/internal/status"
 )
 
@@ -33,12 +34,17 @@ func newTestModel(t *testing.T, render func(context.Context) ([]string, error)) 
 	return update(t, m, tea.WindowSizeMsg{Width: 100, Height: 20})
 }
 
-// overviewOf splits rendered status lines into an Overview without a board: a banner and the sections after it.
+// schedulerRows are the rows overviewOf shows above its lines: the section heading and the scheduler's state.
+const schedulerRows = 2
+
+// overviewOf is an Overview of no projects, which shows only the Scheduler section, with a cron named after each line
+// but the first (the banner).
 func overviewOf(lines []string) status.Overview {
-	if len(lines) == 0 {
-		return status.Overview{}
+	var o status.Overview
+	for _, line := range lines[min(1, len(lines)):] {
+		o.Jobs = append(o.Jobs, schedule.Job{Name: line})
 	}
-	return status.Overview{Banner: lines[0], Sections: lines[1:]}
+	return o
 }
 
 func overviewModel(t *testing.T, render func(context.Context) ([]string, error)) Model {
@@ -122,7 +128,7 @@ func TestViewFillsTheTerminalExactly(t *testing.T) {
 
 func TestOverviewDropsBannerAndShowsStatus(t *testing.T) {
 	m := overviewModel(t, nil)
-	m = update(t, m, statusMsg{overview: overviewOf([]string{"vteam ▸ status", "\n▍ Running  ───", "  · nothing running"}), started: fixedNow})
+	m = update(t, m, statusMsg{overview: status.Overview{Projects: []status.LoadedProject{{Name: "app"}}}, started: fixedNow})
 	out := screen(m)
 	if strings.Contains(out, "vteam ▸ status") {
 		t.Error("status banner should be dropped; the header replaces it")
@@ -175,7 +181,7 @@ func TestTabTogglesAgentsFocus(t *testing.T) {
 
 func TestOverviewScrollingClampsAndSupportsVimKeys(t *testing.T) {
 	m := overviewModel(t, nil)
-	m = update(t, m, statusMsg{overview: overviewOf(statusLines(50)), started: fixedNow})
+	m = update(t, m, statusMsg{overview: overviewOf(statusLines(50 - schedulerRows)), started: fixedNow})
 	maxOffset := 50 - m.bodyHeight()
 
 	m = press(t, m, "j", "j")
