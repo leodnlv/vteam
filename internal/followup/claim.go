@@ -144,8 +144,15 @@ func (s Claims) Take(req Request, agent, runID string, pid int) (c Claim, ok boo
 	return c, true, nil
 }
 
+// letGo saves what a claim still owes, without its holder.
+func (s Claims) letGo(c Claim) error {
+	c.RunID, c.PID = "", 0
+	return s.Save(c)
+}
+
 // Release lets go of a claim whose follow-up did not finish. The label goes back on, so the pull request is picked again;
 // after MaxFailures failed ones in a row it is given up on instead. On an error the claim stays, for Recover to finish.
+// The caller holds c, and keeps holding it until the platform calls are done: once let go, the claim can be someone else's.
 func (s Claims) Release(ctx context.Context, p platform.Platform, c Claim, failed bool) (gaveUp bool, err error) {
 	if failed {
 		c.Failures++
@@ -153,18 +160,14 @@ func (s Claims) Release(ctx context.Context, p platform.Platform, c Claim, faile
 			return true, s.GiveUp(ctx, p, c, fmt.Sprintf("%d run(s) in a row failed before they finished. Their logs have the errors.", c.Failures))
 		}
 	}
-	c.RunID, c.PID = "", 0
-	if err := s.Save(c); err != nil {
-		return false, err
-	}
 	if c.Label != "" {
 		if err := p.AddLabel(ctx, c.Number, c.Label); err != nil {
-			return false, fmt.Errorf("put the %q label back on PR #%d: %w", c.Label, c.Number, err)
+			return false, errors.Join(fmt.Errorf("put the %q label back on PR #%d: %w", c.Label, c.Number, err), s.letGo(c))
 		}
 		c.Label = ""
 	}
 	if c.Failures > 0 {
-		return false, s.Save(c)
+		return false, s.letGo(c)
 	}
 	return false, s.Drop(c.Number)
 }
@@ -177,18 +180,19 @@ func IsStuckComment(body string) bool {
 }
 
 // GiveUp ends the follow-ups on a pull request until a person asks again: it gets StuckLabel and a comment with the
-// reason. On an error the claim stays, so the pull request is not picked for its conflicts and Recover tries again.
+// reason. On an error the claim stays, so the pull request is not picked for its conflicts and Recover tries again. Like
+// Release, it holds c until the platform calls are done.
 func (s Claims) GiveUp(ctx context.Context, p platform.Platform, c Claim, reason string) error {
-	c = Claim{Number: c.Number, URL: c.URL, Agent: c.Agent, StuckReason: strings.TrimSpace(reason)}
+	c = Claim{Number: c.Number, URL: c.URL, Agent: c.Agent, RunID: c.RunID, PID: c.PID, StuckReason: strings.TrimSpace(reason)}
 	if err := s.Save(c); err != nil {
 		return err
 	}
 	if err := p.AddLabel(ctx, c.Number, StuckLabel); err != nil {
-		return fmt.Errorf("add the %q label to PR #%d: %w", StuckLabel, c.Number, err)
+		return errors.Join(fmt.Errorf("add the %q label to PR #%d: %w", StuckLabel, c.Number, err), s.letGo(c))
 	}
 	body := fmt.Sprintf("🤖 **vteam %s:** %s\n\n%s\n\nAdd the `%s` label to have me try again.", c.Agent, stuckIntro, c.StuckReason, s.AskLabel)
 	if err := p.PostComment(ctx, c.Number, body); err != nil {
-		return fmt.Errorf("comment on PR #%d: %w", c.Number, err)
+		return errors.Join(fmt.Errorf("comment on PR #%d: %w", c.Number, err), s.letGo(c))
 	}
 	return s.Drop(c.Number)
 }
@@ -224,7 +228,7 @@ func (s Claims) Recover(ctx context.Context, p platform.Lazy, lockTimeout time.D
 
 // recover reports false when there was nothing to do: somebody took the claim, or it only counts failures.
 func (s Claims) recover(ctx context.Context, p platform.Lazy, number int, lockTimeout time.Duration) (r Recovery, report bool) {
-	c, ok, err := s.takeOver(ctx, number, lockTimeout)
+	c, held, ok, err := s.takeOver(ctx, number, lockTimeout)
 	if err != nil || !ok {
 		return Recovery{Claim: Claim{Number: number}, Err: err}, err != nil
 	}
@@ -236,9 +240,9 @@ func (s Claims) recover(ctx context.Context, p platform.Lazy, number int, lockTi
 	case pr.State != model.PROpen:
 		r.Closed, r.Err = true, s.Drop(number)
 	case c.StuckReason != "":
-		r.GaveUp, r.Err = true, s.GiveUp(ctx, p(ctx), c, c.StuckReason)
+		r.GaveUp, r.Err = true, s.GiveUp(ctx, p(ctx), held, c.StuckReason)
 	case c.killed() || c.Label != "" || c.RunID != "":
-		r.GaveUp, r.Err = s.Release(ctx, p(ctx), c, c.killed())
+		r.GaveUp, r.Err = s.Release(ctx, p(ctx), held, c.killed())
 	default:
 		r.Err = s.Save(c)
 		return r, r.Err != nil
@@ -246,18 +250,18 @@ func (s Claims) recover(ctx context.Context, p platform.Lazy, number int, lockTi
 	return r, true
 }
 
-// takeOver holds the claim for this process, so no run takes it meanwhile, and returns it as it was.
-func (s Claims) takeOver(ctx context.Context, number int, lockTimeout time.Duration) (Claim, bool, error) {
+// takeOver holds the claim for this process, so no run takes it meanwhile. It returns the claim as it was and as held now.
+func (s Claims) takeOver(ctx context.Context, number int, lockTimeout time.Duration) (was, held Claim, ok bool, err error) {
 	l, err := lock.Acquire(ctx, runstate.ClaimLock(s.State), "merge-ensurer", lockTimeout)
 	if err != nil {
-		return Claim{}, false, err
+		return Claim{}, Claim{}, false, err
 	}
 	defer l.Release()
-	c, found := s.Load(number)
-	if !found || s.held(c) {
-		return Claim{}, false, nil
+	was, found := s.Load(number)
+	if !found || s.held(was) {
+		return Claim{}, Claim{}, false, nil
 	}
-	taken := c
-	taken.RunID, taken.PID = "", os.Getpid()
-	return c, true, s.Save(taken)
+	held = was
+	held.RunID, held.PID = "", os.Getpid()
+	return was, held, true, s.Save(held)
 }

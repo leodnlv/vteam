@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/leodnlv/vteam/internal/ansi"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
@@ -355,7 +356,7 @@ func threadsIntro(f model.PRFollowUpContext, hasTask bool) string {
 
 func followUpDiff(patch string) string {
 	if len(patch) <= MaxReviewPatch {
-		return "### Diff\n\nWhat the pull request changes so far:\n\n```diff\n" + strings.TrimRight(patch, "\n") + "\n```"
+		return "### Diff\n\nWhat the pull request changes so far:\n\n```diff\n" + strings.TrimRight(ansi.ShowEscapes(patch), "\n") + "\n```"
 	}
 	lines := []string{"### Diff", "", fmt.Sprintf("The diff is too large to include here (%d bytes). The pull request changes these files:", len(patch)), ""}
 	for _, f := range review.ParseDiff(patch).Files() {

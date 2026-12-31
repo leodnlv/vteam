@@ -27,6 +27,8 @@ type fakePlatform struct {
 	addErr, writeErr error
 	added, posted    []string
 	onLookup         func()
+	// onWrite runs once a label or comment is on the pull request, while the call has not returned yet.
+	onWrite func()
 }
 
 func (f *fakePlatform) PullRequest(context.Context, string) (model.PullRequestInfo, error) {
@@ -40,12 +42,18 @@ func (f *fakePlatform) AddLabel(_ context.Context, _ int, label string) error {
 	if f.addErr == nil {
 		f.added = append(f.added, label)
 	}
+	if f.onWrite != nil {
+		f.onWrite()
+	}
 	return f.addErr
 }
 
 func (f *fakePlatform) PostComment(_ context.Context, _ int, body string) error {
 	if f.writeErr == nil {
 		f.posted = append(f.posted, body)
+	}
+	if f.onWrite != nil {
+		f.onWrite()
 	}
 	return f.writeErr
 }
@@ -228,6 +236,54 @@ func TestRecoverHoldsTheClaimMeanwhile(t *testing.T) {
 	}
 	if _, err := s.Recover(context.Background(), platform.Fixed(p), time.Second); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClaimIsHeldUntilThePlatformCallsAreDone(t *testing.T) {
+	ctx := context.Background()
+	mine := Claim{Number: 5, URL: "u", Agent: "coder", RunID: "run-1", PID: os.Getpid(), Label: ask}
+	killed := mine
+	killed.PID = deadPID
+	killedTwice := killed
+	killedTwice.Failures = 2
+	recoverAll := func(s Claims, p platform.Platform) error {
+		_, err := s.Recover(ctx, platform.Fixed(p), time.Second)
+		return err
+	}
+	for name, tt := range map[string]struct {
+		claim         Claim
+		end           func(Claims, platform.Platform) error
+		added, posted int
+	}{
+		"release":                      {mine, func(s Claims, p platform.Platform) error { _, err := s.Release(ctx, p, mine, false); return err }, 1, 0},
+		"release after a failure":      {mine, func(s Claims, p platform.Platform) error { _, err := s.Release(ctx, p, mine, true); return err }, 1, 0},
+		"give up":                      {mine, func(s Claims, p platform.Platform) error { return s.GiveUp(ctx, p, mine, "why") }, 1, 1},
+		"recovery that gives it back":  {killed, recoverAll, 1, 0},
+		"recovery that gives up on it": {killedTwice, recoverAll, 1, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newClaims(t)
+			s.mustSave(t, tt.claim)
+			p := &fakePlatform{state: model.PROpen}
+			p.onWrite = func() {
+				p.onWrite = nil
+				if _, ok, err := s.Take(Request{PR: openPR(5, "1", "conflicting", ask), Labelled: true}, "other", "run-2", os.Getpid()); ok || err != nil {
+					t.Errorf("another run took the claim: %t, %v", ok, err)
+				}
+				if got, err := s.Recover(ctx, platform.Fixed(p), time.Second); len(got) != 0 || err != nil {
+					t.Errorf("another sweep recovered the claim: %+v, %v", got, err)
+				}
+			}
+			if err := tt.end(s, p); err != nil {
+				t.Fatal(err)
+			}
+			if len(p.added) != tt.added || len(p.posted) != tt.posted {
+				t.Errorf("added %q, posted %q", p.added, p.posted)
+			}
+			if c, ok := s.Load(5); ok && (c.PID != 0 || c.RunID != "") {
+				t.Errorf("still held: %+v", c)
+			}
+		})
 	}
 }
 
