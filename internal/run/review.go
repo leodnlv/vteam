@@ -3,8 +3,6 @@ package run
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -256,19 +254,6 @@ func (r *runner) withdrawApproval() {
 		return
 	}
 	r.Log.Step("withdrew the approval of " + short(cr.PreviousSHA))
-}
-
-// removeEmptyParents deletes the empty directories from path's parent up to and including root. A branch name with
-// slashes nests the worktree, so there can be more than one.
-func removeEmptyParents(path, root string) {
-	if root == "" {
-		return
-	}
-	for dir := filepath.Dir(path); strings.HasPrefix(dir, root); dir = filepath.Dir(dir) {
-		if os.Remove(dir) != nil {
-			return
-		}
-	}
 }
 
 // misplacedComments lists the review comments that do not sit exactly on a commentable line of the diff, with the

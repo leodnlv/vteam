@@ -1,0 +1,166 @@
+package run
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/leodnlv/vteam/internal/execx"
+	"github.com/leodnlv/vteam/internal/lock"
+	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/tasks"
+)
+
+func (r *runner) claimTask() (*model.Task, error) {
+	claimLock, err := lock.Acquire(r.ctx, filepath.Join(LocksDir(r.State), "task-claim"), r.agent.Name, r.LockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	defer claimLock.Release()
+	ready, err := r.Tasks.ListReady(r.ctx)
+	if err != nil {
+		return nil, err
+	}
+	task, ok, err := r.chooseTask(ready)
+	if err != nil || !ok {
+		return nil, err
+	}
+	claim := tasks.ClaimMetadata(r.runID, r.PID, r.Host)
+	if r.interactive {
+		claim = tasks.SessionClaimMetadata(r.runID, r.Host)
+	}
+	u := tasks.Update{Status: model.StatusActive, Metadata: claim}
+	if tasks.HasReviewLabel(task) {
+		u.RemoveLabels = []string{tasks.ReviewLabel}
+	}
+	if err := r.Tasks.Update(r.ctx, task.Ref, u); err != nil {
+		return nil, err
+	}
+	return &task, nil
+}
+
+func (r *runner) chooseTask(ready []model.Task) (model.Task, bool, error) {
+	if r.chosenTask == "" {
+		task, ok := tasks.PickNext(ready, r.agent.TaskFilter, r.Config.Tasks.MaxRetries)
+		return task, ok, nil
+	}
+	i := slices.IndexFunc(ready, func(t model.Task) bool { return strings.EqualFold(t.Ref, r.chosenTask) })
+	if i < 0 {
+		return model.Task{}, false, fmt.Errorf("task %s is not ready: it must be a todo task labelled %q with no open dependencies, not claimed by another run", r.chosenTask, r.Config.Tasks.Label)
+	}
+	if !tasks.MatchesFilter(ready[i], r.agent.TaskFilter) {
+		return model.Task{}, false, fmt.Errorf("task %s is not routed to %s: it does not match the agent's taskFilter", ready[i].Ref, r.agent.Name)
+	}
+	return ready[i], true, nil
+}
+
+func (r *runner) claimKeys() []string {
+	if r.interactive {
+		return tasks.SessionClaimKeys
+	}
+	return tasks.ClaimKeys
+}
+
+func (r *runner) parkTaskWithClosedPR(pr model.PullRequestInfo) error {
+	r.Log.Warn(fmt.Sprintf("PR %s is %s, moving task to backlog", pr.URL, pr.State))
+	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{Status: model.StatusBacklog, RemoveMetadata: r.claimKeys()}); err != nil {
+		return err
+	}
+	r.settled = true
+	r.addNote(r.task.Ref, fmt.Sprintf("%s: skipped\n\nPR %s is %s, so there is no branch to push to. Remove the pr-url metadata and move the task to todo to start over on a new branch.", r.agent.Name, pr.URL, pr.State))
+	return nil
+}
+
+// parkTaskWithoutPR moves the task to backlog, not todo, because a retry would redo the pushed work on a new branch.
+func (r *runner) parkTaskWithoutPR(prErr error) error {
+	branch := r.worktree.Branch
+	remove := slices.Clone(r.claimKeys())
+	if r.task.Metadata[model.MetaCompleted] != "" {
+		remove = append(remove, model.MetaCompleted)
+	}
+	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
+		Status:         model.StatusBacklog,
+		Metadata:       map[string]string{model.MetaBranch: branch},
+		RemoveMetadata: remove,
+	}); err != nil {
+		return err
+	}
+	r.settled = true
+	r.Log.Warn(fmt.Sprintf("task %s moved to backlog", r.task.Ref))
+	reason := prErr.Error()
+	var cmdErr *execx.Error
+	if errors.As(prErr, &cmdErr) {
+		reason = cmdErr.Output()
+	}
+	r.extraNotes = append(r.extraNotes, tasks.PRFailedParagraph(branch, reason),
+		"Open the PR by hand, then set the pr-url metadata to its URL and the status to active, so the merge ensurer tracks it. Moving the task to todo without a pr-url starts over on a new branch.")
+	return nil
+}
+
+// settleWithoutPR settles the task of an agent that never pushes: done when it completed, otherwise back to todo
+// with one more retry, so a task the agent keeps failing on stops being picked.
+func (r *runner) settleWithoutPR(out model.AgentOutput) error {
+	if out.Status == model.OutputCompleted {
+		err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
+			Status:         model.StatusDone,
+			Metadata:       map[string]string{model.MetaCompleted: model.ISOTime(r.Now())},
+			RemoveMetadata: r.claimKeys(),
+			AddLabels:      tasks.AgentLabels(r.Config.Tasks, r.agent.Name),
+		})
+		if err != nil {
+			return err
+		}
+		r.settled = true
+		r.Log.OK(fmt.Sprintf("task %s done", r.task.Ref))
+		return nil
+	}
+	retries := r.task.RetryCount + 1
+	err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{
+		Status:         model.StatusTodo,
+		Metadata:       map[string]string{model.MetaRetryCount: fmt.Sprint(retries)},
+		RemoveMetadata: r.claimKeys(),
+	})
+	if err != nil {
+		return err
+	}
+	r.settled = true
+	r.Log.Warn(fmt.Sprintf("task %s back to todo (agent %s)", r.task.Ref, out.Status))
+	r.Log.Field("retries", fmt.Sprintf("%d/%d", retries, r.Config.Tasks.MaxRetries))
+	return nil
+}
+
+func (r *runner) releaseTask() {
+	if r.task == nil || r.settled {
+		return
+	}
+	if err := r.Tasks.Update(r.ctx, r.task.Ref, tasks.Update{Status: model.StatusTodo, RemoveMetadata: r.claimKeys()}); err != nil {
+		r.Log.Warn(fmt.Sprintf("failed to return task %s to todo: %s", r.task.Ref, err))
+	}
+	r.settled = true
+}
+
+func (r *runner) addNote(ref, text string) {
+	if err := r.Tasks.AddNote(r.ctx, ref, text); err != nil {
+		r.Log.Warn(fmt.Sprintf("failed to add note to task %s: %s", ref, err))
+	}
+}
+
+func formatRunNote(agent string, out model.AgentOutput, prURL string, extra []string) string {
+	parts := []string{tasks.NoteHeadline(agent, string(out.Status)), out.Summary}
+	if out.BlockerReason != "" {
+		parts = append(parts, "Blocker: "+out.BlockerReason)
+	}
+	parts = append(parts, extra...)
+	if prURL != "" {
+		parts = append(parts, tasks.PRParagraph(prURL))
+	}
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, "\n\n")
+}

@@ -245,23 +245,6 @@ func (r *runner) recordCreatedTask(ref string, body model.TaskContentBody, notIn
 	r.saveProgress()
 }
 
-// repliedEarlier returns the labels of the threads earlier submits replied to, and resolves those still unresolved.
-func (r *runner) repliedEarlier() map[string]bool {
-	earlier := map[string]bool{}
-	for i, t := range r.followUp.Threads {
-		replied := r.repliedThread(t.ID)
-		if replied == nil {
-			continue
-		}
-		label := prompt.ThreadRef(i)
-		earlier[label] = true
-		if !replied.Resolved {
-			r.resolveThread(label, t.ID)
-		}
-	}
-	return earlier
-}
-
 func (r *runner) repliedThread(id string) *session.RepliedThread {
 	if r.submitted == nil {
 		return nil
