@@ -57,7 +57,7 @@ The local branch goes with the worktree only when it is at the commit the run st
 ## Reviews
 
 - The hidden marker in the posted review (`internal/review`) is the only record that a head was reviewed. There is no local state, and only markers written by the account the agent posts as count.
-- `postReview` tries in this order: approving with inline comments, approving with the comments in the body, then the same two without approval. This relies on `PostReview` having posted nothing when it returns an error.
+- `postReview` tries in this order: approving with inline comments, approving with the comments in the body, then the same two without approval. This relies on `PostReview` having posted no review text when it returns an error. On GitLab an approval can survive the fallback to the attempts without approval.
 - GitHub and GitLab both reject approving your own PR, so an approving reviewer needs another identity than the agent that opened it.
 
 ## Memory

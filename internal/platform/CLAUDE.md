@@ -2,7 +2,7 @@
 
 One interface over `gh` and `glab`. How the two differ, and what callers rely on:
 
-- An error from `PostReview` means nothing was posted, so the caller may try again. Comments GitLab rejects one by one are returned as indexes instead.
+- An error from `PostReview` means no review text was posted, so the caller may try again. On GitLab the approval may already be in place. Comments GitLab rejects one by one are returned as indexes instead.
 - GitHub posts a review in one request, which needs a body even for a comment-only review.
 - GitLab has no such request: the approval goes first, with the head sha, so a rejected approval posts nothing. Then a note, then one discussion per comment.
 - GitLab needs `old_line` as well as `new_line` for an unchanged line, and only `new_line` for an added one.

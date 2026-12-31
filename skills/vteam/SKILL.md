@@ -67,11 +67,11 @@ Runtime state is in `~/.local/state/vteam/projects/<tasks.project>/` (`logs/`, `
 
 | Field | Description |
 | --- | --- |
-| `baseBranch` | Branch worktrees start from and PRs target |
+| `baseBranch` | Required. Branch worktrees start from and PRs target |
 | `platform` | Optional: `"github"` or `"gitlab"`. Detected from the `origin` host; set it for self-hosted servers whose name contains neither |
 | `tasks.project` | Required. aven project; created on the first task |
 | `tasks.label` | Default `"vteam"`. vteam only sees tasks with this label |
-| `tasks.maxRetries` | A task with this many failed attempts is skipped |
+| `tasks.maxRetries` | Required. A task with this many failed attempts is skipped |
 | `tasks.workspace` | Optional aven workspace |
 | `mergeEnsurer.cron` | Default cron pattern of `vteam ensure-merge` |
 | `mergeEnsurer.label` | Default `"vteam:changes-requested"`. PR label a human adds to send a PR back to the coder |
