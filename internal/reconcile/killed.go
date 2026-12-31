@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/runstate"
@@ -93,7 +94,7 @@ func killedRuns(state string) map[string]model.RunState {
 		return nil
 	}
 	last := map[string]model.RunState{}
-	for _, run := range runstate.List(state) {
+	for _, run := range runstate.ListSince(state, time.Time{}) {
 		if run.WorktreePath == "" {
 			continue
 		}
