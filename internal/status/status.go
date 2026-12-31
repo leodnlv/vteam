@@ -264,7 +264,7 @@ func (r report) renderPipeline(window time.Duration) []string {
 	var all pipelineData
 	for _, ps := range r.projects {
 		all.tasks = append(all.tasks, ps.idx.All...)
-		all.runs = append(all.runs, runstate.List(ps.d.Project.Dir())...)
+		all.runs = append(all.runs, runstate.ListSince(ps.d.Project.Dir(), r.now.Add(-window))...)
 		all.sessions = append(all.sessions, session.List(ps.d.Project.Dir())...)
 	}
 	return renderPipeline(all, window, r.now)

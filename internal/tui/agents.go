@@ -59,9 +59,9 @@ func (s agentsState) onLatestRun() bool {
 	return ok && (s.runIndex < 0 || s.runIndex >= len(a.Logs)-1)
 }
 
-// reload replaces the agent list, keeping the selection on the same agent name, and rereads the shown log.
+// reload replaces the agent list, keeping the selection on the same agent name and log, and rereads the shown log.
 func (s agentsState) reload(list []Agent) agentsState {
-	name := ""
+	name, path := "", s.logPath()
 	if a, ok := s.current(); ok {
 		name = a.Name
 	}
@@ -73,8 +73,25 @@ func (s agentsState) reload(list []Agent) agentsState {
 			break
 		}
 	}
+	if s.runIndex >= 0 {
+		s.runIndex = s.indexOf(name, path)
+	}
 	s.log = readLog(s.logPath(), s.log)
 	return s
+}
+
+// indexOf finds the log at path among the selected agent's Logs, or the next newer one when it was pruned. It is -1
+// for the newest run and when the selected agent is no longer the named one.
+func (s agentsState) indexOf(agent, path string) int {
+	a, ok := s.current()
+	if !ok || a.Name != agent {
+		return -1
+	}
+	i, _ := slices.BinarySearch(a.Logs, path)
+	if i >= len(a.Logs)-1 {
+		return -1
+	}
+	return i
 }
 
 func (s agentsState) selectAgent(i int) agentsState {

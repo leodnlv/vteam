@@ -1,4 +1,5 @@
-// Package clean removes worktrees no running agent uses, breaks stale locks, and releases orphaned active tasks.
+// Package clean removes worktrees no running agent uses, breaks stale locks, releases orphaned active tasks, and
+// deletes old run states and logs.
 package clean
 
 import (
@@ -8,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/retention"
 	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/statedir"
@@ -57,6 +60,7 @@ func Run(ctx context.Context, d Deps) {
 
 	breakStaleLocks(d.State, p)
 	releaseOrphanedTasks(ctx, d, p)
+	pruneOldFiles(d.State, p)
 	p("\nDone.")
 }
 
@@ -73,6 +77,16 @@ func cleanup(ctx context.Context, d Deps) ([]string, error) {
 		cleaned = append(cleaned, removed...)
 	}
 	return cleaned, nil
+}
+
+func pruneOldFiles(state string, p func(string, ...any)) {
+	removed, err := retention.PruneAll(state, time.Now())
+	if removed != (retention.Removed{}) {
+		p("Removed %s.", removed)
+	}
+	if err != nil {
+		p("Failed to remove some old run states and logs: %s", err)
+	}
 }
 
 func breakStaleLocks(state string, p func(string, ...any)) {

@@ -4,7 +4,6 @@ import (
 	"github.com/leodnlv/vteam/internal/session"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -116,16 +115,8 @@ func listLogs(state, agent string) []string {
 	return logs
 }
 
-var logStamp = regexp.MustCompile(`^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z$`)
-
-// logStartedAt parses the start time from a run log filename (see runlog.FormatFilename).
 func logStartedAt(path string) (time.Time, bool) {
-	m := logStamp.FindStringSubmatch(strings.TrimSuffix(filepath.Base(path), ".log"))
-	if m == nil {
-		return time.Time{}, false
-	}
-	t, err := time.Parse(time.RFC3339Nano, m[1]+"T"+m[2]+":"+m[3]+":"+m[4]+"."+m[5]+"Z")
-	return t, err == nil
+	return runlog.ParseFilename(filepath.Base(path))
 }
 
 type logFile struct {

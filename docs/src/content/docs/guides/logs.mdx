@@ -21,3 +21,14 @@ The output is grouped into sections (Setup, Agent, Result, hooks, Cleanup), and 
 In a terminal the output is colored and tool inputs are cut to one line. The log file has no colors and keeps the full tool input. Set `NO_COLOR=1` to turn colors off, or `FORCE_COLOR=1` to force them on.
 
 The [TUI's Agents tab](/reference/commands/tui/) shows the newest log of the selected agent and follows it while the agent runs. The merge ensurer writes its logs to `logs/merge-ensurer/`.
+
+## How long logs are kept
+
+vteam deletes old logs and run states itself, so they do not pile up. For each agent it removes:
+
+- logs and run states older than 30 days
+- all but the newest 500 logs
+
+The newest 20 of each always stay, however old they are. The files of a run in progress stay too, and so does the log of an [interactive session](/guides/interactive-mode/) until it is submitted or cleaned up.
+
+Each run cleans up after its own agent when it ends, and so does the merge ensurer. [`vteam clean`](/reference/commands/clean/) does it for every agent, including ones you have deleted. To keep a log for longer, copy it somewhere else or rename it: files that do not have vteam's own name format are never deleted.

@@ -1,0 +1,36 @@
+# Old logs are pruned by the merge ensurer (its own) and by vteam clean (every agent's), down to the newest 20.
+[!aven] skip 'aven is not installed'
+
+mkdir app/vteam
+cd app
+exec git init -q -b main
+exec git remote add origin https://github.com/org/repo.git
+cp ../files/vteam.config.json vteam/vteam.config.json
+exec sh $WORK/files/seed.sh $STATE/projects/e2e/logs/merge-ensurer
+exec sh $WORK/files/seed.sh $STATE/projects/e2e/logs/gone
+
+exec vteam ensure-merge
+stdout 'removed 6 old log\(s\)'
+stdout '✓ merge-ensurer completed in'
+exec sh -c 'ls $STATE/projects/e2e/logs/merge-ensurer | wc -l'
+stdout '^ *20$'
+exec sh -c 'ls $STATE/projects/e2e/logs/gone | wc -l'
+stdout '^ *25$'
+
+exec vteam ensure-merge
+stdout 'removed 1 old log\(s\)'
+
+exec vteam clean
+stdout '^Removed 5 old log\(s\)\.$'
+exec vteam clean
+! stdout 'old log'
+
+-- files/seed.sh --
+mkdir -p "$1"
+for i in $(seq 10 34); do : > "$1/2020-01-01T00-00-$i-000Z.log"; done
+-- files/vteam.config.json --
+{
+  "baseBranch": "main",
+  "platform": "github",
+  "tasks": { "maxRetries": 3, "project": "e2e" }
+}

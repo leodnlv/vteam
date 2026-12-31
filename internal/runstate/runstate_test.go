@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,13 +135,35 @@ func TestWriteLeavesNoTempFile(t *testing.T) {
 	}
 }
 
+func TestConcurrentWritesOfOneRun(t *testing.T) {
+	cwd := t.TempDir()
+	state := model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z"}
+	write(t, cwd, state)
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			if err := Write(cwd, state); err != nil {
+				t.Error(err)
+			}
+			if runs := List(cwd); len(runs) != 1 {
+				t.Errorf("listed %d runs while writing, want 1", len(runs))
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestWriteKeepsStateWhenTempFileFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to a read-only directory")
+	}
 	cwd := t.TempDir()
 	state := model.RunState{RunID: "20260101-120000-coder", Agent: "coder", StartedAt: "2026-01-01T12:00:00Z", WorktreePath: "/wt/old"}
 	write(t, cwd, state)
-	if err := os.Mkdir(filepath.Join(RunsDir(cwd), state.RunID+".json.tmp"), 0o755); err != nil {
+	if err := os.Chmod(RunsDir(cwd), 0o555); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.Chmod(RunsDir(cwd), 0o755) })
 
 	state.WorktreePath = "/wt/new"
 	if err := Write(cwd, state); err == nil {
@@ -197,4 +220,85 @@ func TestFailing(t *testing.T) {
 			t.Errorf("Failing = %+v, want only test-coder", got)
 		}
 	})
+}
+
+func TestParseFilename(t *testing.T) {
+	agent, started, ok := ParseFilename("20260421-084005-test-coder.json")
+	if want := time.Date(2026, 4, 21, 8, 40, 5, 0, time.Local); !ok || agent != "test-coder" || !started.Equal(want) {
+		t.Errorf("got %q, %v, %v", agent, started, ok)
+	}
+	for _, name := range []string{"", "coder.json", "20260421-coder.json", "20260421-084005-.json", "20260421-084005-coder.json.tmp",
+		"20261321-084005-coder.json", "20260421-84005-coder.json", "20260421-84005.5-coder.json", "old-run-coder.json"} {
+		if agent, _, ok := ParseFilename(name); ok {
+			t.Errorf("ParseFilename(%q) = %q", name, agent)
+		}
+	}
+}
+
+func setLocal(t *testing.T, loc *time.Location) {
+	t.Helper()
+	old := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = old })
+}
+
+func runIDs(states []model.RunState) []string {
+	ids := []string{}
+	for _, s := range states {
+		ids = append(ids, s.RunID)
+	}
+	return ids
+}
+
+func TestListSinceSkipsOldFilesByName(t *testing.T) {
+	setLocal(t, time.UTC)
+	dir := t.TempDir()
+	since := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	add := func(name string) {
+		if err := os.MkdirAll(RunsDir(dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(RunsDir(dir), name+".json"), []byte(`{"runId":"`+name+`"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"20260101-000000-coder", "20260609-085959-coder", "20260609-090000-coder", "20260610-120000-coder", "20260611-000000-coder", "r1"} {
+		add(name)
+	}
+	want := []string{"20260609-090000-coder", "20260610-120000-coder", "20260611-000000-coder", "r1"}
+	if diff := cmp.Diff(want, runIDs(ListSince(dir, since))); diff != "" {
+		t.Errorf("(-want +got):\n%s", diff)
+	}
+	if got := List(dir); len(got) != 6 {
+		t.Errorf("List = %v, want every state", runIDs(got))
+	}
+}
+
+func TestListSinceFindsRunsNamedInAnotherTimeZone(t *testing.T) {
+	west, east := time.FixedZone("west", -12*3600), time.FixedZone("east", 14*3600)
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		named, readIn *time.Location
+		since         time.Time
+	}{
+		{"named in the west, read in the east", west, east, time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)},
+		{"named in the east, read in the west", east, west, time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)},
+		{"first 02:30 when clocks go back", berlin, berlin, time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC)},
+		{"second 02:30 when clocks go back", berlin, berlin, time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC)},
+		{"clocks go forward", berlin, berlin, time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setLocal(t, tc.readIn)
+			dir := t.TempDir()
+			started := tc.since.Add(time.Millisecond)
+			write(t, dir, model.RunState{RunID: started.In(tc.named).Format("20060102-150405") + "-coder", StartedAt: model.ISOTime(started)})
+			if got := ListSince(dir, tc.since); len(got) != 1 {
+				t.Errorf("ListSince = %v, want the run that started just after since", runIDs(got))
+			}
+		})
+	}
 }
