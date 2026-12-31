@@ -144,7 +144,7 @@ func TestRecoverWorktreesKeepsAndReports(t *testing.T) {
 	}
 }
 
-func TestRecoverWorktreesIgnoresWorktreesNoKilledRunLeft(t *testing.T) {
+func TestRecoverWorktreesIgnoresWorktreesNoUnfinishedRunLeft(t *testing.T) {
 	later := func(run model.RunState) model.RunState {
 		run.RunID, run.StartedAt = "20260102-100000-coder", "2026-01-02T10:00:00.000Z"
 		return run
@@ -183,11 +183,22 @@ func TestRecoverWorktreesIgnoresWorktreesNoKilledRunLeft(t *testing.T) {
 			k.save(t, run)
 			k.holdLock(t, "fixer", time.Now())
 		},
-		"live run that has not recorded its state": func(t *testing.T, k *killedRun) {
+		"live run in its on-finish hook": func(t *testing.T, k *killedRun) {
+			k.run.Status, k.run.CompletedAt = model.RunCompleted, model.ISOTime(time.Now())
+			k.holdLock(t, "coder", time.Now().Add(-time.Minute))
+			k.save(t, k.run)
+		},
+		"live run that waited for a run that started later and ended": func(t *testing.T, k *killedRun) {
 			done := later(k.run)
-			done.WorktreePath, done.CompletedAt = "", "2026-01-02T11:00:00.000Z"
+			done.Status, done.WorktreePath, done.CompletedAt = model.RunCompleted, "", "2026-01-02T11:00:00.000Z"
 			k.save(t, done)
-			k.holdLock(t, "coder", time.Now())
+			k.holdLock(t, "coder", time.Now().Add(-time.Minute))
+		},
+		"live run that waited for a run that started later and was killed": func(t *testing.T, k *killedRun) {
+			killed := later(k.run)
+			killed.WorktreePath = ""
+			k.save(t, killed)
+			k.holdLock(t, "coder", time.Now().Add(-time.Minute))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -201,6 +212,59 @@ func TestRecoverWorktreesIgnoresWorktreesNoKilledRunLeft(t *testing.T) {
 				t.Error("the worktree was removed")
 			}
 		})
+	}
+}
+
+func TestRecoverWorktreesByRunStatus(t *testing.T) {
+	const ended = "2026-01-01T11:00:00.000Z"
+	for name, tc := range map[string]struct {
+		status      model.RunStatus
+		completedAt string
+		kept        bool
+		recovered   bool
+	}{
+		"started":                            {status: model.RunStarted, recovered: true},
+		"claude running":                     {status: model.RunClaudeRunning, recovered: true},
+		"processing":                         {status: model.RunProcessing, recovered: true},
+		"completed":                          {status: model.RunCompleted, completedAt: ended, recovered: true},
+		"failed":                             {status: model.RunFailed, completedAt: ended, recovered: true},
+		"completed, worktree kept on a stop": {status: model.RunCompleted, completedAt: ended, kept: true},
+		"failed, worktree kept on a stop":    {status: model.RunFailed, completedAt: ended, kept: true},
+		"stopped":                            {status: model.RunStopped, completedAt: ended},
+		"interactive":                        {status: model.RunInteractive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k := newKilledRun(t)
+			k.run.Status, k.run.CompletedAt, k.run.WorktreeKept = tc.status, tc.completedAt, tc.kept
+			k.save(t, k.run)
+			checks := k.recover(t)
+			if removed := len(checks) == 1 && checks[0].Kept == ""; removed != tc.recovered || len(checks) > 1 {
+				t.Errorf("checks = %+v", checks)
+			}
+			if exists := gittest.Exists(k.run.WorktreePath); exists == tc.recovered {
+				t.Errorf("worktree exists = %v", exists)
+			}
+		})
+	}
+}
+
+func TestRecoverWorktreesKeepsUnsavedWorkOfAnEndedRun(t *testing.T) {
+	k := newKilledRun(t)
+	k.run.Status, k.run.CompletedAt = model.RunFailed, "2026-01-01T11:00:00.000Z"
+	k.save(t, k.run)
+	gittest.WriteFile(t, k.run.WorktreePath, "file.txt", "wip\n")
+	if checks := k.recover(t); len(checks) != 1 || checks[0].Kept != "it has uncommitted changes" || !gittest.Exists(k.run.WorktreePath) {
+		t.Errorf("checks = %+v", checks)
+	}
+}
+
+func TestRecoverWorktreesWhileALaterRunOfTheAgentIsLive(t *testing.T) {
+	k := newKilledRun(t)
+	k.save(t, model.RunState{RunID: "20260102-100000-coder", Agent: "coder", Status: model.RunClaudeRunning, StartedAt: "2026-01-02T10:00:00.000Z"})
+	k.holdLock(t, "coder", time.Now().Add(time.Second))
+	if checks := k.recover(t); len(checks) != 1 || checks[0].Kept != "" {
+		t.Errorf("checks = %+v", checks)
 	}
 }
 

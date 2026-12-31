@@ -1,8 +1,8 @@
 // Package ensuremerge moves tasks in review to their end: it marks tasks whose PR merged done, cancels tasks whose PR was closed,
 // and reopens tasks whose PR has the changes-requested label or conflicts with its base branch. It also marks
 // interactive sessions whose window was closed as abandoned and releases their tasks, and restarts the finalize of
-// submitted sessions whose finalize died. For runs that were killed, it returns their tasks to todo and removes their
-// worktrees when nothing in them is unsaved.
+// submitted sessions whose finalize died. It returns the tasks of killed runs to todo, and removes
+// the worktrees runs left behind when nothing in them is unsaved.
 package ensuremerge
 
 import (
@@ -41,7 +41,7 @@ type Deps struct {
 	Workmux  workmux.Client
 	// Finalize starts a detached finalize of a submitted session; nil leaves such sessions alone.
 	Finalize func(session.Session) error
-	// Git removes the worktrees of killed runs; nil leaves them alone.
+	// Git removes the worktrees of unfinished runs; nil leaves them alone.
 	Git     reconcile.WorktreeGit
 	IsAlive func(pid int) bool
 	Host    string
@@ -50,7 +50,8 @@ type Deps struct {
 type Result struct {
 	Merged, Canceled, Reopened, Waiting, Failed []model.Task
 	Abandoned                                   []session.Session
-	// Released are the tasks of killed runs returned to todo, RemovedWorktrees the worktrees removed after them.
+	// Released are the tasks of killed runs returned to todo, RemovedWorktrees the worktrees
+	// unfinished runs left behind.
 	Released         []model.Task
 	RemovedWorktrees []string
 }
@@ -70,8 +71,8 @@ func Sweep(ctx context.Context, d Deps) (Result, error) {
 	if ctx.Err() != nil {
 		return res, nil
 	}
-	killedRuns := sync.OnceFunc(func() { d.Log.Section("Killed runs") })
-	worktrees := recoverWorktrees(ctx, d, killedRuns)
+	unfinishedRuns := sync.OnceFunc(func() { d.Log.Section("Unfinished runs") })
+	worktrees := recoverWorktrees(ctx, d, unfinishedRuns)
 	for _, w := range worktrees {
 		if w.Kept == "" {
 			res.RemovedWorktrees = append(res.RemovedWorktrees, w.Path)
@@ -84,7 +85,7 @@ func Sweep(ctx context.Context, d Deps) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	res.Released, res.Failed = releaseTasks(ctx, d, active, worktrees, killedRuns)
+	res.Released, res.Failed = releaseTasks(ctx, d, active, worktrees, unfinishedRuns)
 	if ctx.Err() != nil {
 		return res, nil
 	}
@@ -267,7 +268,7 @@ func sweepSessions(ctx context.Context, d Deps) []session.Session {
 	return abandoned
 }
 
-// recoverWorktrees removes the worktrees of killed runs that hold nothing unsaved.
+// recoverWorktrees removes the worktrees of unfinished runs that hold nothing unsaved.
 func recoverWorktrees(ctx context.Context, d Deps, section func()) []reconcile.WorktreeCheck {
 	if d.Git == nil {
 		return nil
@@ -292,7 +293,7 @@ func recoverWorktrees(ctx context.Context, d Deps, section func()) []reconcile.W
 		if ctx.Err() != nil {
 			d.Log.Warn("stopped before checking the remaining worktrees")
 		} else {
-			d.Log.Warn("skipped the worktrees of killed runs: " + err.Error())
+			d.Log.Warn("skipped the worktrees of unfinished runs: " + err.Error())
 		}
 	}
 	return checks
@@ -405,7 +406,7 @@ func LogSummary(l *log.Logger, r Result) {
 	l.Section("Result")
 	l.OK(fmt.Sprintf("merged %d · canceled %d · reopened %d · waiting %d", len(r.Merged), len(r.Canceled), len(r.Reopened), len(r.Waiting)))
 	if len(r.Released)+len(r.RemovedWorktrees) > 0 {
-		l.OK(fmt.Sprintf("recovered %d task(s) and %d worktree(s) of killed runs", len(r.Released), len(r.RemovedWorktrees)))
+		l.OK(fmt.Sprintf("recovered %d task(s) and %d worktree(s) of unfinished runs", len(r.Released), len(r.RemovedWorktrees)))
 	}
 	if len(r.Abandoned) > 0 {
 		l.Warn(fmt.Sprintf("abandoned %d interactive session(s); remove their worktrees with `workmux remove`", len(r.Abandoned)))

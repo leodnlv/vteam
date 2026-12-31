@@ -1136,6 +1136,8 @@ func (r *runner) finish(stopped bool) {
 			r.Log.Step("worktree kept, remove it with `workmux remove " + r.handle + "`")
 			r.Log.Field("path", r.worktree.Path)
 		case r.keepWorktree():
+			r.state.WorktreeKept = true
+			r.writeState()
 			r.Log.Step("worktree kept, `vteam clean` removes it")
 			r.Log.Field("path", r.worktree.Path)
 		case r.handle != "":

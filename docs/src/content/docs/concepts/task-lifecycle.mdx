@@ -25,7 +25,7 @@ improver finds issue
           PR labelled for changes, or conflicting
 ```
 
-Any ending other than a pushed commit or "no changes" (a crash, an error, or a [stop](/guides/stopping-a-run/)) returns the task to `todo` without incrementing `retry-count`. The exception is a run killed so hard that it cannot do this itself: the [merge ensurer](/reference/commands/ensure-merge/#recovering-killed-runs) returns its task and counts a retry.
+Any ending other than a pushed commit or "no changes" (a crash, an error, or a [stop](/guides/stopping-a-run/)) returns the task to `todo` without incrementing `retry-count`. The exception is a run killed so hard that it cannot do this itself: the [merge ensurer](/reference/commands/ensure-merge/#recovering-unfinished-runs) returns its task and counts a retry.
 
 An `input: "task"` agent that never opens a PR (no `worktree`, or `readOnly`) settles its task itself: `done` when it returns `status: "completed"`, and back to `todo` with `retry-count` + 1 when it returns `partial`, `blocked`, or `failed`. A worktree agent with `autoPR: false` sets the task to `done` once its branch is pushed.
 

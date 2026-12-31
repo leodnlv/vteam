@@ -104,7 +104,7 @@ func TestSweepWithNothingToRecover(t *testing.T) {
 	if diff := cmp.Diff([]string{"active"}, m.reads); diff != "" {
 		t.Error(diff)
 	}
-	if g.calls != 0 || strings.Contains(out, "illed runs") {
+	if g.calls != 0 || strings.Contains(out, "nfinished runs") {
 		t.Errorf("git calls = %d, output:\n%s", g.calls, out)
 	}
 }
@@ -120,8 +120,8 @@ func TestSweepRecoversKilledRuns(t *testing.T) {
 	if m.Task("DEAD").Status != "todo" || len(res.Waiting) != 1 || len(p.lookups) != 1 {
 		t.Errorf("task = %+v, result = %+v", m.Task("DEAD"), res)
 	}
-	for _, want := range []string{"Killed runs", "action    worktree removed", "✓ DEAD Task DEAD", "run       run-DEAD",
-		"action    task moved to todo", "recovered 1 task(s) and 1 worktree(s) of killed runs"} {
+	for _, want := range []string{"Unfinished runs", "action    worktree removed", "✓ DEAD Task DEAD", "run       run-DEAD",
+		"action    task moved to todo", "recovered 1 task(s) and 1 worktree(s) of unfinished runs"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -197,7 +197,7 @@ func TestSweepGoesOnWhenARecoveryRuleFails(t *testing.T) {
 	if !cmp.Equal([]string{"BAD"}, refs(res.Failed)) || !cmp.Equal([]string{"GOOD"}, refs(res.Released)) || !cmp.Equal([]string{"A"}, refs(res.Waiting)) {
 		t.Errorf("result = %+v", res)
 	}
-	for _, want := range []string{"skipped the worktrees of killed runs: not a repository", "✗ BAD Task BAD", "db locked"} {
+	for _, want := range []string{"skipped the worktrees of unfinished runs: not a repository", "✗ BAD Task BAD", "db locked"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}

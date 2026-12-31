@@ -26,12 +26,12 @@ type WorktreeCheck struct {
 	Kept string
 }
 
-// RecoverWorktrees removes the worktrees of runs that were killed, as long as everything in them is on the remote.
-// Worktrees in use, and those no killed run explains (kept by the user, say), are not even reported. It returns ctx's
-// error when stopped between two worktrees.
+// RecoverWorktrees removes the worktrees of unfinished runs, those that ended or were killed without removing theirs, as
+// long as everything in them is on the remote. Worktrees in use, and those no unfinished run explains (kept by the user,
+// say), are not even reported. It returns ctx's error when stopped between two worktrees.
 func RecoverWorktrees(ctx context.Context, repoRoot, state string, g WorktreeGit) ([]WorktreeCheck, error) {
-	killed := killedRuns(state)
-	if len(killed) == 0 {
+	unfinished := unfinishedRuns(state)
+	if len(unfinished) == 0 {
 		return nil, nil
 	}
 	unused := func() ([]string, error) {
@@ -43,7 +43,7 @@ func RecoverWorktrees(ctx context.Context, repoRoot, state string, g WorktreeGit
 	}
 	var checks []WorktreeCheck
 	for _, path := range leftovers {
-		run, ok := killed[realPath(path)]
+		run, ok := unfinished[realPath(path)]
 		if !ok {
 			continue
 		}
@@ -87,9 +87,9 @@ func reasonToKeep(ctx context.Context, g WorktreeGit, run model.RunState, path s
 	return ""
 }
 
-// killedRuns maps the real path of each worktree that still exists to the last run that used it, when that run neither
-// ended nor may still be alive.
-func killedRuns(state string) map[string]model.RunState {
+// unfinishedRuns maps the real path of each worktree that still exists to the last run that used it, when that run should
+// have removed it and is not alive.
+func unfinishedRuns(state string) map[string]model.RunState {
 	if entries, err := os.ReadDir(statedir.WorktreesDir(state)); err != nil || len(entries) == 0 {
 		return nil
 	}
@@ -106,17 +106,36 @@ func killedRuns(state string) map[string]model.RunState {
 			last[path] = run
 		}
 	}
-	// A live run whose state cannot be told from an earlier one's may be any of its agent's unfinished runs.
-	unidentified := map[string]bool{}
-	for _, live := range runstate.FindLive(state) {
-		unidentified[live.Name] = live.State == nil
-	}
+	live := runstate.FindLive(state)
 	for path, run := range last {
-		if run.CompletedAt != "" || run.Status == model.RunInteractive || unidentified[run.Agent] {
+		if !leavesWorktreeBehind(run) || mayBeLive(state, run, live) {
 			delete(last, path)
 		}
 	}
 	return last
+}
+
+// leavesWorktreeBehind reports whether a worktree that still exists is one the run did not get to remove. A run records
+// its end before the on-finish hook, memory curation, and cleanup, so it may be killed as completed or failed too.
+func leavesWorktreeBehind(run model.RunState) bool {
+	switch run.Status {
+	case model.RunStarted, model.RunClaudeRunning, model.RunProcessing, model.RunCompleted, model.RunFailed:
+		return !run.WorktreeKept
+	}
+	return false
+}
+
+// mayBeLive reports whether run may be the one holding its agent's lock. FindLive can take another run for it: one that
+// started later, got the lock first, and was killed. The holder writes its state only after it got the lock, so a
+// state last written before that is an earlier run's.
+func mayBeLive(state string, run model.RunState, live []runstate.LiveRun) bool {
+	for _, l := range live {
+		if l.Name == run.Agent {
+			info, err := os.Stat(filepath.Join(runstate.RunsDir(state), run.RunID+".json"))
+			return err != nil || !info.ModTime().Before(l.Lock.Time())
+		}
+	}
+	return false
 }
 
 func realPath(path string) string {

@@ -1409,6 +1409,78 @@ func TestRunMarksItsWorktreeInUseBeforeCreatingIt(t *testing.T) {
 	})
 }
 
+// removeHook runs a hook while the worktree is being removed.
+type removeHook struct {
+	Worktrees
+	onRemove func()
+}
+
+func (r removeHook) RemoveWorktree(ctx context.Context, repoRoot, path string) {
+	r.onRemove()
+	r.Worktrees.RemoveWorktree(ctx, repoRoot, path)
+}
+
+func TestRunKeepsItsWorktreeInUseUntilItIsRemoved(t *testing.T) {
+	h := setup(t, project{agent: obj{"input": "task", "worktree": true}, onFinish: true, memory: true, memoryMaxLines: 1})
+	seedTask(h, model.Task{})
+	inUse := map[string][]string{}
+	check := func(phase string) {
+		later, err := config.ResolveAgent("test-agent", h.cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		later.OnFinish, later.Memory = nil, nil
+		d := h.deps()
+		now := d.Now().Add(2 * time.Second)
+		d.Now, d.LockTimeout = func() time.Time { return now }, 10*time.Millisecond
+		if err := Run(context.Background(), d, later, Options{}); !errors.Is(err, ErrFailed) {
+			t.Errorf("later run during %s: %v, want a lock timeout", phase, err)
+		}
+		inUse[phase] = runstate.LiveWorktreePaths(runstate.FindLive(h.state))
+	}
+	agentEditing(h, obj{"memoryUpdate": "Fixed it.\nAll of it."}, true)
+	for _, phase := range []string{"hook", "curation"} {
+		h.claude.then(func(claude.Options) claude.Result {
+			check(phase)
+			return result(jsonText(obj{"log": "Fixed it."}), 0)
+		})
+	}
+	h.realGit = removeHook{h.git, func() { check("cleanup") }}
+	h.mustRun()
+
+	path := []string{h.runState().WorktreePath}
+	if diff := cmp.Diff(map[string][]string{"hook": path, "curation": path, "cleanup": path}, inUse); diff != "" {
+		t.Error(diff)
+	}
+	if h.runState().WorktreeKept {
+		t.Error("the state says the worktree was kept")
+	}
+}
+
+func TestRunRecordsAWorktreeKeptByALateStop(t *testing.T) {
+	for name, status := range map[string]model.RunStatus{"completed": model.RunCompleted, "failed": model.RunFailed} {
+		t.Run(name, func(t *testing.T) {
+			h := setup(t, project{agent: obj{"input": "task", "worktree": true}, onFinish: true})
+			seedTask(h, model.Task{})
+			ctx, cancel := context.WithCancelCause(context.Background())
+			t.Cleanup(func() { cancel(nil) })
+			if status == model.RunFailed {
+				h.git.pushErr = errors.New("remote rejected")
+			}
+			agentEditing(h, nil, true)
+			h.claude.then(func(claude.Options) claude.Result {
+				cancel(ErrStopKeepWorktree)
+				return claude.Result{}
+			})
+			agent, _ := config.ResolveAgent("test-agent", h.cwd)
+			_ = Run(ctx, h.deps(), agent, Options{})
+			if state := h.runState(); state.Status != status || !state.WorktreeKept || len(h.git.removed) != 0 {
+				t.Errorf("state = %+v, removed = %v", state, h.git.removed)
+			}
+		})
+	}
+}
+
 func (h *harness) runState() model.RunState {
 	h.t.Helper()
 	states := runstate.List(h.state)

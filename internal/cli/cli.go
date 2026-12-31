@@ -447,7 +447,7 @@ func cleanCmd() *cobra.Command {
 func ensureMergeCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:    "ensure-merge",
-		Short:  "Record merged PRs, cancel tasks with closed PRs, reopen tasks whose PRs need changes or conflict, and recover killed runs",
+		Short:  "Record merged PRs, cancel tasks with closed PRs, reopen tasks whose PRs need changes or conflict, and recover unfinished runs",
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
