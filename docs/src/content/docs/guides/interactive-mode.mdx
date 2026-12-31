@@ -24,7 +24,7 @@ vteam run improver --interactive --focus "the auth module"
 
    If the finalize step is killed (a reboot, say), the next `vteam ensure-merge` starts it again. Steps that already finished are not repeated, but an on-finish hook that was cut off halfway runs again from the start.
 
-4. **Abandon.** Closing the window without submitting abandons the session. The next `vteam ensure-merge` marks it abandoned and returns its task to `todo` with a note. The worktree is kept. To remove it, press `c` on the TUI's Overview tab: a confirmation popup lists the abandoned sessions and removes their worktrees and local branches. Sessions with uncommitted changes or unsubmitted commits are kept unless you choose to discard that work. You can also run `workmux remove <handle>` yourself. An abandoned session cannot be submitted.
+4. **Abandon.** Closing the window without submitting abandons the session. The next `vteam ensure-merge` marks it abandoned and returns its task to `todo` with a note. Closing the window while a submit is still running does not abandon the session as long as that submit runs. The worktree is kept. To remove it, press `c` on the TUI's Overview tab: a confirmation popup lists the abandoned sessions and removes their worktrees and local branches. Sessions with uncommitted changes or unsubmitted commits are kept unless you choose to discard that work. You can also run `workmux remove <handle>` yourself. An abandoned session cannot be submitted.
 
 </Steps>
 

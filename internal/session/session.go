@@ -103,6 +103,9 @@ func WorkmuxConfigPath(state, runID string) string {
 	return filepath.Join(Dir(state, runID), "workmux.yaml")
 }
 
+// SubmitLock is the lock resource a submit holds while it runs, and the merge ensurer while it abandons the session.
+func SubmitLock(state, runID string) string { return filepath.Join(Dir(state, runID), "submit") }
+
 // FinalizeLock is the lock resource a finalize holds while it runs.
 func FinalizeLock(state, runID string) string { return filepath.Join(Dir(state, runID), "finalize") }
 

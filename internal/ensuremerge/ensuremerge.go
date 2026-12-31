@@ -253,7 +253,7 @@ func sweepSessions(ctx context.Context, d Deps) []session.Session {
 	for _, c := range checks {
 		section()
 		reportWindow(d.Log, c)
-		if !c.WindowOpen && c.Err == nil {
+		if !c.WindowOpen && !c.Submitting && c.Err == nil {
 			abandoned = append(abandoned, c.Session)
 		}
 	}
@@ -380,6 +380,10 @@ func reportWindow(l *log.Logger, c reconcile.WindowCheck) {
 	name := sessionName(c.Session)
 	if c.WindowOpen {
 		l.Step(name + " open")
+		return
+	}
+	if c.Submitting {
+		l.Step(name + " submitting, checking again on the next sweep")
 		return
 	}
 	if c.NoteErr != nil {

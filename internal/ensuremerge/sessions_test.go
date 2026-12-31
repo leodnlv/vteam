@@ -25,9 +25,16 @@ import (
 type fakeWorkmux struct {
 	workmux.Client
 	list []workmux.Worktree
+	// onList runs after the sweep read the sessions and before it abandons any.
+	onList func()
 }
 
-func (f *fakeWorkmux) List(context.Context, string) ([]workmux.Worktree, error) { return f.list, nil }
+func (f *fakeWorkmux) List(context.Context, string) ([]workmux.Worktree, error) {
+	if f.onList != nil {
+		f.onList()
+	}
+	return f.list, nil
+}
 
 func activeTask(ref, runID string) model.Task {
 	return model.Task{Ref: ref, Title: "Task " + ref, Status: "active", Severity: "medium", CreatedAt: "2026-10-01T00:00:00Z",
@@ -94,6 +101,120 @@ func TestSweepAbandonsSessionsWhoseWindowWasClosed(t *testing.T) {
 	}
 }
 
+func sweepClosedWindows(t *testing.T, state string, fake *taskstest.Fake, onList func()) (Result, string) {
+	t.Helper()
+	var out bytes.Buffer
+	res, err := Sweep(context.Background(), Deps{Cwd: state, State: state, Config: cfg, Log: log.New(&out, &out), Tasks: fake,
+		Platform: platform.Fixed(&fakePlatform{}), Workmux: &fakeWorkmux{onList: onList}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, out.String()
+}
+
+func loadSession(t *testing.T, state, runID string) session.Session {
+	t.Helper()
+	s, err := session.Load(state, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestSweepLeavesSessionWithRunningSubmitForTheNextSweep(t *testing.T) {
+	state := t.TempDir()
+	task := activeTask("A", "run-1")
+	saveSession(t, state, "run-1", "closed", session.Open, &task)
+	holdLock(t, session.SubmitLock(state, "run-1"), os.Getpid())
+	fake := taskstest.New(task)
+
+	res, out := sweepClosedWindows(t, state, fake, nil)
+
+	if len(res.Abandoned) != 0 || len(fake.Updates()) != 0 || len(fake.Notes()) != 0 {
+		t.Errorf("abandoned %+v, updates %+v, notes %+v", res.Abandoned, fake.Updates(), fake.Notes())
+	}
+	if s := loadSession(t, state, "run-1"); s.Status != session.Open {
+		t.Errorf("status = %s", s.Status)
+	}
+	if want := "closed coder session submitting, checking again on the next sweep"; !strings.Contains(out, want) {
+		t.Errorf("missing %q in:\n%s", want, out)
+	}
+
+	holdLock(t, session.SubmitLock(state, "run-1"), deadPID(t))
+	res, _ = sweepClosedWindows(t, state, fake, nil)
+
+	if len(res.Abandoned) != 1 || fake.Task("A").Status != model.StatusTodo {
+		t.Errorf("abandoned %+v, task %+v", res.Abandoned, fake.Task("A"))
+	}
+	if s := loadSession(t, state, "run-1"); s.Status != session.Abandoned {
+		t.Errorf("status = %s", s.Status)
+	}
+	if _, err := os.Stat(lock.Dir(session.SubmitLock(state, "run-1"))); !os.IsNotExist(err) {
+		t.Errorf("submit lock left behind: %v", err)
+	}
+}
+
+func TestSweepKeepsWhatASubmitSavedMeanwhile(t *testing.T) {
+	created := []session.CreatedTask{{Ref: "N", Title: "New"}}
+	tests := []struct {
+		name          string
+		saved, want   session.Status
+		wantAbandoned int
+		wantTask      model.TaskStatus
+	}{
+		{"submit finished", session.Submitting, session.Submitting, 0, model.StatusActive},
+		{"submit failed", session.Open, session.Abandoned, 1, model.StatusTodo},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state := t.TempDir()
+			task := activeTask("A", "run-1")
+			saveSession(t, state, "run-1", "closed", session.Open, &task)
+			fake := taskstest.New(task)
+
+			res, _ := sweepClosedWindows(t, state, fake, func() {
+				s := loadSession(t, state, "run-1")
+				s.Status, s.RemoteSHA, s.CreatedTasks = tt.saved, "pushed", created
+				if err := session.Save(state, s); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			s := loadSession(t, state, "run-1")
+			if s.Status != tt.want || s.RemoteSHA != "pushed" || !cmp.Equal(s.CreatedTasks, created) {
+				t.Errorf("session = %+v", s)
+			}
+			if len(res.Abandoned) != tt.wantAbandoned || fake.Task("A").Status != tt.wantTask {
+				t.Errorf("abandoned %+v, task %+v", res.Abandoned, fake.Task("A"))
+			}
+		})
+	}
+}
+
+func TestSweepHoldsTheSubmitLockAndReadsTheTaskUnderIt(t *testing.T) {
+	state := t.TempDir()
+	first, second := activeTask("A", "run-1"), activeTask("B", "run-2")
+	saveSession(t, state, "run-1", "first", session.Open, &first)
+	saveSession(t, state, "run-2", "second", session.Open, &second)
+	fake := taskstest.New(first, second)
+	fake.FailUpdate = func(ref string, _ tasks.Update) error {
+		if ref != "A" {
+			return nil
+		}
+		if _, live := lock.ReadLive(lock.Dir(session.SubmitLock(state, "run-1"))); !live {
+			t.Error("the task was released without the submit lock")
+		}
+		// The second session's submit puts its task in review, then dies before it saves the session.
+		return fake.Update(context.Background(), "B", tasks.Update{RemoveMetadata: tasks.SessionClaimKeys})
+	}
+
+	res, _ := sweepClosedWindows(t, state, fake, nil)
+
+	if len(res.Abandoned) != 2 || fake.Task("B").Status != model.StatusActive {
+		t.Errorf("abandoned %+v, task %+v", res.Abandoned, fake.Task("B"))
+	}
+}
+
 func TestSweepSkipsSessionsWithoutWorkmux(t *testing.T) {
 	cwd := t.TempDir()
 	saveSession(t, cwd, "run-1", "closed", session.Open, nil)
@@ -104,13 +225,13 @@ func TestSweepSkipsSessionsWithoutWorkmux(t *testing.T) {
 	}
 }
 
-func holdFinalizeLock(t *testing.T, state, runID string, pid int) {
+func holdLock(t *testing.T, resource string, pid int) {
 	t.Helper()
-	dir := lock.Dir(session.FinalizeLock(state, runID))
+	dir := lock.Dir(resource)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	info, _ := json.Marshal(lock.Info{PID: pid, Agent: "finalize"})
+	info, _ := json.Marshal(lock.Info{PID: pid, Agent: "test"})
 	if err := os.WriteFile(filepath.Join(dir, "info.json"), info, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +252,8 @@ func TestSweepRestartsOnlyDeadFinalizes(t *testing.T) {
 	saveSession(t, cwd, "run-2", "killed", session.Submitting, nil)
 	saveSession(t, cwd, "run-3", "slow", session.Submitting, nil)
 	saveSession(t, cwd, "run-4", "done", session.Submitted, nil)
-	holdFinalizeLock(t, cwd, "run-2", deadPID(t))
-	holdFinalizeLock(t, cwd, "run-3", os.Getpid())
+	holdLock(t, session.FinalizeLock(cwd, "run-2"), deadPID(t))
+	holdLock(t, session.FinalizeLock(cwd, "run-3"), os.Getpid())
 
 	var started []string
 	var out bytes.Buffer
