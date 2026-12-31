@@ -13,23 +13,15 @@ func (r *runner) prepareWorktree() error {
 	var session git.Session
 	var err error
 	dir := statedir.WorktreesDir(r.State)
-	switch {
-	case r.followUp != nil:
-		r.Log.Step("checking out PR branch " + r.followUp.PR.Branch)
+	code := r.work.checkout(r.agent.Name)
+	if code.prBranch != "" {
+		r.Log.Step("checking out PR branch " + code.prBranch)
 		// A directory of its own, because an earlier run's worktree of this branch may still hold unsaved work.
-		r.prDir = filepath.Join(dir, "followup-"+r.runID)
-		r.markWorktreeInUse(r.prDir, r.followUp.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.followUp.PR.Branch, r.prDir)
-	case r.codeReview != nil:
-		r.Log.Step("checking out PR branch " + r.codeReview.PR.Branch)
-		r.prDir = filepath.Join(dir, "review-"+r.runID)
-		r.markWorktreeInUse(r.prDir, r.codeReview.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.codeReview.PR.Branch, r.prDir)
-	default:
-		slug := r.agent.Name + "-" + r.runID
-		if r.task != nil {
-			slug = r.task.Title + "-" + r.runID
-		}
+		r.prDir = filepath.Join(dir, code.dirPrefix+"-"+r.runID)
+		r.markWorktreeInUse(r.prDir, code.prBranch)
+		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, code.prBranch, r.prDir)
+	} else {
+		slug := code.newBranch + "-" + r.runID
 		r.markWorktreeInUse(dir, git.TaskBranch(slug))
 		session, err = r.Git.CreateWorktree(r.ctx, r.Cwd, slug, r.Config.BaseBranch, dir)
 	}
@@ -39,7 +31,7 @@ func (r *runner) prepareWorktree() error {
 		return err
 	}
 	r.worktree = &session
-	if err := r.mergeBaseIfConflicting(); err != nil {
+	if err := r.work.prepare(r); err != nil {
 		return err
 	}
 	r.worktreeReady()
@@ -62,9 +54,9 @@ func (r *runner) worktreeReady() {
 }
 
 // deleteLocalBranch deletes the branch created with the worktree, unless it holds commits this run did not push.
-// Follow-ups and reviews check out a detached HEAD, so a local branch named like the PR's is not theirs.
+// Work on a PR branch checks out a detached HEAD, so a local branch named like the PR's is not the run's.
 func (r *runner) deleteLocalBranch() {
-	if r.prDir != "" {
+	if r.work.checkout(r.agent.Name).prBranch != "" {
 		return
 	}
 	deleted, err := r.Git.DeleteBranchAt(r.ctx, r.Cwd, r.worktree.Branch, r.worktree.StartSHA, r.pushedSHA)

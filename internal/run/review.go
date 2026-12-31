@@ -10,6 +10,30 @@ import (
 	"github.com/leodnlv/vteam/internal/review"
 )
 
+// codeReview is someone else's PR to review.
+type codeReview struct{ pr *model.CodeReviewContext }
+
+func (w codeReview) checkout(string) checkout {
+	return checkout{prBranch: w.pr.PR.Branch, dirPrefix: "review"}
+}
+
+func (codeReview) prepare(*runner) error { return nil }
+
+func (w codeReview) context() workContext {
+	pr := w.pr.PR
+	return workContext{
+		codeReview: w.pr,
+		reviewedPR: &pr.ReviewablePR,
+		logHeading: fmt.Sprintf("reviewed #%d %q by @%s", pr.Number, pr.Title, pr.Author),
+	}
+}
+
+func (w codeReview) check(out model.AgentOutput) error { return misplacedComments(w.pr, out) }
+
+func (w codeReview) apply(r *runner, out model.AgentOutput) (applied, error) {
+	return applied{}, r.postReview(w.pr, out)
+}
+
 // reviewerLogin is the login the agent's reviews are posted under: its identity's bot or token user, else the
 // platform CLI's own account. Only reviews by it count as the agent's earlier reviews.
 func (r *runner) reviewerLogin() (string, error) {
@@ -124,8 +148,7 @@ func (r *runner) pickPRToReview() (*model.CodeReviewContext, error) {
 // rejects the review, it is posted again with every comment in the body, then without the approval. A review that does
 // not approve withdraws the approval of the agent's previous review. Nothing is posted for a blocked or failed run, so
 // the PR is picked again next run.
-func (r *runner) postReview(out model.AgentOutput) error {
-	cr := r.codeReview
+func (r *runner) postReview(cr *model.CodeReviewContext, out model.AgentOutput) error {
 	number := cr.PR.Number
 	if out.Status == model.OutputBlocked || out.Status == model.OutputFailed {
 		r.Log.Warn("no review posted, the PR is picked again next run")
@@ -226,7 +249,7 @@ func (r *runner) postReview(out model.AgentOutput) error {
 		}
 	}
 	if cr.PreviousApproved && !used.approve {
-		r.withdrawApproval()
+		r.withdrawApproval(cr)
 	}
 	title := "vteam " + r.agent.Name + ": PR reviewed"
 	if used.approve {
@@ -238,8 +261,7 @@ func (r *runner) postReview(out model.AgentOutput) error {
 
 // withdrawApproval takes back the approval of the agent's previous review, which a review that does not approve the
 // new head contradicts. A failure is only logged: the review itself went up.
-func (r *runner) withdrawApproval() {
-	cr := r.codeReview
+func (r *runner) withdrawApproval(cr *model.CodeReviewContext) {
 	message := fmt.Sprintf("🤖 vteam %s: the review of %s does not approve it", r.agent.Name, short(cr.Refs.Head))
 	login, err := r.reviewerLogin()
 	if err != nil {

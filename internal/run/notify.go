@@ -28,14 +28,6 @@ func (r *runner) notifyTasksCreated(lines []string) {
 	}
 }
 
-// notifyPublished reports a pushed run: a new PR, a PR updated for its review, or a task done on a branch without a PR.
-func (r *runner) notifyPublished(line string) {
-	switch {
-	case r.prURL != "" && r.followUp == nil:
-		r.notify("vteam "+r.agent.Name+": PR created", line)
-	case r.followUp != nil:
-		r.notify("vteam "+r.agent.Name+": PR updated", line)
-	case r.task != nil:
-		r.notify("vteam "+r.agent.Name+": task done", line)
-	}
+func (r *runner) notifyPublished(event, line string) {
+	r.notify("vteam "+r.agent.Name+": "+event, line)
 }

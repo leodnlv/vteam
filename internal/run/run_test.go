@@ -430,8 +430,8 @@ func TestMemoryLogEntryHeading(t *testing.T) {
 
 	t.Run("says which pull request a review agent reviewed and who wrote it", func(t *testing.T) {
 		h := &runner{outcome: &model.RunOutcome{Status: "completed", AgentStatus: "completed", CompletedAt: "bad time"},
-			codeReview: &model.CodeReviewContext{PR: model.OpenPR{ReviewablePR: model.ReviewablePR{Number: 12, Title: "Add cache"}, Author: "amy"}},
-			memUpdate:  "Flagged a race."}
+			work:      codeReview{&model.CodeReviewContext{PR: model.OpenPR{ReviewablePR: model.ReviewablePR{Number: 12, Title: "Add cache"}, Author: "amy"}}},
+			memUpdate: "Flagged a race."}
 		if got, want := h.logEntry(), "### bad time · completed · reviewed #12 \"Add cache\" by @amy\nFlagged a race."; got != want {
 			t.Errorf("entry = %q, want %q", got, want)
 		}
@@ -439,7 +439,7 @@ func TestMemoryLogEntryHeading(t *testing.T) {
 
 	t.Run("counts created tasks and links an opened PR", func(t *testing.T) {
 		h := &runner{outcome: &model.RunOutcome{Status: "failed", CompletedAt: "t", PRURL: "https://x/pull/3", TasksCreated: []string{"A", "B"}},
-			memUpdate: "m"}
+			work: taskless{}, memUpdate: "m"}
 		if got, want := h.logEntry(), "### t · failed · PR https://x/pull/3 · 2 task(s) created\nm"; got != want {
 			t.Errorf("entry = %q, want %q", got, want)
 		}

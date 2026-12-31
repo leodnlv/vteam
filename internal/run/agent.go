@@ -24,8 +24,9 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 		return model.AgentOutput{}, err
 	}
 	facts, recent := r.readMemory()
+	about := r.work.context()
 	parts, err := prompt.Build(prompt.Input{
-		Agent: r.agent, Existing: idx.All, Task: r.task, FollowUp: r.followUp, CodeReview: r.codeReview,
+		Agent: r.agent, Existing: idx.All, Task: r.task, FollowUp: about.followUp, CodeReview: about.codeReview,
 		Focus: r.focus, MemoryFacts: facts, MemoryLog: recent,
 	})
 	if err != nil {

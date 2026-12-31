@@ -13,20 +13,10 @@ import (
 var vteamPrefix = regexp.MustCompile(`(?i)^vteam:\s*`)
 
 // createPR opens a PR for the pushed branch, or takes over the open one it already has (from an earlier submit of the
-// same session, or a create call that failed halfway).
-func (r *runner) createPR(out model.AgentOutput) error {
-	body := fmt.Sprintf("Automated by vteam (%s).", r.agent.Name)
-	if r.task != nil {
-		body += "\n\nTask: " + r.task.Title
-	}
+// same session, or a create call that failed halfway). body is only used when the commit message has none.
+func (r *runner) createPR(summary, body string, out model.AgentOutput) (string, error) {
 	if out.CommitMessage != nil && out.CommitMessage.Body != "" {
 		body = out.CommitMessage.Body
-	}
-	summary := ""
-	if r.task != nil {
-		summary = r.task.Title
-	} else if out.CommitMessage != nil {
-		summary = vteamPrefix.ReplaceAllString(out.CommitMessage.Subject, "")
 	}
 	title := "vteam: " + r.agent.Name
 	if summary != "" {
@@ -40,17 +30,15 @@ func (r *runner) createPR(out model.AgentOutput) error {
 	}
 	if err != nil {
 		if existing := r.openPRForBranch(r.worktree.Branch); existing != "" {
-			r.prURL = existing
 			r.Log.OK("found the open PR " + existing)
-			return nil
+			return existing, nil
 		}
 		r.Log.Warn("PR creation failed: " + err.Error())
 		r.Log.Warn("the branch was pushed, create the PR manually")
-		return err
+		return "", err
 	}
-	r.prURL = url
 	r.Log.OK("created PR " + url)
-	return nil
+	return url, nil
 }
 
 func (r *runner) openPRForBranch(branch string) string {
@@ -74,17 +62,22 @@ func short(sha string) string {
 	return sha
 }
 
+func commitSummary(out model.AgentOutput) string {
+	if out.CommitMessage == nil {
+		return ""
+	}
+	return vteamPrefix.ReplaceAllString(out.CommitMessage.Subject, "")
+}
+
 func prTaskTitle(out model.AgentOutput) string {
-	if out.CommitMessage != nil {
-		if subject := vteamPrefix.ReplaceAllString(out.CommitMessage.Subject, ""); subject != "" {
-			return subject
-		}
+	if summary := commitSummary(out); summary != "" {
+		return summary
 	}
 	return out.Summary
 }
 
 // recordPRTask creates a task in review for a PR opened without one, because the merge ensurer only tracks PRs through tasks.
-func (r *runner) recordPRTask(out model.AgentOutput) string {
+func (r *runner) recordPRTask(prURL string, out model.AgentOutput) string {
 	title, description := prTaskTitle(out), out.Summary
 	if out.CommitMessage != nil {
 		if out.CommitMessage.Body != "" {
@@ -98,17 +91,13 @@ func (r *runner) recordPRTask(out model.AgentOutput) string {
 	ref, err := r.Tasks.Create(r.ctx, model.TaskContentBody{Title: title, Severity: model.SeverityLow, Description: description, Files: files},
 		r.agent.Name, tasks.AgentLabels(r.Config.Tasks, r.agent.Name))
 	if err == nil {
-		err = r.Tasks.Update(r.ctx, ref, tasks.Update{
-			Status:    model.StatusActive,
-			Metadata:  map[string]string{model.MetaCompleted: model.ISOTime(r.Now()), model.MetaBranch: r.worktree.Branch, model.MetaPRURL: r.prURL},
-			AddLabels: append(tasks.AgentLabels(r.Config.Tasks, r.agent.Name), tasks.ReviewLabel),
-		})
+		err = r.Tasks.Update(r.ctx, ref, r.finished(r.worktree.Branch, prURL))
 	}
 	if err != nil {
-		r.Log.Warn(fmt.Sprintf("failed to record a task for %s, the merge ensurer will not track it: %s", r.prURL, err))
+		r.Log.Warn(fmt.Sprintf("failed to record a task for %s, the merge ensurer will not track it: %s", prURL, err))
 		return ""
 	}
-	r.Log.OK(fmt.Sprintf("recorded task %s for %s", ref, r.prURL))
-	r.addNote(ref, formatRunNote(r.agent.Name, out, r.prURL, nil))
+	r.Log.OK(fmt.Sprintf("recorded task %s for %s", ref, prURL))
+	r.addNote(ref, formatRunNote(r.agent.Name, out, prURL, nil))
 	return ref
 }

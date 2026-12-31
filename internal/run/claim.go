@@ -63,6 +63,9 @@ func (r *runner) claimKeys() []string {
 	return tasks.ClaimKeys
 }
 
+// holdsTask reports whether the run still has a claimed task to settle.
+func (r *runner) holdsTask() bool { return r.task != nil && !r.settled }
+
 // settle ends the run's hold on its task: u says where the task goes, and the claim is removed with it.
 func (r *runner) settle(u tasks.Update) error {
 	u.RemoveMetadata = append(slices.Clone(r.claimKeys()), u.RemoveMetadata...)
@@ -73,21 +76,27 @@ func (r *runner) settle(u tasks.Update) error {
 	return nil
 }
 
-// settleFinished puts the task in review when its work has a PR, and otherwise marks it done.
-func (r *runner) settleFinished(branch, prURL string) error {
+// finished is the update of a task whose work is delivered: in review when it has a PR, otherwise done.
+func (r *runner) finished(branch, prURL string) tasks.Update {
 	u := tasks.Update{
 		Status:    model.StatusDone,
 		Metadata:  map[string]string{model.MetaCompleted: model.ISOTime(r.Now()), model.MetaBranch: branch, model.MetaPRURL: prURL},
 		AddLabels: tasks.AgentLabels(r.Config.Tasks, r.agent.Name),
 	}
-	outcome := "done"
 	if prURL != "" {
 		u.Status = model.StatusActive
 		u.AddLabels = append(u.AddLabels, tasks.ReviewLabel)
-		outcome = "in review"
 	}
-	if err := r.settle(u); err != nil {
+	return u
+}
+
+func (r *runner) settleFinished(branch, prURL string) error {
+	if err := r.settle(r.finished(branch, prURL)); err != nil {
 		return err
+	}
+	outcome := "done"
+	if prURL != "" {
+		outcome = "in review"
 	}
 	r.Log.OK(fmt.Sprintf("task %s %s", r.task.Ref, outcome))
 	return nil
@@ -111,14 +120,15 @@ func (r *runner) parkTaskWithClosedPR(pr model.PullRequestInfo) error {
 }
 
 // parkTaskWithoutPR moves the task to backlog, not todo, because a retry would redo the pushed work on a new branch.
-func (r *runner) parkTaskWithoutPR(prErr error) error {
+// It returns the paragraphs that tell the user how to go on.
+func (r *runner) parkTaskWithoutPR(prErr error) ([]string, error) {
 	branch := r.worktree.Branch
 	u := tasks.Update{Status: model.StatusBacklog, Metadata: map[string]string{model.MetaBranch: branch}}
 	if r.task.Metadata[model.MetaCompleted] != "" {
 		u.RemoveMetadata = []string{model.MetaCompleted}
 	}
 	if err := r.settle(u); err != nil {
-		return err
+		return nil, err
 	}
 	r.Log.Warn(fmt.Sprintf("task %s moved to backlog", r.task.Ref))
 	reason := prErr.Error()
@@ -126,9 +136,10 @@ func (r *runner) parkTaskWithoutPR(prErr error) error {
 	if errors.As(prErr, &cmdErr) {
 		reason = cmdErr.Output()
 	}
-	r.extraNotes = append(r.extraNotes, tasks.PRFailedParagraph(branch, reason),
-		"Open the PR by hand, then set the pr-url metadata to its URL and the status to active, so the merge ensurer tracks it. Moving the task to todo without a pr-url starts over on a new branch.")
-	return nil
+	return []string{
+		tasks.PRFailedParagraph(branch, reason),
+		"Open the PR by hand, then set the pr-url metadata to its URL and the status to active, so the merge ensurer tracks it. Moving the task to todo without a pr-url starts over on a new branch.",
+	}, nil
 }
 
 // settleWithoutPR settles the task of an agent that never pushes: done when it completed, otherwise back to todo.
@@ -146,7 +157,7 @@ func (r *runner) settleWithoutPR(out model.AgentOutput) error {
 }
 
 func (r *runner) releaseTask() {
-	if r.task == nil || r.settled {
+	if !r.holdsTask() {
 		return
 	}
 	if err := r.settle(tasks.Update{Status: model.StatusTodo}); err != nil {

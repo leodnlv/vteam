@@ -71,32 +71,29 @@ type runner struct {
 	// handedOff means the session is open, so the task stays claimed and the worktree stays.
 	handedOff bool
 	// submitted is the session being submitted or finalized, nil in a headless run; it records progress for a retry.
-	submitted      *session.Session
-	sessionCommits bool
+	submitted *session.Session
 
 	// locked means the run got the agent lock; one that never did did no work and leaves no run state.
-	locked     bool
-	runID      string
-	startedAt  string
-	task       *model.Task
-	settled    bool
-	followUp   *model.PRFollowUpContext
-	codeReview *model.CodeReviewContext
+	locked    bool
+	runID     string
+	startedAt string
+	work      work
+	// task is the one the run claimed, nil for work without one; settled means the claim is gone again.
+	task    *model.Task
+	settled bool
 	// prDir holds the worktree of a follow-up or review, so removing the worktree leaves it empty to delete.
-	prDir      string
-	worktree   *git.Session
-	pushedSHA  string
-	extraNotes []string
-	prURL      string
-	memUpdate  string
-	memFacts   []string
-	state      model.RunState
-	outcome    *model.RunOutcome
+	prDir     string
+	worktree  *git.Session
+	pushedSHA string
+	memUpdate string
+	memFacts  []string
+	state     model.RunState
+	outcome   *model.RunOutcome
 }
 
 // Run runs agent once. It returns ErrFailed when the run failed; the failure is already in the output.
 func Run(ctx context.Context, d Deps, agent *config.Agent, opts Options) error {
-	r := &runner{Deps: d, ctx: ctx, stopCtx: ctx, agent: agent, focus: opts.Focus, chosenTask: opts.Task, interactive: opts.Interactive, logPath: opts.LogPath}
+	r := &runner{Deps: d, ctx: ctx, stopCtx: ctx, agent: agent, focus: opts.Focus, chosenTask: opts.Task, interactive: opts.Interactive, logPath: opts.LogPath, work: taskless{}}
 	r.runID = RunID(agent.Name, d.Now())
 	r.startedAt = model.ISOTime(d.Now())
 	r.state = model.RunState{RunID: r.runID, Agent: agent.Name, StartedAt: r.startedAt}
@@ -136,14 +133,6 @@ func (r *runner) taskRef() *model.TaskRef {
 	return &model.TaskRef{Title: r.task.Title, Severity: r.task.Severity}
 }
 
-func (r *runner) reviewedPR() *model.ReviewablePR {
-	if r.codeReview == nil {
-		return nil
-	}
-	pr := r.codeReview.PR.ReviewablePR
-	return &pr
-}
-
 func (r *runner) branch() string {
 	if r.worktree == nil {
 		return ""
@@ -177,9 +166,14 @@ func (r *runner) keepWorktree() bool {
 func (r *runner) fail(err error) {
 	failedAt := model.ISOTime(r.Now())
 	r.endState(model.RunFailed, failedAt, err.Error())
-	r.outcome = &model.RunOutcome{
-		Agent: r.agent.Name, Status: "failed", StartedAt: r.startedAt, CompletedAt: failedAt, Error: err.Error(),
-		Focus: r.focus, Task: r.taskRef(), Branch: r.branch(), ReviewedPR: r.reviewedPR(),
+	r.outcome = r.newOutcome("failed", failedAt)
+	r.outcome.Error = err.Error()
+}
+
+func (r *runner) newOutcome(status, completedAt string) *model.RunOutcome {
+	return &model.RunOutcome{
+		Agent: r.agent.Name, Status: status, StartedAt: r.startedAt, CompletedAt: completedAt,
+		Focus: r.focus, Task: r.taskRef(), Branch: r.branch(), ReviewedPR: r.work.context().reviewedPR,
 	}
 }
 
@@ -196,12 +190,15 @@ func (r *runner) execute() (*lock.Lock, error) {
 		return agentLock, err
 	}
 
-	if done, err := r.pickWork(); done || err != nil {
-		if err == nil {
-			r.recordRecovery()
-		}
+	picked, err := r.pickWork()
+	if err != nil {
 		return agentLock, err
 	}
+	if picked == nil {
+		r.recordRecovery()
+		return agentLock, nil
+	}
+	r.work = picked
 
 	r.state.Status = model.RunStarted
 	if r.task != nil {
@@ -267,7 +264,7 @@ func (r *runner) finish(stopped bool) {
 	if r.interactive {
 		_ = os.RemoveAll(session.Dir(r.State, r.runID))
 	}
-	if r.task != nil && !r.settled {
+	if r.holdsTask() {
 		r.releaseTask()
 		if stopped {
 			r.addNote(r.task.Ref, r.agent.Name+": stopped\n\nThe run was stopped before it finished.")

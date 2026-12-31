@@ -23,22 +23,13 @@ import (
 // reviews work on a uniquely named local branch that pushes to the PR branch, so an abandoned worktree still
 // holding the PR branch never blocks the next session.
 func (r *runner) prepareSession() error {
-	var branch, pushBranch, from string
-	switch {
-	case r.followUp != nil:
-		pushBranch = r.followUp.PR.Branch
-	case r.codeReview != nil:
-		pushBranch = r.codeReview.PR.Branch
-	}
-	if pushBranch != "" {
-		branch, from = "vteam-session/"+r.runID, pushBranch
-		r.Log.Step("checking out PR branch " + pushBranch)
+	code := r.work.checkout(r.agent.Name)
+	branch, from := "vteam-session/"+r.runID, code.prBranch
+	pushBranch := code.prBranch
+	if code.prBranch != "" {
+		r.Log.Step("checking out PR branch " + code.prBranch)
 	} else {
-		slug := r.agent.Name + "-" + r.runID
-		if r.task != nil {
-			slug = r.task.Title + "-" + r.runID
-		}
-		branch, from = "vteam/"+slugify.Slugify(slug), r.Config.BaseBranch
+		branch, from = "vteam/"+slugify.Slugify(code.newBranch+"-"+r.runID), r.Config.BaseBranch
 		pushBranch = branch
 	}
 	sha, err := r.Git.CreateBranch(r.ctx, r.Cwd, branch, from)
@@ -56,7 +47,7 @@ func (r *runner) prepareSession() error {
 	r.handle, r.localBranch = wt.Handle, branch
 	r.scratch = !r.agent.Worktree
 	r.worktree = &git.Session{Path: wt.Path, Branch: pushBranch, RemoteSHA: remoteSHA}
-	if err := r.mergeBaseIfConflicting(); err != nil {
+	if err := r.work.prepare(r); err != nil {
 		return err
 	}
 	if r.startSHA, err = r.Git.CommitSHA(r.ctx, wt.Path); err != nil {
@@ -71,9 +62,10 @@ func (r *runner) submitCommand() string {
 }
 
 func (r *runner) session(status session.Status) session.Session {
+	about := r.work.context()
 	s := session.Session{
 		RunID: r.runID, Agent: r.agent.Name, Status: status, StartedAt: r.startedAt, Handle: r.handle,
-		Task: r.task, FollowUp: r.followUp, CodeReview: r.codeReview, Focus: r.focus, LogPath: r.logPath,
+		Task: r.task, FollowUp: about.followUp, CodeReview: about.codeReview, Focus: r.focus, LogPath: r.logPath,
 		StartSHA: r.startSHA, Scratch: r.scratch, Branch: r.localBranch,
 	}
 	if r.worktree != nil {
@@ -90,8 +82,9 @@ func (r *runner) handOff() error {
 		return err
 	}
 	facts, recent := r.readMemory()
+	about := r.work.context()
 	parts, err := prompt.Build(prompt.Input{
-		Agent: r.agent, Existing: idx.All, Task: r.task, FollowUp: r.followUp, CodeReview: r.codeReview,
+		Agent: r.agent, Existing: idx.All, Task: r.task, FollowUp: about.followUp, CodeReview: about.codeReview,
 		Focus: r.focus, MemoryFacts: facts, MemoryLog: recent, SubmitCommand: r.submitCommand(),
 	})
 	if err != nil {
@@ -145,7 +138,7 @@ func fromSession(ctx context.Context, d Deps, agent *config.Agent, s session.Ses
 	r := &runner{
 		Deps: d, ctx: context.WithoutCancel(ctx), stopCtx: ctx, agent: agent, focus: s.Focus, logPath: s.LogPath,
 		interactive: true, handle: s.Handle, localBranch: s.Branch, startSHA: s.StartSHA, scratch: s.Scratch,
-		runID: s.RunID, startedAt: s.StartedAt, task: s.Task, followUp: s.FollowUp, codeReview: s.CodeReview,
+		runID: s.RunID, startedAt: s.StartedAt, task: s.Task, work: restoreWork(s),
 		worktree: &git.Session{Path: s.WorktreePath, Branch: s.PushBranch, RemoteSHA: s.RemoteSHA},
 	}
 	r.state = model.RunState{
@@ -154,9 +147,6 @@ func fromSession(ctx context.Context, d Deps, agent *config.Agent, s session.Ses
 	}
 	if s.Task != nil {
 		r.state.TaskRef = s.Task.Ref
-	}
-	if s.FollowUp != nil {
-		r.prURL = s.FollowUp.PR.URL
 	}
 	return r
 }
@@ -168,11 +158,9 @@ func Submit(ctx context.Context, d Deps, agent *config.Agent, s session.Session,
 	r := fromSession(ctx, d, agent, s)
 	r.submitted = &s
 	r.Log.Section("Submit")
-	if r.codeReview != nil {
-		if err := misplacedComments(r.codeReview, out); err != nil {
-			r.Log.Fail(err.Error())
-			return s, err
-		}
+	if err := r.work.check(out); err != nil {
+		r.Log.Fail(err.Error())
+		return s, err
 	}
 	r.memUpdate, r.memFacts = out.MemoryUpdate, out.MemoryFacts
 	r.state.ClaudeOutput = &out
