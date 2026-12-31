@@ -259,8 +259,7 @@ func (g *Git) FindOrphaned(ctx context.Context, repoRoot, worktreeDir string, in
 }
 
 // CleanupOrphaned removes the worktrees FindOrphaned lists, with the parent directories that leaves empty, and returns
-// the worktrees. It calls inUse again before each removal,
-// because a run may start on the path of a leftover (PR branches reuse theirs) while earlier ones are removed.
+// the worktrees. It calls inUse again before each removal, because a run may start while earlier ones are removed.
 func (g *Git) CleanupOrphaned(ctx context.Context, repoRoot, worktreeDir string, inUse func() []string) ([]string, error) {
 	candidates, err := g.FindOrphaned(ctx, repoRoot, worktreeDir, nil)
 	if err != nil {

@@ -51,7 +51,7 @@ func RecoverWorktrees(ctx context.Context, repoRoot, state string, g WorktreeGit
 			return checks, ctx.Err()
 		}
 		if c.Kept == "" {
-			// The checks take a while, and a follow-up on the same PR branch uses the same path.
+			// The checks take a while, so look again whether anything uses the worktree by now.
 			now, err := unused()
 			if err != nil {
 				return checks, err
@@ -69,7 +69,7 @@ func RecoverWorktrees(ctx context.Context, repoRoot, state string, g WorktreeGit
 }
 
 func reasonToKeep(ctx context.Context, g WorktreeGit, run model.RunState, path string) string {
-	// The branch is recorded once the worktree is ready. Before that, the path may still hold an earlier run's worktree.
+	// The branch is recorded once the worktree is ready. Before that, the worktree may be half created.
 	if run.BranchName == "" {
 		return "the run was killed while it was creating the worktree"
 	}

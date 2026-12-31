@@ -259,8 +259,7 @@ func sweepSessions(ctx context.Context, d Deps) []session.Session {
 	return abandoned
 }
 
-// recoverWorktrees removes the worktrees of killed runs that hold nothing unsaved. It runs before their tasks are
-// released, so no follow-up on the same PR branch can start in one while it is checked.
+// recoverWorktrees removes the worktrees of killed runs that hold nothing unsaved.
 func recoverWorktrees(ctx context.Context, d Deps, section func()) []string {
 	if d.Git == nil {
 		return nil

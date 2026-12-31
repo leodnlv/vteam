@@ -213,8 +213,8 @@ type runner struct {
 	settled    bool
 	followUp   *model.PRFollowUpContext
 	codeReview *model.CodeReviewContext
-	// reviewDir holds a review's worktree, so removing the worktree leaves it empty to delete.
-	reviewDir  string
+	// prDir holds the worktree of a follow-up or review, so removing the worktree leaves it empty to delete.
+	prDir      string
 	worktree   *git.Session
 	extraNotes []string
 	prURL      string
@@ -500,14 +500,15 @@ func (r *runner) prepareWorktree() error {
 	switch {
 	case r.followUp != nil:
 		r.Log.Step("checking out PR branch " + r.followUp.PR.Branch)
-		r.markWorktreeInUse(dir, r.followUp.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.followUp.PR.Branch, dir)
+		// A directory of its own, because an earlier run's worktree of this branch may still hold unsaved work.
+		r.prDir = filepath.Join(dir, "followup-"+r.runID)
+		r.markWorktreeInUse(r.prDir, r.followUp.PR.Branch)
+		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.followUp.PR.Branch, r.prDir)
 	case r.codeReview != nil:
-		// A directory of its own, because a coder follow-up may have this branch checked out at the shared path.
 		r.Log.Step("checking out PR branch " + r.codeReview.PR.Branch)
-		r.reviewDir = filepath.Join(dir, "review-"+r.runID)
-		r.markWorktreeInUse(r.reviewDir, r.codeReview.PR.Branch)
-		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.codeReview.PR.Branch, r.reviewDir)
+		r.prDir = filepath.Join(dir, "review-"+r.runID)
+		r.markWorktreeInUse(r.prDir, r.codeReview.PR.Branch)
+		session, err = r.Git.CheckoutWorktree(r.ctx, r.Cwd, r.codeReview.PR.Branch, r.prDir)
 	default:
 		slug := r.agent.Name + "-" + r.runID
 		if r.task != nil {
@@ -517,7 +518,7 @@ func (r *runner) prepareWorktree() error {
 		session, err = r.Git.CreateWorktree(r.ctx, r.Cwd, slug, r.Config.BaseBranch, dir)
 	}
 	if err != nil {
-		removeEmptyParents(r.state.WorktreePath, r.reviewDir)
+		removeEmptyParents(r.state.WorktreePath, r.prDir)
 		r.state.WorktreePath = ""
 		return err
 	}
@@ -1145,7 +1146,7 @@ func (r *runner) finish(stopped bool) {
 			}
 		default:
 			r.Git.RemoveWorktree(r.ctx, r.Cwd, r.worktree.Path)
-			removeEmptyParents(r.worktree.Path, r.reviewDir)
+			removeEmptyParents(r.worktree.Path, r.prDir)
 			r.Log.Step("worktree removed")
 		}
 	}
