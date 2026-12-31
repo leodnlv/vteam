@@ -24,6 +24,7 @@ func newTestModel(t *testing.T, render func(context.Context) ([]string, error)) 
 			lines, err := render(ctx)
 			return overviewOf(lines), err
 		},
+		ForgetTasks:  func() {},
 		Agents:       func(time.Time) []Agent { return nil },
 		LoadConfig:   func() (*config.Config, error) { return nil, errors.New("no config") },
 		SchedulerPID: func() int { return 0 },
@@ -307,6 +308,36 @@ func TestOverviewWindowKeyCyclesThePipelineWindow(t *testing.T) {
 	}
 	if !strings.Contains(screen(m), "t 24h/7d") {
 		t.Errorf("footer should hint the window key:\n%s", screen(m))
+	}
+}
+
+func TestOverviewRefreshForgetsCachedTasks(t *testing.T) {
+	var calls []string
+	m := newTestModel(t, func(context.Context) ([]string, error) {
+		calls = append(calls, "render")
+		return statusLines(3), nil
+	})
+	m.deps.ForgetTasks = func() { calls = append(calls, "forget") }
+	m = press(t, m, "2")
+	for _, tt := range []struct {
+		name string
+		msg  tea.Msg
+		want string
+	}{
+		{"ctrl+r", keyPress("ctrl+r"), "forget render"},
+		{"cleaned sessions", sessionsCleanedMsg{}, "forget render"},
+		{"window switch", keyPress("t"), "render"},
+		{"periodic refresh", nil, "render"},
+	} {
+		if tt.msg == nil {
+			tt.msg = statusTickMsg{gen: m.overview.gen}
+		}
+		calls = nil
+		next, cmd := m.Update(tt.msg)
+		m = update(t, next.(Model), cmd())
+		if got := strings.Join(calls, " "); got != tt.want {
+			t.Errorf("%s: calls = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }
 

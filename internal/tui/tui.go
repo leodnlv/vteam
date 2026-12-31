@@ -47,8 +47,10 @@ type Deps struct {
 	Project Project
 	// RenderStatus loads the Overview: vteam status --all plus the pipeline sections over the last window.
 	RenderStatus func(ctx context.Context, window time.Duration) (status.Overview, error)
-	Agents       func(now time.Time) []Agent
-	LoadConfig   func() (*config.Config, error)
+	// ForgetTasks makes the next RenderStatus read every task again instead of reusing cached details.
+	ForgetTasks func()
+	Agents      func(now time.Time) []Agent
+	LoadConfig  func() (*config.Config, error)
 	// SchedulerPID is the pid of a live `vteam cron start`, or 0.
 	SchedulerPID func() int
 	Now          func() time.Time
