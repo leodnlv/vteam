@@ -325,10 +325,10 @@ func TestPrunedStatesKeepTheReadersWorking(t *testing.T) {
 		t.Errorf("Failing = %q", got)
 	}
 	errs := []string{}
-	for _, s := range runstate.List(state) {
+	for _, s := range runstate.ListSince(state, time.Time{}) {
 		errs = append(errs, s.Error)
 	}
 	if len(errs) != 20 || !slices.Contains(errs, "20") {
-		t.Errorf("List = %v", errs)
+		t.Errorf("states = %v", errs)
 	}
 }

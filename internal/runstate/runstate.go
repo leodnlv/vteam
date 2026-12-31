@@ -183,15 +183,12 @@ func read(path string) (model.RunState, bool) {
 	return state, json.Unmarshal(data, &state) == nil
 }
 
-// List reads every run state under RunsDir, skipping files that do not parse.
-func List(dir string) []model.RunState { return ListSince(dir, time.Time{}) }
-
 // nameMargin covers how far the local time in a file name can be off when read back: the machine may have been in any
 // time zone, and those span 26 hours, or at either side of a daylight saving change.
 const nameMargin = 27 * time.Hour
 
-// ListSince is List without the files whose name shows that the run started before since. It leaves nameMargin of
-// room, so callers still have to check StartedAt.
+// ListSince reads the run states under RunsDir, skipping files that do not parse and files whose name shows that the
+// run started before since. It leaves nameMargin of room, so callers still have to check StartedAt.
 func ListSince(dir string, since time.Time) []model.RunState {
 	entries, err := os.ReadDir(RunsDir(dir))
 	if err != nil {

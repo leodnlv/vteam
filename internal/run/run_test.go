@@ -1364,7 +1364,7 @@ func TestRunMarksItsWorktreeInUseBeforeCreatingIt(t *testing.T) {
 
 func (h *harness) runState() model.RunState {
 	h.t.Helper()
-	states := runstate.List(h.state)
+	states := runstate.ListSince(h.state, time.Time{})
 	if len(states) != 1 {
 		h.t.Fatalf("run states = %+v, want one", states)
 	}
@@ -1481,7 +1481,7 @@ func TestRunFailsWhenTheAgentLockIsHeld(t *testing.T) {
 	}
 	requireContains(t, h.out.String(), "✗ test-agent failed after", "timeout acquiring lock")
 	requireContains(t, h.prompt(0).UserPrompt, "failed", "timeout acquiring lock")
-	if states := runstate.List(h.state); len(states) != 0 {
+	if states := runstate.ListSince(h.state, time.Time{}); len(states) != 0 {
 		t.Errorf("run states = %+v, want none", states)
 	}
 }
@@ -1496,7 +1496,7 @@ func TestStopWhileWaitingForTheAgentLockWritesNoState(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	requireContains(t, h.out.String(), "! test-agent stopped after")
-	if states := runstate.List(h.state); len(states) != 0 {
+	if states := runstate.ListSince(h.state, time.Time{}); len(states) != 0 {
 		t.Errorf("run states = %+v, want none", states)
 	}
 }
@@ -1785,7 +1785,7 @@ func TestFailureKeepsClaudesMessage(t *testing.T) {
 
 func TestIdleRunWritesStateOnlyAfterAFailure(t *testing.T) {
 	h := setup(t, project{agent: obj{"input": "task"}})
-	states := func() []model.RunState { return runstate.List(h.state) }
+	states := func() []model.RunState { return runstate.ListSince(h.state, time.Time{}) }
 
 	h.mustRun()
 	if got := states(); len(got) != 0 {
