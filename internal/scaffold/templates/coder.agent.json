@@ -12,6 +12,10 @@
       null
     ]
   },
+  "reviewFilter": {
+    "authors": [],
+    "drafts": true
+  },
   "autoPR": true,
   "prCreateLabels": [
     "vteam"

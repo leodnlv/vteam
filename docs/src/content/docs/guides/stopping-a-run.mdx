@@ -12,7 +12,7 @@ Stop a running agent from the TUI (`x` on the Agents tab), or send its process a
 
 A worktree that is still being created when the signal arrives is incomplete, so it is removed either way.
 
-Claude is stopped, the task goes back to `todo` with a note, and the on-finish hook and memory curation are skipped.
+Claude is stopped, the task goes back to `todo` with a note (a PR the run [followed up on](/guides/review-follow-ups/) gets its label back), and the on-finish hook and memory curation are skipped.
 
 If Claude has already answered, vteam finishes committing, pushing, and opening the PR first, so a stop never leaves a pushed branch without its PR.
 

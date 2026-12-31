@@ -65,7 +65,7 @@ func (r *runner) session(status session.Status) session.Session {
 	s := session.Session{
 		RunID: r.runID, Agent: r.agent.Name, Status: status, StartedAt: r.startedAt, Handle: r.handle,
 		Task: r.task, FollowUp: about.followUp, CodeReview: about.codeReview, Focus: r.opts.Focus, LogPath: r.opts.LogPath,
-		StartSHA: r.startSHA, Scratch: r.scratch, Branch: r.localBranch,
+		StartSHA: r.startSHA, Scratch: r.scratch, Branch: r.localBranch, PickedPR: about.pickedPR,
 	}
 	if r.worktree != nil {
 		s.WorktreePath, s.PushBranch, s.RemoteSHA = r.worktree.Path, r.worktree.Branch, r.worktree.RemoteSHA
@@ -111,6 +111,12 @@ func (r *runner) handOff() error {
 		return err
 	}
 	r.handedOff = true
+	if r.prClaim != nil {
+		r.prClaim.PID = 0
+		if err := r.prClaims().Save(*r.prClaim); err != nil {
+			r.Log.Warn("failed to hand the claim on the pull request to the session: " + err.Error())
+		}
+	}
 	r.state.Status = model.RunInteractive
 	r.writeState()
 	r.Log.OK("session open in workmux window " + r.handle)
@@ -118,7 +124,11 @@ func (r *runner) handOff() error {
 		r.Log.Field("tmux", "session "+open.ParentSession+" (attach with 'tmux attach -t "+open.ParentSession+"')")
 	}
 	r.Log.Field("submit", "/vteam-submit in the session")
-	r.Log.Field("abandon", "close the window; the merge ensurer releases the task")
+	released := "the task"
+	if r.work.context().pickedPR {
+		released = "the pull request"
+	}
+	r.Log.Field("abandon", "close the window; the merge ensurer releases "+released)
 	return nil
 }
 
@@ -139,6 +149,12 @@ func fromSession(ctx context.Context, d Deps, agent *config.Agent, s session.Ses
 	}
 	if s.Task != nil {
 		r.state.TaskRef = s.Task.Ref
+	}
+	if s.PickedPR {
+		r.settled = true
+		if c, ok := r.prClaims().Load(s.FollowUp.PR.Number); ok && c.RunID == s.RunID {
+			r.prClaim = &c
+		}
 	}
 	return r
 }

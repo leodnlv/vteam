@@ -1,6 +1,7 @@
 package status
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -57,7 +58,7 @@ const (
 	RoleAuthor
 	// RoleReviewer (input: "review") reviews open PRs.
 	RoleReviewer
-	// RoleEnsurer is the merge ensurer: it closes merged and closed PRs' tasks and reopens sent-back ones.
+	// RoleEnsurer is the merge ensurer: it closes the tasks of merged and closed PRs.
 	RoleEnsurer
 	// RoleOther produces a generic deliverable and moves no task.
 	RoleOther
@@ -98,7 +99,7 @@ type BoardAgent struct {
 	// Since is when the run or the oldest open session started; Next is the cron's next fire (zero without a cron).
 	Since time.Time
 	Next  time.Time
-	// Target is the task the run or session works on, "" when it has none.
+	// Target is the task the run or session works on, or else the PR it follows up on; "" when it has neither.
 	Target string
 }
 
@@ -157,6 +158,16 @@ func lastActivity(t model.Task) time.Time {
 	return last
 }
 
+func targetOf(task *model.Task, followUp *model.PRFollowUpContext) string {
+	switch {
+	case task != nil:
+		return task.Ref
+	case followUp != nil:
+		return fmt.Sprintf("PR #%d", followUp.PR.Number)
+	}
+	return ""
+}
+
 func (p LoadedProject) boardAgents(now time.Time) []BoardAgent {
 	crons := map[string]string{}
 	for _, j := range p.Jobs {
@@ -177,9 +188,7 @@ func (p LoadedProject) boardAgents(now time.Time) []BoardAgent {
 			started, _ := parseTime(s.StartedAt)
 			if a.State != AgentInteractive || started.Before(a.Since) {
 				a.State, a.Since = AgentInteractive, started
-				if s.Task != nil {
-					a.Target = s.Task.Ref
-				}
+				a.Target = targetOf(s.Task, s.FollowUp)
 			}
 		}
 		for _, job := range p.Running {
@@ -187,6 +196,8 @@ func (p LoadedProject) boardAgents(now time.Time) []BoardAgent {
 				a.State, a.Since, a.Target = AgentRunning, job.Lock.Time(), ""
 				if job.Task != nil {
 					a.Target = job.Task.Ref
+				} else if job.State != nil && job.State.FollowUp != nil {
+					a.Target = fmt.Sprintf("PR #%d", job.State.FollowUp.Number)
 				}
 			}
 		}

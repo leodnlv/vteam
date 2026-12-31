@@ -87,7 +87,7 @@ func renderPipeline(p pipelineData, window time.Duration, now time.Time) []strin
 	since := now.Add(-window)
 	in := func(t time.Time) bool { return t.After(since) && !t.After(now) }
 	label := "last " + WindowLabel(window)
-	width := len("sent back")
+	width := len("follow-ups")
 	for _, t := range p.tasks {
 		if created, ok := parseTime(t.CreatedAt); ok && in(created) {
 			width = max(width, len(origin(t)))
@@ -238,7 +238,7 @@ func renderActivity(p pipelineData, since time.Time, window time.Duration, label
 	now := since.Add(window)
 	in := func(t time.Time) bool { return t.After(since) && !t.After(now) }
 	byRef := map[string]model.Task{}
-	var created, opened, sentBack, closed, picked, sessions []time.Time
+	var created, opened, followedUp, closed, picked, sessions []time.Time
 	for _, t := range p.tasks {
 		byRef[t.Ref] = t
 		if at, ok := parseTime(t.CreatedAt); ok && in(at) {
@@ -248,27 +248,22 @@ func renderActivity(p pipelineData, since time.Time, window time.Duration, label
 			opened = append(opened, at)
 		}
 		for _, note := range t.Notes {
-			at, ok := parseTime(note.CreatedAt)
-			if !ok || !in(at) {
-				continue
-			}
-			switch {
-			case tasks.HasNoteHeadline(note.Body, ensuremerge.Name, "reopened"):
-				sentBack = append(sentBack, at)
-			case tasks.HasNoteHeadline(note.Body, ensuremerge.Name, "canceled"):
+			if at, ok := parseTime(note.CreatedAt); ok && in(at) && tasks.HasNoteHeadline(note.Body, ensuremerge.Name, "canceled") {
 				closed = append(closed, at)
 			}
 		}
 	}
-	followUps := 0
 	for _, r := range p.runs {
 		at, ok := parseTime(r.StartedAt)
-		if r.TaskRef == "" || !ok || !in(at) {
+		if !ok || !in(at) {
 			continue
 		}
-		picked = append(picked, at)
-		if pr, ok := firstPR(byRef[r.TaskRef]); ok && pr.Before(at) {
-			followUps++
+		pr, hadPR := firstPR(byRef[r.TaskRef])
+		switch {
+		case r.FollowUp != nil, r.TaskRef != "" && hadPR && pr.Before(at):
+			followedUp = append(followedUp, at)
+		case r.TaskRef != "":
+			picked = append(picked, at)
 		}
 	}
 	for _, s := range p.sessions {
@@ -276,15 +271,11 @@ func renderActivity(p pipelineData, since time.Time, window time.Duration, label
 			sessions = append(sessions, at)
 		}
 	}
-	pickedNote := ""
-	if followUps > 0 {
-		pickedNote = fmt.Sprintf("%d PR follow-up(s)", followUps)
-	}
 	rows := []activity{
 		{"created", created, ansi.Accent, ""},
-		{"picked", picked, ansi.Info, pickedNote},
+		{"picked", picked, ansi.Info, ""},
 		{"PR opened", opened, ansi.Cron, ""},
-		{"sent back", sentBack, ansi.Warn, "changes requested or conflicting"},
+		{"follow-ups", followedUp, ansi.Warn, "PRs with changes requested or conflicts"},
 		{"PR closed", closed, ansi.Fail, "closed without merging"},
 		{"sessions", sessions, ansi.Accent, "interactive"},
 	}

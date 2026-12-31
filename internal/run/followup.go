@@ -4,23 +4,33 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/leodnlv/vteam/internal/followup"
 	"github.com/leodnlv/vteam/internal/git"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/prompt"
 )
 
-// followUp is a task whose PR is still open, worked on from the PR branch.
+// followUp is an open PR to change, worked on from its branch.
 type followUp struct {
 	workDefaults
+	// task is the one the PR belongs to, nil for a PR vteam did not open.
 	task *model.Task
 	pr   *model.PRFollowUpContext
+	// picked means the run holds a claim on the PR itself rather than on its task, which stays in review.
+	picked bool
 }
 
 func (w followUp) checkout(string) checkout {
 	return checkout{prBranch: w.pr.PR.Branch, dirPrefix: "followup"}
 }
 
-func (w followUp) context() workContext { return workContext{followUp: w.pr} }
+func (w followUp) context() workContext {
+	about := workContext{followUp: w.pr, pickedPR: w.picked}
+	if w.task == nil {
+		about.logHeading = fmt.Sprintf("follow-up on #%d %q", w.pr.PR.Number, w.pr.PR.Title)
+	}
+	return about
+}
 
 // prepare merges the PR's base branch when the two conflict, for the agent to resolve.
 func (w followUp) prepare(r *runner) error {
@@ -48,20 +58,44 @@ func (w followUp) apply(r *runner, out model.AgentOutput) (applied, error) {
 	if len(merge.unresolved) > 0 {
 		done.notes = append(done.notes, fmt.Sprintf("Unresolved merge conflicts in: %s. Nothing was committed.", strings.Join(merge.unresolved, ", ")))
 	}
+	pushed := false
 	err := r.deliver(out, merge, func(sha string) error {
+		pushed = true
+		r.settlePR()
 		r.Log.OK("updated PR " + w.pr.PR.URL)
 		if posted, total := w.postThreadReplies(r, out.ThreadReplies, sha); total > 0 {
 			note := fmt.Sprintf("Replied to %d of %d review threads.", posted, total)
 			done.notes = append(done.notes, note)
 			r.Log.Step(note)
 		}
-		if err := r.settleFinished(r.worktree.Branch, w.pr.PR.URL); err != nil {
+		if err := w.settleTask(r); err != nil {
 			return err
 		}
-		r.notifyPublished("PR updated", taskLine(w.task.Ref, w.task.Title))
+		r.notifyPublished("PR updated", w.line())
 		return nil
 	})
+	if err == nil && w.picked && !pushed {
+		r.giveUpOnPR(w.pr.PR.Title, stuckReason(out, merge.unresolved))
+		done.notes = append(done.notes, fmt.Sprintf("Marked the PR %q. Add the %q label to it to try again.", followup.StuckLabel, r.Config.MergeEnsurer.Label))
+	}
 	return done, err
+}
+
+func (w followUp) settleTask(r *runner) error {
+	switch {
+	case !w.picked:
+		return r.settleFinished(r.worktree.Branch, w.pr.PR.URL)
+	case w.task != nil:
+		return r.updatePickedPRsTask()
+	}
+	return nil
+}
+
+func (w followUp) line() string {
+	if w.task != nil {
+		return taskLine(w.task.Ref, w.task.Title)
+	}
+	return prLine(w.pr.PR.Number, w.pr.PR.Title)
 }
 
 func (w followUp) baseMerge(worktree string) baseMerge {

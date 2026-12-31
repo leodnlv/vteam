@@ -14,13 +14,13 @@ import (
 func TestGitHubOpenPRs(t *testing.T) {
 	r := responder(map[string]string{"gh pr list": `[{"number":4,"title":"T","url":"u","author":{"login":"amy"},"body":"b",
 		"headRefName":"feat","headRefOid":"abc","baseRefName":"main","isDraft":true,"labels":[{"name":"wip"}],
-		"isCrossRepository":true,"createdAt":"2026-01-01T00:00:00Z"}]`})
+		"isCrossRepository":true,"createdAt":"2026-01-01T00:00:00Z","mergeable":"CONFLICTING"}]`})
 	prs, err := (&GitHub{Exec: r, Dir: "/r"}).OpenPRs(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []model.OpenPR{{ReviewablePR: model.ReviewablePR{Number: 4, Title: "T", Branch: "feat", URL: "u"}, Author: "amy", Body: "b",
-		BaseBranch: "main", HeadSHA: "abc", Draft: true, Labels: []string{"wip"}, Fork: true, CreatedAt: "2026-01-01T00:00:00Z"}}
+		BaseBranch: "main", HeadSHA: "abc", Draft: true, Labels: []string{"wip"}, Fork: true, CreatedAt: "2026-01-01T00:00:00Z", Mergeable: "conflicting"}}
 	if diff := cmp.Diff(want, prs); diff != "" {
 		t.Error(diff)
 	}
@@ -132,14 +132,14 @@ func TestGitLabOpenPRs(t *testing.T) {
 	r := responder(map[string]string{"glab api --paginate projects/:id/merge_requests?state=opened": `[
 		{"iid":7,"title":"T","web_url":"u","description":"d","author":{"username":"bob"},"source_branch":"feat",
 		 "target_branch":"main","sha":"abc","draft":false,"work_in_progress":true,"labels":["x"],
-		 "source_project_id":1,"target_project_id":1,"created_at":"2026-01-01T00:00:00Z"},
+		 "source_project_id":1,"target_project_id":1,"created_at":"2026-01-01T00:00:00Z","has_conflicts":true,"merge_status":"cannot_be_merged"},
 		{"iid":8,"source_project_id":2,"target_project_id":1}]`})
 	prs, err := (&GitLab{Exec: r}).OpenPRs(ctx)
 	if err != nil || len(prs) != 2 {
 		t.Fatalf("prs %v err %v", prs, err)
 	}
 	want := model.OpenPR{ReviewablePR: model.ReviewablePR{Number: 7, Title: "T", Branch: "feat", URL: "u"}, Author: "bob", Body: "d",
-		BaseBranch: "main", HeadSHA: "abc", Draft: true, Labels: []string{"x"}, CreatedAt: "2026-01-01T00:00:00Z"}
+		BaseBranch: "main", HeadSHA: "abc", Draft: true, Labels: []string{"x"}, CreatedAt: "2026-01-01T00:00:00Z", Mergeable: "conflicting"}
 	if diff := cmp.Diff(want, prs[0]); diff != "" {
 		t.Error(diff)
 	}

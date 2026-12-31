@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,8 +234,62 @@ func (g *GitHub) PostComment(ctx context.Context, number int, body string) error
 	return err
 }
 
+func (g *GitHub) Comments(ctx context.Context, number int) ([]model.ReviewComment, error) {
+	out, err := g.gh(ctx, "pr", "view", strconv.Itoa(number), "--json", "reviews,comments")
+	if err != nil {
+		return nil, err
+	}
+	var pr struct {
+		Reviews []struct {
+			Author      ghAuthor `json:"author"`
+			Body        string   `json:"body"`
+			SubmittedAt string   `json:"submittedAt"`
+		} `json:"reviews"`
+		Comments []struct {
+			Author      ghAuthor `json:"author"`
+			Body        string   `json:"body"`
+			CreatedAt   string   `json:"createdAt"`
+			IsMinimized bool     `json:"isMinimized"`
+		} `json:"comments"`
+	}
+	if err := decode(out, "gh pr view", &pr); err != nil {
+		return nil, err
+	}
+	type dated struct {
+		at string
+		model.ReviewComment
+	}
+	var all []dated
+	for _, r := range pr.Reviews {
+		all = append(all, dated{r.SubmittedAt, model.ReviewComment{Author: r.Author.name(), Body: r.Body}})
+	}
+	for _, c := range pr.Comments {
+		if !c.IsMinimized {
+			all = append(all, dated{c.CreatedAt, model.ReviewComment{Author: c.Author.name(), Body: c.Body}})
+		}
+	}
+	slices.SortStableFunc(all, func(a, b dated) int { return strings.Compare(a.at, b.at) })
+	var comments []model.ReviewComment
+	for _, c := range all {
+		if strings.TrimSpace(c.Body) != "" {
+			comments = append(comments, c.ReviewComment)
+		}
+	}
+	return comments, nil
+}
+
+// AddLabel and RemoveLabel use the REST API, because gh pr edit reads more of the PR than a GitHub App may be allowed to.
+func (g *GitHub) AddLabel(ctx context.Context, number int, label string) error {
+	_, err := g.gh(ctx, "api", "-X", "POST", fmt.Sprintf("repos/{owner}/{repo}/issues/%d/labels", number), "-f", "labels[]="+label)
+	return err
+}
+
 func (g *GitHub) RemoveLabel(ctx context.Context, number int, label string) error {
-	_, err := g.gh(ctx, "pr", "edit", strconv.Itoa(number), "--remove-label", label)
+	_, err := g.gh(ctx, "api", "-X", "DELETE", fmt.Sprintf("repos/{owner}/{repo}/issues/%d/labels/%s", number, url.PathEscape(label)))
+	var execErr *execx.Error
+	if errors.As(err, &execErr) && strings.Contains(execErr.Output(), "Label does not exist") {
+		return nil
+	}
 	return err
 }
 
@@ -253,7 +308,7 @@ func (g *GitHub) CreatePR(ctx context.Context, req PRRequest) (string, error) {
 
 func (g *GitHub) OpenPRs(ctx context.Context) ([]model.OpenPR, error) {
 	out, err := g.gh(ctx, "pr", "list", "--state", "open", "--limit", "200", "--json",
-		"number,title,url,author,body,headRefName,headRefOid,baseRefName,isDraft,labels,isCrossRepository,createdAt")
+		"number,title,url,author,body,headRefName,headRefOid,baseRefName,isDraft,labels,isCrossRepository,createdAt,mergeable")
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +325,7 @@ func (g *GitHub) OpenPRs(ctx context.Context) ([]model.OpenPR, error) {
 		Labels            []struct{ Name string } `json:"labels"`
 		IsCrossRepository bool                    `json:"isCrossRepository"`
 		CreatedAt         string                  `json:"createdAt"`
+		Mergeable         string                  `json:"mergeable"`
 	}
 	if err := decode(out, "gh pr list", &items); err != nil {
 		return nil, err
@@ -284,6 +340,7 @@ func (g *GitHub) OpenPRs(ctx context.Context) ([]model.OpenPR, error) {
 			ReviewablePR: model.ReviewablePR{Number: it.Number, Title: it.Title, Branch: it.HeadRefName, URL: it.URL},
 			Author:       it.Author.name(), Body: it.Body, BaseBranch: it.BaseRefName, HeadSHA: it.HeadRefOid,
 			Draft: it.IsDraft, Labels: labels, Fork: it.IsCrossRepository, CreatedAt: it.CreatedAt,
+			Mergeable: model.PRMergeability(strings.ToLower(it.Mergeable)),
 		}
 	}
 	return prs, nil

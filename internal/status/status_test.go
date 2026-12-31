@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -114,7 +115,7 @@ func TestRenderEverything(t *testing.T) {
 		"  · not running",
 		"  · no crons enabled (enable one in the vteam TUI or with 'vteam cron enable <agent>')",
 		log.FormatSection("Up next"),
-		"  • coder     APP-2 [critical] Next up (PR follow-up)",
+		"  • coder     APP-2 [critical] Next up (PR follow-up) · PRs that need changes go first",
 		"  • reviewer  any open PR, once per head commit",
 		"  • teamrev   open PRs by amy, bob, once per head commit",
 		log.FormatSection("Awaiting merge (1)"),
@@ -462,5 +463,56 @@ func TestRenderListsAgentsWhoseLastRunsAllFailed(t *testing.T) {
 	want := "  ✗ improver failed its last 3 runs, latest 8h 0m ago\n    error claude exited with code 1: attempt 3"
 	if !strings.Contains(joined, want) || strings.Contains(joined, "coder failed") || strings.Contains(joined, "reviewer failed") {
 		t.Errorf("output:\n%s", joined)
+	}
+}
+
+func TestRunsFollowingUpOnPRs(t *testing.T) {
+	cwd := t.TempDir()
+	now := time.Now()
+	agent(t, cwd, "coder", `{"input":"task","worktree":true}`)
+	agent(t, cwd, "fixer", `{"input":"task","worktree":true}`)
+	live := func(name string, pid int, taskRef string, pr model.ReviewablePR) {
+		info, _ := json.Marshal(lock.Info{PID: pid, Timestamp: now.Add(-5 * time.Minute).UnixMilli(), Agent: name})
+		write(t, filepath.Join(runstate.LocksDir(stateDir(cwd)), name+".lock", "info.json"), string(info))
+		if err := runstate.Write(stateDir(cwd), model.RunState{RunID: "20260101-000000-" + name, Agent: name, TaskRef: taskRef, FollowUp: &pr,
+			StartedAt: model.ISOTime(now.Add(-6 * time.Minute))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live("coder", os.Getpid(), "APP-1", model.ReviewablePR{Number: 5, Title: "Fix it"})
+	live("fixer", os.Getppid(), "", model.ReviewablePR{Number: 6, Title: "By hand"})
+	fake := taskstest.New(inReview("APP-1", "Fix it", "low", "https://x/pull/5"), inReview("APP-2", "Session", "low", "https://x/pull/7"), inReview("APP-3", "Waiting", "low", "https://x/pull/8"))
+	sessionTask := fake.Task("APP-2")
+	for _, s := range []session.Session{
+		{RunID: "s1", Agent: "coder", Status: session.Open, Handle: "h1", PickedPR: true, Task: &sessionTask, FollowUp: &model.PRFollowUpContext{}, StartedAt: model.ISOTime(now)},
+		{RunID: "s2", Agent: "coder", Status: session.Open, Handle: "h2", PickedPR: true, StartedAt: model.ISOTime(now),
+			FollowUp: &model.PRFollowUpContext{PR: model.PullRequestInfo{ReviewablePR: model.ReviewablePR{Number: 9, Title: "In a session"}}}},
+	} {
+		if err := session.Save(stateDir(cwd), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d := deps(cwd, fake, now, nil)
+	o := LoadOverview(context.Background(), d.Project.Root, []Project{{Name: "app", Deps: d}}, now, 0)
+	out := strings.Join(o.Lines(), "\n")
+	for _, want := range []string{"5m  APP-1 [low] Fix it", "5m  PR #6 By hand", "PR #9 In a session", "Awaiting merge (1)", "APP-3 Waiting"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	for ref, want := range map[string]BoardTask{
+		"APP-1": {Stage: StageWorking},
+		"APP-2": {Stage: StageWorking, ClaimedBy: "coder", Interactive: true},
+		"APP-3": {Stage: StageNeedsYou, Need: NeedReview},
+	} {
+		i := slices.IndexFunc(o.Board.Tasks, func(bt BoardTask) bool { return bt.Ref == ref })
+		got := o.Board.Tasks[i]
+		if got.Stage != want.Stage || got.Need != want.Need || got.Interactive != want.Interactive || (want.ClaimedBy != "" && got.ClaimedBy != want.ClaimedBy) {
+			t.Errorf("%s = %+v", ref, got)
+		}
+	}
+	if fake.Task("APP-1").Metadata[model.MetaClaimedBy] != "" {
+		t.Error("the claim must only be shown, not stored")
 	}
 }

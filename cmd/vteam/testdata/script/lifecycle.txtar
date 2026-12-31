@@ -69,7 +69,7 @@ stdout 'Missing null check'
 cp ../files/merged.json $FAKE_DIR/gh-pr-view.json
 exec vteam ensure-merge
 stdout 'action    task done'
-stdout '✓ merged 1 · canceled 0 · reopened 0 · waiting 0'
+stdout '✓ merged 1 · canceled 0 · waiting 0'
 stdout '✓ merge-ensurer completed in'
 exec vteam status
 ! stdout 'Awaiting merge'

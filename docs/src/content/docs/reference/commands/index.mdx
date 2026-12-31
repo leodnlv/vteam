@@ -16,7 +16,7 @@ vteam run <agent> --interactive         # open the prompt in an interactive Clau
 vteam status                            # running agents, scheduler state, next picks, tasks needing attention
 vteam status --all                      # every registered project in one view
 vteam clean                             # remove unused worktrees, delete leftover local branches, break stale locks, release orphaned tasks, delete old logs
-vteam ensure-merge                      # record merged PRs, cancel closed ones, reopen labelled or conflicting PR tasks
+vteam ensure-merge                      # record merged PRs, cancel closed ones, clean up after killed runs
 vteam cron enable <agent> [expr]        # enable an agent's (or merge-ensurer's) cron
 vteam cron disable <agent>              # disable it
 vteam cron start                        # start the scheduler for every project (foreground)

@@ -1,8 +1,8 @@
-// Package ensuremerge moves tasks in review to their end: it marks tasks whose PR merged done, cancels tasks whose PR was closed,
-// and reopens tasks whose PR has the changes-requested label or conflicts with its base branch. It also marks
-// interactive sessions whose window was closed as abandoned and releases their tasks, and restarts the finalize of
-// submitted sessions whose finalize died. It returns the tasks of killed runs to todo, and removes
-// the worktrees runs left behind when nothing in them is unsaved.
+// Package ensuremerge moves tasks in review to their end: it marks tasks whose PR merged done and cancels tasks whose PR
+// was closed. It also marks interactive sessions whose window was closed as abandoned and releases their tasks, and
+// restarts the finalize of submitted sessions whose finalize died. It returns the tasks of killed runs to todo, puts the
+// label back on pull requests whose follow-up never finished, and removes the worktrees runs left behind when nothing in
+// them is unsaved.
 package ensuremerge
 
 import (
@@ -17,6 +17,7 @@ import (
 
 	"github.com/leodnlv/vteam/internal/ansi"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/followup"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/platform"
@@ -45,15 +46,19 @@ type Deps struct {
 	Git     reconcile.WorktreeGit
 	IsAlive func(pid int) bool
 	Host    string
+	// LockTimeout bounds the wait for the claim lock.
+	LockTimeout time.Duration
 }
 
 type Result struct {
-	Merged, Canceled, Reopened, Waiting, Failed []model.Task
-	Abandoned                                   []session.Session
+	Merged, Canceled, Waiting, Failed []model.Task
+	Abandoned                         []session.Session
 	// Released are the tasks of killed runs returned to todo, RemovedWorktrees the worktrees
 	// unfinished runs left behind.
 	Released         []model.Task
 	RemovedWorktrees []string
+	// ReturnedPRs are the pull requests whose follow-up never finished and that can be picked again.
+	ReturnedPRs []followup.Claim
 }
 
 type outcome int
@@ -61,7 +66,6 @@ type outcome int
 const (
 	merged outcome = iota
 	canceled
-	reopened
 	waiting
 )
 
@@ -78,6 +82,10 @@ func Sweep(ctx context.Context, d Deps) (Result, error) {
 			res.RemovedWorktrees = append(res.RemovedWorktrees, w.Path)
 		}
 	}
+	if ctx.Err() != nil {
+		return res, nil
+	}
+	res.ReturnedPRs = recoverPRs(ctx, d, unfinishedRuns)
 	if ctx.Err() != nil {
 		return res, nil
 	}
@@ -102,7 +110,7 @@ func Sweep(ctx context.Context, d Deps) (Result, error) {
 			d.Log.Warn("stopped before checking the remaining PRs")
 			break
 		}
-		// One PR is handled in full even when a stop arrives, so a removed label always reopens its task.
+		// One PR is handled in full even when a stop arrives, so its task never gets the status without the note.
 		o, err := ensure(context.WithoutCancel(ctx), d, t)
 		if err != nil {
 			d.Log.Fail(fmt.Sprintf("%s %s", t.Ref, t.Title))
@@ -116,8 +124,6 @@ func Sweep(ctx context.Context, d Deps) (Result, error) {
 			res.Merged = append(res.Merged, t)
 		case canceled:
 			res.Canceled = append(res.Canceled, t)
-		case reopened:
-			res.Reopened = append(res.Reopened, t)
 		case waiting:
 			res.Waiting = append(res.Waiting, t)
 		}
@@ -134,7 +140,6 @@ var reviewText = map[model.PRReviewStatus]string{
 
 var mergeabilityText = map[model.PRMergeability]string{
 	model.Mergeable:           "no conflicts",
-	model.Conflicting:         "conflicting",
 	model.MergeabilityUnknown: "mergeability not computed yet",
 }
 
@@ -161,46 +166,39 @@ func ensure(ctx context.Context, d Deps, t model.Task) (outcome, error) {
 		return canceled, nil
 	}
 
-	changesRequested := slices.Contains(pr.Labels, label)
-	conflicting := pr.Mergeable == model.Conflicting
-	if !changesRequested && !conflicting {
-		state := []string{"open", reviewText[pr.Review], fmt.Sprintf("no %q label", label), mergeabilityText[pr.Mergeable]}
-		action := "none, waiting"
-		var restoreErr error
-		if !tasks.HasReviewLabel(t) {
-			// A human removed the label; put it back so aven keeps showing the task as in review.
-			restoreErr = d.Tasks.Update(ctx, t.Ref, tasks.Update{AddLabels: []string{tasks.ReviewLabel}})
-			if restoreErr == nil {
-				action = fmt.Sprintf("none, waiting · restored the %q label", tasks.ReviewLabel)
-			}
-		}
-		report(d.Log.Step, d.Log, t, pr, strings.Join(state, " · "), action)
-		if restoreErr != nil {
-			d.Log.Warn(fmt.Sprintf("failed to restore the %q label: %s", tasks.ReviewLabel, restoreErr))
-		}
-		return waiting, nil
-	}
-
-	// Remove the label before reopening: if the task update then fails, the task stays in review and the label
-	// can be re-added, instead of the task reopening on every tick after each push.
-	if changesRequested {
-		if err := d.Platform(ctx).RemoveLabel(ctx, pr.Number, label); err != nil {
-			return 0, err
-		}
-	}
-	if err := d.Tasks.Update(ctx, t.Ref, tasks.Update{Status: model.StatusTodo, RemoveMetadata: []string{model.MetaRetryCount}, RemoveLabels: reviewLabelOf(t)}); err != nil {
-		return 0, err
-	}
-	addNote(ctx, d, t, reopenNote(pr, label, changesRequested, conflicting))
 	state := []string{"open", reviewText[pr.Review]}
-	if changesRequested {
+	labelled, stuck, conflicting := slices.Contains(pr.Labels, label), slices.Contains(pr.Labels, followup.StuckLabel), pr.Mergeable == model.Conflicting
+	action := "none, waiting"
+	if labelled {
 		state = append(state, fmt.Sprintf("has the %q label", label))
+	} else {
+		state = append(state, fmt.Sprintf("no %q label", label))
 	}
 	if conflicting {
 		state = append(state, "conflicts with "+pr.BaseBranch)
+	} else {
+		state = append(state, mergeabilityText[pr.Mergeable])
 	}
-	report(d.Log.OK, d.Log, t, pr, strings.Join(state, " · "), "task moved to todo")
-	return reopened, nil
+	switch {
+	case labelled, conflicting && !stuck:
+		action = "none, waiting for a follow-up run"
+	case stuck:
+		state = append(state, fmt.Sprintf("has the %q label", followup.StuckLabel))
+		action = fmt.Sprintf("none, left alone until it gets the %q label", label)
+	}
+	var restoreErr error
+	if !tasks.HasReviewLabel(t) {
+		// A human removed the label; put it back so aven keeps showing the task as in review.
+		restoreErr = d.Tasks.Update(ctx, t.Ref, tasks.Update{AddLabels: []string{tasks.ReviewLabel}})
+		if restoreErr == nil {
+			action += fmt.Sprintf(" · restored the %q label", tasks.ReviewLabel)
+		}
+	}
+	report(d.Log.Step, d.Log, t, pr, strings.Join(state, " · "), action)
+	if restoreErr != nil {
+		d.Log.Warn(fmt.Sprintf("failed to restore the %q label: %s", tasks.ReviewLabel, restoreErr))
+	}
+	return waiting, nil
 }
 
 // reviewLabelOf returns the review label to remove when t leaves review, if it still has one.
@@ -216,17 +214,6 @@ func report(headline func(string), l *log.Logger, t model.Task, pr model.PullReq
 	l.Field("PR", fmt.Sprintf("#%d %s", pr.Number, pr.URL))
 	l.Field("state", state)
 	l.Field("action", action)
-}
-
-func reopenNote(pr model.PullRequestInfo, label string, changesRequested, conflicting bool) string {
-	parts := []string{tasks.NoteHeadline(Name, "reopened")}
-	if changesRequested {
-		parts = append(parts, fmt.Sprintf("PR %s has the %q label: apply its open review threads.", pr.URL, label))
-	}
-	if conflicting {
-		parts = append(parts, fmt.Sprintf("PR %s conflicts with %s: merge %s and resolve the conflicts.", pr.URL, pr.BaseBranch, pr.BaseBranch))
-	}
-	return strings.Join(parts, "\n\n")
 }
 
 func addNote(ctx context.Context, d Deps, t model.Task, text string) {
@@ -305,6 +292,49 @@ func recoverWorktrees(ctx context.Context, d Deps, section func()) []reconcile.W
 		}
 	}
 	return checks
+}
+
+// recoverPRs gives back the pull requests of follow-ups that were killed or abandoned, and finishes what a run could not do
+// on the platform when it ended.
+func recoverPRs(ctx context.Context, d Deps, section func()) []followup.Claim {
+	claims := followup.Claims{State: d.State, AskLabel: d.Config.MergeEnsurer.Label, MaxFailures: d.Config.Tasks.MaxRetries, IsAlive: d.IsAlive}
+	recovered, err := claims.Recover(ctx, d.Platform, d.LockTimeout)
+	var returned []followup.Claim
+	for _, r := range recovered {
+		section()
+		name := ansi.Bold(fmt.Sprintf("PR #%d", r.Number)) + " " + r.URL
+		reason := "its follow-up was not finished"
+		if r.Killed {
+			reason = "the run following up on it was killed"
+		}
+		var action string
+		switch {
+		case r.Err != nil:
+			d.Log.Fail(name)
+			d.Log.Field("error", r.Err.Error())
+			continue
+		case r.Closed:
+			d.Log.Step(name)
+			action = "none, it is no longer open"
+		case r.GaveUp:
+			d.Log.Warn(name)
+			action = fmt.Sprintf("added the %q label", followup.StuckLabel)
+		default:
+			d.Log.OK(name)
+			returned = append(returned, r.Claim)
+			action = "can be picked again"
+			if r.Label != "" {
+				action = fmt.Sprintf("put the %q label back", r.Label)
+			}
+		}
+		d.Log.Field("reason", reason)
+		d.Log.Field("action", action)
+	}
+	if err != nil {
+		section()
+		d.Log.Warn("stopped before checking the remaining pull requests of unfinished runs")
+	}
+	return returned
 }
 
 // releaseTasks returns the tasks of killed runs to todo. Each counts as a retry, or a task whose run is killed every time
@@ -404,6 +434,8 @@ func reportWindow(l *log.Logger, c reconcile.WindowCheck) {
 	}
 	action := "abandoned"
 	switch {
+	case c.PickedPR:
+		action = fmt.Sprintf("abandoned, PR #%d can be picked again", c.FollowUp.PR.Number)
 	case c.TaskReleased:
 		action = "abandoned, task " + c.Task.Ref + " moved to todo"
 	case c.Task != nil:
@@ -416,9 +448,12 @@ func reportWindow(l *log.Logger, c reconcile.WindowCheck) {
 
 func LogSummary(l *log.Logger, r Result) {
 	l.Section("Result")
-	l.OK(fmt.Sprintf("merged %d · canceled %d · reopened %d · waiting %d", len(r.Merged), len(r.Canceled), len(r.Reopened), len(r.Waiting)))
+	l.OK(fmt.Sprintf("merged %d · canceled %d · waiting %d", len(r.Merged), len(r.Canceled), len(r.Waiting)))
 	if len(r.Released)+len(r.RemovedWorktrees) > 0 {
 		l.OK(fmt.Sprintf("recovered %d task(s) and %d worktree(s) of unfinished runs", len(r.Released), len(r.RemovedWorktrees)))
+	}
+	if len(r.ReturnedPRs) > 0 {
+		l.OK(fmt.Sprintf("%d pull request(s) can be picked again", len(r.ReturnedPRs)))
 	}
 	if len(r.Abandoned) > 0 {
 		l.Warn(fmt.Sprintf("abandoned %d interactive session(s); remove their worktrees with `workmux remove`", len(r.Abandoned)))

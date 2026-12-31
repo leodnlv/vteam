@@ -3,7 +3,9 @@ package status
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -135,8 +137,10 @@ func load(ctx context.Context, p Project, now time.Time, pipeline time.Duration)
 	state := d.Project.Dir()
 	agents, agentErrors := loadAgents(d.Cwd)
 	l.Agents = agents
-	l.Running = findRunningJobs(d, l.Tasks)
 	l.Sessions = loadSessions(state)
+	live := runstate.FindLive(state)
+	l.Tasks = claimFollowedUp(l.Tasks, live, l.Sessions, d.Host)
+	l.Running = findRunningJobs(d.Host, l.Tasks, live)
 	if pipeline > 0 {
 		l.Runs = runstate.ListSince(state, now.Add(-pipeline))
 	}
@@ -156,12 +160,39 @@ func loadAgents(cwd string) (agents []*config.Agent, errors []string) {
 	return agents, errors
 }
 
-func findRunningJobs(d Deps, idx tasks.Index) []RunningJob {
+// claimFollowedUp shows the tasks in review whose pull request a run or an interactive session follows up on as claimed by
+// it. aven does not know, because the claim is on the pull request.
+func claimFollowedUp(idx tasks.Index, live []runstate.LiveRun, sessions []Session, host string) tasks.Index {
+	claims := map[string]map[string]string{}
+	for _, run := range live {
+		if run.State != nil && run.State.FollowUp != nil && run.State.TaskRef != "" {
+			claims[run.State.TaskRef] = tasks.ClaimMetadata(run.State.RunID, run.Lock.PID, host)
+		}
+	}
+	for _, s := range sessions {
+		if s.IsOpen() && s.PickedPR && s.Task != nil {
+			claims[s.Task.Ref] = tasks.SessionClaimMetadata(s.RunID, host)
+		}
+	}
+	if len(claims) == 0 {
+		return idx
+	}
+	all := slices.Clone(idx.All)
+	for i, t := range all {
+		if claim := claims[t.Ref]; claim != nil && tasks.InReview(t) {
+			all[i].Metadata = maps.Clone(t.Metadata)
+			maps.Copy(all[i].Metadata, claim)
+		}
+	}
+	return tasks.NewIndex(all)
+}
+
+func findRunningJobs(host string, idx tasks.Index, live []runstate.LiveRun) []RunningJob {
 	var jobs []RunningJob
-	for _, run := range runstate.FindLive(d.Project.Dir()) {
+	for _, run := range live {
 		job := RunningJob{LiveRun: run}
 		for _, t := range idx.ByStatus[model.StatusActive] {
-			if t.Metadata[model.MetaClaimedHost] == d.Host && t.Metadata[model.MetaClaimedPID] == strconv.Itoa(run.Lock.PID) {
+			if t.Metadata[model.MetaClaimedHost] == host && t.Metadata[model.MetaClaimedPID] == strconv.Itoa(run.Lock.PID) {
 				job.Task = &t
 				break
 			}

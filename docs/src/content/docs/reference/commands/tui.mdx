@@ -20,7 +20,7 @@ A sidebar of your agents (plus the merge ensurer) with a live/idle marker and de
 - **Run once** opens a dialog that summarizes the run, one row per setting, each with its own key, then starts `vteam run <agent>` in the background on `⏎` (`esc` cancels).
   - `f` edits an optional, multiline focus passed as `--focus` (`⏎` saves, `shift+⏎` or `alt+⏎`/`ctrl+j` adds a line, `esc` discards).
   - `i` toggles **interactive**, which passes `--interactive` (see [Interactive mode](/guides/interactive-mode/)).
-  - For an agent with `input: "task"`, the task row shows which task the run takes, and `t` opens a task list: the ready tasks routed to the agent in pick order, with retry-exhausted ones and PR follow-ups marked and details of the highlighted one. Type to filter, `↑`/`↓` to move, `⏎` to choose; the chosen task is passed as `--task`. The first row, **Auto**, keeps the usual pick.
+  - For an agent with `input: "task"`, the task row shows which task the run takes, and `t` opens a task list: the ready tasks routed to the agent in pick order, with retry-exhausted ones and PR follow-ups marked and details of the highlighted one. Type to filter, `↑`/`↓` to move, `⏎` to choose; the chosen task is passed as `--task`. The first row, **Auto**, keeps the usual pick, which is a PR that needs changes before any task.
 
   The run keeps going after you quit the TUI.
 - **Stop run** asks before stopping the selected agent's run (see [Stopping a run](/guides/stopping-a-run/)). For an agent with a worktree, choose with `j` / `k` between removing the worktree and keeping it for inspection.
@@ -49,7 +49,7 @@ The yellow arrow into Queued is triage, the step a human takes. The board shows 
 The rest of the status sections follow. Below them, pipeline stats cover the last 7 days (`t` switches to 24 hours), for all projects together (or the one shown):
 
 - **Tasks created**: where the window's tasks are now (merged, PR open, todo, inbox, PR closed, …), one bar per agent that found them.
-- **Activity**: tasks created, picked, PRs opened, PRs sent back or closed, and interactive sessions, each with a bar scaled to the busiest row.
+- **Activity**: tasks created, tasks picked, PRs opened, follow-up runs on PRs, PRs closed, and interactive sessions, each with a bar scaled to the busiest row.
 
 vteam records no triage or merge times, so those don't appear.
 

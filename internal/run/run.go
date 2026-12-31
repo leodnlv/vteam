@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/followup"
 	"github.com/leodnlv/vteam/internal/git"
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
@@ -81,6 +82,10 @@ type runner struct {
 	// task is the one the run claimed, nil for work without one; settled means the claim is gone again.
 	task    *model.Task
 	settled bool
+	// prClaim is the claim on the pull request the run picked, until it settles or releases it.
+	prClaim *followup.Claim
+	// claudeFailed means the run failed because Claude did, e.g. over a usage limit, which is not the pull request's fault.
+	claudeFailed bool
 	// prDir holds the worktree of a follow-up or review, so removing the worktree leaves it empty to delete.
 	prDir     string
 	worktree  *git.Session
@@ -144,15 +149,24 @@ func (r *runner) stop() {
 	r.endState(model.RunStopped, model.ISOTime(r.Now()), "stopped")
 }
 
+// recordWork puts what the run works on in its state.
+func (r *runner) recordWork() {
+	if r.task != nil {
+		r.state.TaskRef = r.task.Ref
+	}
+	if about := r.work.context(); about.followUp != nil {
+		pr := about.followUp.PR.ReviewablePR
+		r.state.FollowUp = &pr
+	}
+}
+
 // endState fills in the task and worktree itself, because a run can end after claiming or creating them but before recording them.
 func (r *runner) endState(status model.RunStatus, endedAt, reason string) {
 	if !r.locked {
 		return
 	}
 	r.state.Status, r.state.CompletedAt, r.state.Error = status, endedAt, reason
-	if r.task != nil {
-		r.state.TaskRef = r.task.Ref
-	}
+	r.recordWork()
 	if r.worktree != nil {
 		r.state.WorktreePath, r.state.BranchName = r.worktree.Path, r.worktree.Branch
 	}
@@ -201,9 +215,7 @@ func (r *runner) execute() (*lock.Lock, error) {
 	r.work = picked
 
 	r.state.Status = model.RunStarted
-	if r.task != nil {
-		r.state.TaskRef = r.task.Ref
-	}
+	r.recordWork()
 	r.writeState()
 
 	if r.opts.Interactive {
@@ -270,6 +282,7 @@ func (r *runner) finish(stopped bool) {
 			r.addNote(r.task.Ref, r.agent.Name+": stopped\n\nThe run was stopped before it finished.")
 		}
 	}
+	r.releasePR(!stopped && !r.opts.Interactive && !r.claudeFailed)
 	if r.outcome != nil && r.stopCtx.Err() == nil {
 		r.runOnFinishHook()
 		r.recordMemory()

@@ -7,6 +7,10 @@
   "taskFilter": {
     "found-by": ["improver", "security-analyst", "test-writer", null]
   },
+  "reviewFilter": {
+    "authors": [],
+    "drafts": true
+  },
   "autoPR": true,
   "prCreateLabels": ["vteam"],
   "allowedTools": [

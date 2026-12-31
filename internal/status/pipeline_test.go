@@ -39,7 +39,6 @@ func pipelineFixture() pipelineData {
 				Metadata: map[string]string{model.MetaFoundBy: "improver", model.MetaPRURL: pr + "1"},
 				Notes: []model.TaskNote{
 					note("coder: completed\n\nfixed it\n\n"+tasks.PRParagraph(pr+"1"), 5*time.Hour),
-					note(tasks.NoteHeadline("merge-ensurer", "reopened")+"\n\nPR has the label", 3*time.Hour),
 					note("coder: completed\n\napplied review\n\n"+tasks.PRParagraph(pr+"1"), 1*time.Hour),
 				}},
 			{Ref: "T-MERGED", Title: "old fix", Status: model.StatusDone, CreatedAt: ago(72 * time.Hour),
@@ -63,6 +62,7 @@ func pipelineFixture() pipelineData {
 			{TaskRef: "T-TODO", Status: model.RunFailed, StartedAt: ago(2 * time.Hour)},
 			{TaskRef: "T-MERGED", Status: model.RunCompleted, CommitSHA: "c", StartedAt: ago(49 * time.Hour), CompletedAt: ago(48 * time.Hour)},
 			{Agent: "improver", Status: model.RunCompleted, StartedAt: ago(time.Hour)},
+			{Agent: "coder", Status: model.RunCompleted, StartedAt: ago(40 * time.Minute), FollowUp: &model.ReviewablePR{Number: 9}},
 		},
 		sessions: []session.Session{{StartedAt: ago(30 * time.Minute)}, {StartedAt: ago(50 * time.Hour)}},
 	}
@@ -130,13 +130,10 @@ func TestPipelineCountsTheLast24Hours(t *testing.T) {
 	if !strings.Contains(out, "Tasks created · last 24h (4)") {
 		t.Errorf("want 4 tasks created in the window:\n%s", out)
 	}
-	for name, want := range map[string]int{"created": 4, "picked": 3, "PR opened": 3, "sent back": 1, "PR closed": 1, "sessions": 1} {
+	for name, want := range map[string]int{"created": 4, "picked": 2, "PR opened": 3, "follow-ups": 2, "PR closed": 1, "sessions": 1} {
 		if got := activityCount(t, lines, name); got != want {
 			t.Errorf("%s = %d, want %d", name, got, want)
 		}
-	}
-	if !strings.Contains(out, "1 PR follow-up(s)") {
-		t.Errorf("the second T-OPEN run started after its PR, so it is a follow-up:\n%s", out)
 	}
 }
 
