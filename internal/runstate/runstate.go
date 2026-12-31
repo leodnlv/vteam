@@ -14,12 +14,17 @@ import (
 	"github.com/leodnlv/vteam/internal/model"
 )
 
+const claimLock = "task-claim"
+
 // transientLocks are held only for a moment and never mark a running job.
-var transientLocks = map[string]bool{"task-claim": true}
+var transientLocks = map[string]bool{claimLock: true}
 
 // RunsDir and LocksDir take the project state directory (statedir.Project.Dir).
 func RunsDir(dir string) string  { return filepath.Join(dir, "runs") }
 func LocksDir(dir string) string { return filepath.Join(dir, "locks") }
+
+// ClaimLock is the lock resource every agent of the project holds while it picks a task or a pull request to work on.
+func ClaimLock(dir string) string { return filepath.Join(LocksDir(dir), claimLock) }
 
 func Write(dir string, state model.RunState) error {
 	runs := RunsDir(dir)

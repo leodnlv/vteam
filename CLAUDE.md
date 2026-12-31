@@ -17,6 +17,7 @@ Read a package's `CLAUDE.md` before you change the package.
 3. **Every `claude -p` call is stateless.** What an agent should know goes into its prompt: the task and its notes, the existing task titles, its memory.
 4. **Humans decide at two points:** triage (inbox → todo) and code review. Nothing may skip them.
 5. **Nothing is written into the user's repository at runtime.** Tasks live in the user's local aven database, everything else in a state directory per project (`internal/statedir`). The shared artifacts are PRs.
+6. **aven owns work that has no PR yet; GitHub or GitLab owns work that has one.** Agents find follow-up work in the open PRs, whoever opened them, and a task linked to a PR is only closed by the PR's outcome.
 
 ## Where behavior is documented
 
@@ -68,6 +69,7 @@ Paths are under `docs/src/content/docs/`; the site uses the same paths.
 | `internal/output` * | Parses and validates Claude's answer; its JSON Schema |
 | `internal/memory` | Durable facts and the rolling log of an agent |
 | `internal/review` | Code review agents: picking PRs, placing comments on the diff, review text |
+| `internal/followup` * | Open PRs that ask for changes, and the local claims on them |
 | `internal/session` | Stored state of interactive sessions; the flow is in `internal/run/CLAUDE.md` |
 
 **Outside world**

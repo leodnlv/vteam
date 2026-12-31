@@ -12,12 +12,12 @@ Behavior users see: [task lifecycle](https://vteam.leodnlv.com/concepts/task-lif
 ## Order of a run
 
 1. Agent lock, then the identity's `Login`: a broken identity must fail before a task is claimed.
-2. Pick and claim under the project-wide `task-claim` lock, which is released before Claude starts.
+2. Pick and claim under the project-wide `task-claim` lock, which is released before Claude starts. PRs that ask for a follow-up go first; their claim is on the PR (`internal/followup`), not on the task.
 3. Worktree and branch. The run state is written before either exists: `vteam clean` knows a live run's worktree by the path in its state, and its branch by the run ID.
 4. `work.prepare`: a conflicting follow-up merges the PR's base branch. It comes before the prompt, which lists the conflicted files.
 5. Prompt, then Claude.
 6. `applyOutput` on `context.WithoutCancel`: once Claude has answered, a stop never splits commit → push → PR → task update.
-7. `finish`, also not cancellable: release an unsettled task, hook, memory, worktree and local branch, pruning. The agent lock is held to the end, because it marks the worktree and branch as in use.
+7. `finish`, also not cancellable: release an unsettled task or PR claim, hook, memory, worktree and local branch, pruning. The agent lock is held to the end, because it marks the worktree and branch as in use.
 
 The local branch goes with the worktree only when it is at the commit the run started from or pushed. On a PR branch the worktree has a detached HEAD, so a local branch of that name is the user's and stays.
 
@@ -31,7 +31,9 @@ The local branch goes with the worktree only when it is at the commit the run st
 | Worktree agent changed nothing, or left conflict markers | `todo`, retry + 1 |
 | Agent that never pushes | `done` when its status is `completed`, else `todo`, retry + 1 |
 | Error, crash, stop | `todo`, retries unchanged |
-| Follow-up whose PR is merged or closed | `backlog`; Claude does not run |
+| `todo` task whose PR is merged or closed | `backlog`; Claude does not run |
+
+A run that picked a PR holds no task, so none of this applies: a push leaves the task in review, nothing to push marks the PR `vteam:stuck`, and any other ending puts the label back. Stops, interactive runs, and failures of Claude itself (e.g. a usage limit) do not count towards `maxRetries`.
 
 - Everything goes through `settle`, which removes the claim in the same update.
 - Every PR vteam opens needs a task, because the merge ensurer finds PRs only through tasks. `recordPRTask` creates one for runs without a task.

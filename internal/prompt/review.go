@@ -11,7 +11,7 @@ import (
 	"github.com/leodnlv/vteam/internal/review"
 )
 
-// MaxReviewPatch is the largest diff, in bytes, put into a review prompt; a larger one is listed by file instead.
+// MaxReviewPatch is the largest diff, in bytes, put into a prompt; a larger one is listed by file instead.
 const MaxReviewPatch = 100_000
 
 func shortSHA(sha string) string {

@@ -1,0 +1,116 @@
+# The coder follows up on a labelled pull request a person opened, without a task, before it works on its tasks.
+[!aven] skip 'aven is not installed'
+mkdir $FAKE_DIR/claude
+
+exec git init -q --bare origin.git
+mkdir app
+cd app
+exec git init -q -b main
+cp ../files/README.md README.md
+exec git add -A
+exec git commit -q -m init
+exec git remote add origin $WORK/origin.git
+exec git push -q origin main main:amy/parser
+
+mkdir vteam/agents/coder
+cp ../files/vteam.config.json vteam/vteam.config.json
+cp ../files/coder.json vteam/agents/coder/agent.json
+cp ../files/prompt.md vteam/agents/coder/AGENT.md
+exec aven label create vteam
+exec aven add --project e2e --label vteam --status todo -- 'Queued work'
+
+cp ../files/list.json $FAKE_DIR/gh-pr-list.json
+cp ../files/view.json $FAKE_DIR/gh-pr-view.json
+cp ../files/diff $FAKE_DIR/gh-pr-diff
+
+# A failing Claude puts the label back.
+cp ../files/exit1 $FAKE_DIR/claude/1.json
+! exec vteam run coder
+stdout 'picked PR #5 by amy: Speed up the parser'
+stdout 'put the "vteam:changes-requested" label back on PR #5'
+exec grep -c 'api -X DELETE repos/{owner}/{repo}/issues/5/labels/vteam:changes-requested' $FAKE_DIR/gh.log
+stdout '^1$'
+exec grep -c 'api -X POST repos/{owner}/{repo}/issues/5/labels -f labels\[\]=vteam:changes-requested' $FAKE_DIR/gh.log
+stdout '^1$'
+
+# A killed run cannot, so the merge ensurer does.
+cp ../files/kill.sh $FAKE_DIR/claude/2.sh
+cp ../files/fix.json $FAKE_DIR/claude/2.json
+! exec vteam run coder
+exists $STATE/projects/e2e/prs/5.json
+exec vteam ensure-merge
+stdout 'PR #5 https://github.com/org/repo/pull/5'
+stdout 'action    put the "vteam:changes-requested" label back'
+exec grep -c 'api -X POST repos/{owner}/{repo}/issues/5/labels -f labels\[\]=vteam:changes-requested' $FAKE_DIR/gh.log
+stdout '^2$'
+exec git worktree list
+! stdout 'followup-'
+
+# The follow-up is pushed to the person's branch. No task or PR is created, and the queued task waits.
+cp ../files/edit.sh $FAKE_DIR/claude/3.sh
+cp ../files/fix.json $FAKE_DIR/claude/3.json
+exec vteam run coder
+stdout 'following up on PR #5 \(0 open review threads, 1 comments\)'
+stdout '✓ pushed amy/parser'
+stdout '✓ updated PR https://github.com/org/repo/pull/5'
+! exists $STATE/projects/e2e/prs/5.json
+exec git -C ../origin.git log -1 --format=%s amy/parser
+stdout 'vteam: handle empty input'
+grep '(?s)Uses a table\..*\+table.*\*\*bob:\*\* Handle empty input too\.' $FAKE_DIR/claude/prompts.log
+! grep 'pr create' $FAKE_DIR/gh.log
+exec aven list --project e2e --json
+stdout 'Queued work'
+! stdout 'empty input'
+exec aven list --project e2e --status todo --json
+stdout 'Queued work'
+
+# One that changes nothing is marked stuck, and the next run goes on with the tasks.
+cp ../files/blocked.json $FAKE_DIR/claude/4.json
+exec vteam run coder
+stderr 'PR #5 is now "vteam:stuck"'
+grep 'pr comment 5 --body .*vteam coder:.* I could not finish' $FAKE_DIR/gh.log
+grep 'Blocker: Needs a decision\.' $FAKE_DIR/gh.log
+cp ../files/stuck.json $FAKE_DIR/gh-pr-list.json
+exec vteam status
+stdout 'coder  \S+ \[low\] Queued work · PRs that need changes go first'
+cp ../files/edit.sh $FAKE_DIR/claude/5.sh
+cp ../files/fix.json $FAKE_DIR/claude/5.json
+exec vteam run coder
+stdout 'picked task \S+: Queued work'
+
+-- files/README.md --
+# app
+-- files/prompt.md --
+You are an agent.
+-- files/vteam.config.json --
+{
+  "baseBranch": "main",
+  "platform": "github",
+  "tasks": { "maxRetries": 3, "project": "e2e" }
+}
+-- files/coder.json --
+{ "worktree": true, "input": "task", "autoPR": true, "reviewFilter": {} }
+-- files/list.json --
+[{"number":5,"title":"Speed up the parser","url":"https://github.com/org/repo/pull/5","author":{"login":"amy"},"body":"Uses a table.","headRefName":"amy/parser","headRefOid":"abc","baseRefName":"main","isDraft":false,"labels":[{"name":"vteam:changes-requested"}],"isCrossRepository":false,"createdAt":"2026-01-01T00:00:00Z","mergeable":"MERGEABLE"}]
+-- files/stuck.json --
+[{"number":5,"title":"Speed up the parser","url":"https://github.com/org/repo/pull/5","author":{"login":"amy"},"body":"Uses a table.","headRefName":"amy/parser","headRefOid":"abc","baseRefName":"main","isDraft":false,"labels":[{"name":"vteam:stuck"}],"isCrossRepository":false,"createdAt":"2026-01-01T00:00:00Z","mergeable":"CONFLICTING"}]
+-- files/view.json --
+{"number":5,"title":"Speed up the parser","headRefName":"amy/parser","baseRefName":"main","url":"https://github.com/org/repo/pull/5","state":"OPEN","labels":[{"name":"vteam:changes-requested"}],"mergeable":"MERGEABLE","reviewDecision":"","latestReviews":[],
+ "reviews":[],"comments":[{"author":{"login":"bob"},"body":"Handle empty input too.","createdAt":"2026-01-02T00:00:00Z"}]}
+-- files/diff --
+diff --git a/parser.go b/parser.go
+--- a/parser.go
++++ b/parser.go
+@@ -1 +1 @@
+-loop
++table
+-- files/exit1 --
+exit 1 Claude usage limit reached
+-- files/kill.sh --
+kill -KILL $(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' $STATE/projects/e2e/locks/coder.lock/info.json)
+-- files/edit.sh --
+echo "fixed" >> README.md
+-- files/fix.json --
+{"status":"completed","summary":"Handled it.","filesChanged":["README.md"],"commitMessage":{"subject":"vteam: handle empty input","body":"Returns early."}}
+-- files/blocked.json --
+{"status":"blocked","summary":"Looked at it.","blockerReason":"Needs a decision."}

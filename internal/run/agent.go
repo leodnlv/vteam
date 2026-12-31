@@ -55,6 +55,7 @@ func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
 		SystemPrompt: parts.SystemPrompt, UserPrompt: parts.UserPrompt, Dir: dir, Model: r.agent.Model,
 		AllowedTools: r.agent.AllowedTools, DisallowedTools: r.agent.DisallowedTools, JSONSchema: parts.OutputSchema,
 	})
+	r.claudeFailed = err != nil || res.ExitCode != 0
 	if err != nil {
 		return model.AgentOutput{}, err
 	}

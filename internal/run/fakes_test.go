@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -282,6 +283,9 @@ type fakePlatform struct {
 	replies   []replyCall
 	resolved  []string
 	posted    []string
+	comments  []model.ReviewComment
+	labels    []string
+	labelErr  func(change string) error
 
 	openPRs     []model.OpenPR
 	openPRsErr  error
@@ -364,10 +368,15 @@ func (f *fakePlatform) WithdrawApproval(_ context.Context, number int, _ string,
 
 func (f *fakePlatform) PullRequest(_ context.Context, url string) (model.PullRequestInfo, error) {
 	f.prLookups = append(f.prLookups, url)
-	if f.pr == nil {
-		return model.PullRequestInfo{}, errors.New("no PR configured")
+	if f.pr != nil {
+		return *f.pr, nil
 	}
-	return *f.pr, nil
+	for _, pr := range f.openPRs {
+		if pr.URL == url {
+			return model.PullRequestInfo{ReviewablePR: pr.ReviewablePR, State: model.PROpen, BaseBranch: pr.BaseBranch, Labels: pr.Labels, Mergeable: pr.Mergeable}, nil
+		}
+	}
+	return model.PullRequestInfo{}, errors.New("no PR configured")
 }
 func (f *fakePlatform) OpenReviewThreads(context.Context, int) ([]model.ReviewThread, error) {
 	return f.threads, nil
@@ -396,7 +405,38 @@ func (f *fakePlatform) PostComment(_ context.Context, _ int, body string) error 
 	f.posted = append(f.posted, body)
 	return nil
 }
-func (f *fakePlatform) RemoveLabel(context.Context, int, string) error { return nil }
+func (f *fakePlatform) Comments(context.Context, int) ([]model.ReviewComment, error) {
+	return f.comments, nil
+}
+
+func (f *fakePlatform) AddLabel(ctx context.Context, number int, label string) error {
+	return f.relabel(ctx, number, "+"+label, func(labels []string) []string { return append(labels, label) })
+}
+
+func (f *fakePlatform) RemoveLabel(ctx context.Context, number int, label string) error {
+	return f.relabel(ctx, number, "-"+label, func(labels []string) []string {
+		return slices.DeleteFunc(labels, func(l string) bool { return l == label })
+	})
+}
+
+// relabel records change as "#<number> <change>" and applies it to openPRs, unless labelErr rejects it.
+func (f *fakePlatform) relabel(ctx context.Context, number int, change string, apply func([]string) []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.labelErr != nil {
+		if err := f.labelErr(change); err != nil {
+			return err
+		}
+	}
+	f.labels = append(f.labels, fmt.Sprintf("#%d %s", number, change))
+	for i := range f.openPRs {
+		if f.openPRs[i].Number == number {
+			f.openPRs[i].Labels = apply(slices.Clone(f.openPRs[i].Labels))
+		}
+	}
+	return nil
+}
 func (f *fakePlatform) CreatePR(_ context.Context, req platform.PRRequest) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

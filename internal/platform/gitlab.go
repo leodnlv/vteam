@@ -176,6 +176,11 @@ func (g *GitLab) PostComment(ctx context.Context, number int, body string) error
 	return err
 }
 
+func (g *GitLab) AddLabel(ctx context.Context, number int, label string) error {
+	_, err := g.glab(ctx, "mr", "update", strconv.Itoa(number), "--label", label)
+	return err
+}
+
 func (g *GitLab) RemoveLabel(ctx context.Context, number int, label string) error {
 	_, err := g.glab(ctx, "mr", "update", strconv.Itoa(number), "--unlabel", label)
 	return err
@@ -223,6 +228,8 @@ func (g *GitLab) OpenPRs(ctx context.Context) ([]model.OpenPR, error) {
 		SourceProjectID int      `json:"source_project_id"`
 		TargetProjectID int      `json:"target_project_id"`
 		CreatedAt       string   `json:"created_at"`
+		HasConflicts    bool     `json:"has_conflicts"`
+		MergeStatus     string   `json:"merge_status"`
 	}](out, "glab merge requests")
 	if err != nil {
 		return nil, err
@@ -233,7 +240,7 @@ func (g *GitLab) OpenPRs(ctx context.Context) ([]model.OpenPR, error) {
 			ReviewablePR: model.ReviewablePR{Number: mr.IID, Title: mr.Title, Branch: mr.SourceBranch, URL: mr.WebURL},
 			Author:       mr.Author.Username, Body: mr.Description, BaseBranch: mr.TargetBranch, HeadSHA: mr.SHA,
 			Draft: mr.Draft || mr.WorkInProgress, Labels: mr.Labels, Fork: mr.SourceProjectID != mr.TargetProjectID,
-			CreatedAt: mr.CreatedAt,
+			CreatedAt: mr.CreatedAt, Mergeable: gitLabMergeability(mr.HasConflicts, mr.MergeStatus),
 		}
 	}
 	return prs, nil
@@ -253,12 +260,31 @@ func (g *GitLab) CurrentLogin(ctx context.Context) (string, error) {
 	return user.Username, nil
 }
 
-func (g *GitLab) ReviewBodies(ctx context.Context, number int) ([]model.ReviewBody, error) {
+// notes returns every note of the merge request, oldest first, including those in threads and GitLab's own.
+func (g *GitLab) notes(ctx context.Context, number int) ([]glNote, error) {
 	out, err := g.glab(ctx, "api", "--paginate", g.mrPath(number, "/notes?per_page=100&sort=asc&order_by=created_at"))
 	if err != nil {
 		return nil, err
 	}
-	notes, err := decodeList[glNote](out, "glab notes")
+	return decodeList[glNote](out, "glab notes")
+}
+
+func (g *GitLab) Comments(ctx context.Context, number int) ([]model.ReviewComment, error) {
+	notes, err := g.notes(ctx, number)
+	if err != nil {
+		return nil, err
+	}
+	var comments []model.ReviewComment
+	for _, n := range notes {
+		if !n.System && !n.Resolvable && strings.TrimSpace(n.Body) != "" {
+			comments = append(comments, model.ReviewComment{Author: n.Author.Username, Body: n.Body})
+		}
+	}
+	return comments, nil
+}
+
+func (g *GitLab) ReviewBodies(ctx context.Context, number int) ([]model.ReviewBody, error) {
+	notes, err := g.notes(ctx, number)
 	if err != nil {
 		return nil, err
 	}

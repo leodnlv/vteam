@@ -10,9 +10,9 @@ vteam status --all
 
 Shows what is happening now and what will happen next. It reads local state and the aven project; it makes no GitHub/GitLab calls.
 
-- **Running**: each agent run (and the merge ensurer) whose lock is held by a live process: pid, elapsed time, the task it claimed, and its worktree.
+- **Running**: each agent run (and the merge ensurer) whose lock is held by a live process: pid, elapsed time, the task or PR it works on, and its worktree.
 - **Scheduler**: whether the scheduler is running, and each enabled cron with its next fire time.
-- **Up next**: for each `input: "task"` agent, the task it would pick if it ran now (same routing, retry limit, and ordering as `vteam run`), marked `(PR follow-up)` when it would continue an existing PR. `input: "review"` agents show the authors whose PRs they review.
+- **Up next**: for each `input: "task"` agent, the task it would pick if it ran now (same routing, retry limit, and ordering as `vteam run`), marked `(PR follow-up)` when it would continue an existing PR. An agent that [follows up on PRs](/guides/review-follow-ups/) takes a PR that needs changes before that task; `vteam status` does not ask GitHub or GitLab, so it cannot say whether there is one. `input: "review"` agents show the authors whose PRs they review.
 - **Interactive sessions**: open sessions, and abandoned ones whose worktree still exists.
 - **Awaiting merge**: tasks [in review](/concepts/task-lifecycle/#in-review), whose PR is open.
 - **Waiting on you**: what needs a human. First what's broken: agents whose `agent.json` fails to load, `todo` tasks no agent's `taskFilter` matches, `todo` tasks at `maxRetries`, `active` tasks (other than those in review) whose claiming process on this machine is dead or that have no vteam claim, `backlog` tasks whose branch was pushed but whose [PR could not be created](/concepts/locking-and-worktrees/#pr-creation), worktrees no running agent is using, and memory `facts.md` files over 50 lines. Then the 5 oldest tasks to triage (in `inbox`) and PRs to review (open, not yet merged), each with how long it has waited, flagged `!` after a day. A PR you opened by hand after vteam failed to create it counts from that failure.

@@ -93,3 +93,10 @@ func TestBuildCodeReviewShowsEscapeCharacters(t *testing.T) {
 		}
 	}
 }
+
+func TestFollowUpDiffShowsEscapeCharacters(t *testing.T) {
+	got := followUpDiff("@@ -1 +1,2 @@\n \x1b[31mred\x1b[0m\n+\x1b[2Jcleared\n")
+	if strings.Contains(got, "\x1b") || !strings.Contains(got, "\n ^[[31mred^[[0m\n+^[[2Jcleared\n```") {
+		t.Errorf("diff = %q", got)
+	}
+}

@@ -23,7 +23,7 @@ vteam run security-analyst --focus "file upload endpoints"
 
 ## `--task`
 
-Agents with `input: "task"` accept `--task <ref>` to work on one specific aven task instead of the next one by priority. The task must still be ready (`todo`, no open dependencies, not claimed) and match the agent's `taskFilter`. Otherwise the run fails without claiming anything. The `maxRetries` limit does not apply, so this is how you give a retry-exhausted task one more go. In the TUI, the run dialog has a task picker for this.
+Agents with `input: "task"` accept `--task <ref>` to work on one specific aven task instead of a [PR that needs changes](/guides/review-follow-ups/) or the next task by priority. The task must still be ready (`todo`, no open dependencies, not claimed) and match the agent's `taskFilter`. Otherwise the run fails without claiming anything. The `maxRetries` limit does not apply, so this is how you give a retry-exhausted task one more go. In the TUI, the run dialog has a task picker for this.
 
 ```bash
 vteam run coder --task APP-7KQ9

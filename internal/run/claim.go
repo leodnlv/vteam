@@ -3,18 +3,19 @@ package run
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/leodnlv/vteam/internal/execx"
+	"github.com/leodnlv/vteam/internal/followup"
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/tasks"
 )
 
 func (r *runner) claimTask() (*model.Task, error) {
-	claimLock, err := lock.Acquire(r.ctx, filepath.Join(LocksDir(r.State), "task-claim"), r.agent.Name, r.LockTimeout)
+	claimLock, err := lock.Acquire(r.ctx, runstate.ClaimLock(r.State), r.agent.Name, r.LockTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -23,6 +24,8 @@ func (r *runner) claimTask() (*model.Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	held := r.prClaims().Held()
+	ready = slices.DeleteFunc(ready, func(t model.Task) bool { return held[followup.Key(t.Metadata[model.MetaPRURL])] })
 	task, ok, err := r.chooseTask(ready)
 	if err != nil || !ok {
 		return nil, err

@@ -32,7 +32,9 @@ type checkout struct {
 
 // workContext is what the prompt, the saved session, and the run's records say about the work.
 type workContext struct {
-	followUp   *model.PRFollowUpContext
+	followUp *model.PRFollowUpContext
+	// pickedPR means the run holds a claim on followUp's pull request, not on its task.
+	pickedPR   bool
 	codeReview *model.CodeReviewContext
 	reviewedPR *model.ReviewablePR
 	// logHeading is the work's part of the heading of a memory log entry.
@@ -51,10 +53,15 @@ func (workDefaults) prepare(*runner) error         { return nil }
 func (workDefaults) context() workContext          { return workContext{} }
 func (workDefaults) check(model.AgentOutput) error { return nil }
 
-// pickWork claims a task or finds a PR to review. It returns nil when there is nothing to do.
+// pickWork claims a PR to follow up on or a task, or finds a PR to review. It returns nil when there is nothing to do.
 func (r *runner) pickWork() (work, error) {
 	switch r.agent.Input {
 	case config.InputTask:
+		if r.agent.FollowsUpOnPRs() && r.opts.Task == "" {
+			if picked, err := r.pickFollowUp(); picked != nil || err != nil {
+				return picked, err
+			}
+		}
 		return r.pickTask()
 	case config.InputReview:
 		cr, err := r.pickPRToReview()
@@ -72,7 +79,7 @@ func restoreWork(s session.Session) work {
 	case s.CodeReview != nil:
 		return codeReview{s.CodeReview}
 	case s.FollowUp != nil:
-		return followUp{task: s.Task, pr: s.FollowUp}
+		return followUp{task: s.Task, pr: s.FollowUp, picked: s.PickedPR}
 	case s.Task != nil:
 		return newTask{task: s.Task}
 	default:
@@ -107,10 +114,10 @@ func (r *runner) pickTask() (work, error) {
 	if pr.State != model.PROpen {
 		return nil, r.parkTaskWithClosedPR(pr)
 	}
-	threads, err := r.Platform(r.ctx).OpenReviewThreads(r.ctx, pr.Number)
+	r.consumeLabel(pr)
+	about, err := r.loadFollowUp(pr)
 	if err != nil {
 		return nil, err
 	}
-	r.Log.Step(fmt.Sprintf("following up on PR #%d (%d open review threads)", pr.Number, len(threads)))
-	return followUp{task: task, pr: &model.PRFollowUpContext{PR: pr, Threads: threads}}, nil
+	return followUp{task: task, pr: about}, nil
 }

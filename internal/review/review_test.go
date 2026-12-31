@@ -199,3 +199,17 @@ func TestParseDiffWithEscapeSequences(t *testing.T) {
 		t.Errorf("got %+v, %v", got, ok)
 	}
 }
+
+func TestRemarks(t *testing.T) {
+	outside := []model.ReviewLineComment{{Path: "a.go", Line: 3, Body: "rename"}}
+	for name, tt := range map[string]struct{ body, want string }{
+		"a person's comment":                             {" please rename\n", "please rename"},
+		"a vteam review with inline comments only":       {Body("reviewer", "abc1234def", 2, nil, true), ""},
+		"a vteam review with comments outside the diff":  {Body("reviewer", "abc1234def", 0, outside, false), "**Comments on lines outside the diff**\n\n- `a.go:3`: rename"},
+		"a comment that quotes the headline, not marked": {"🤖 **vteam reviewer** reviewed `abc`: is this right?", "🤖 **vteam reviewer** reviewed `abc`: is this right?"},
+	} {
+		if got := Remarks(tt.body); got != tt.want {
+			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+}

@@ -8,7 +8,8 @@ On macOS, vteam shows a notification when an agent:
 - creates tasks from its findings,
 - opens a PR,
 - pushes review changes to an existing PR,
-- finishes a task by pushing a branch without a PR (`autoPR` off), or
+- finishes a task by pushing a branch without a PR (`autoPR` off),
+- [gives up](/guides/review-follow-ups/#when-a-follow-up-does-not-work-out) on a PR and marks it `vteam:stuck`, or
 - posts a review.
 
 They're on by default; set `"notifications": false` in [`vteam.config.json`](/configuration/project/) to turn them off. Other platforms skip them.

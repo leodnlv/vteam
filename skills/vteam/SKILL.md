@@ -29,7 +29,7 @@ vteam run <agent> --task <ref>          # input: "task" agents: take this task i
 vteam run <agent> --interactive         # work with the agent in a Claude Code session in a workmux window
 vteam submit                            # submit an interactive session's output (Claude runs this)
 vteam status [--all]                    # running agents, next picks, what waits on the user (--all: every project)
-vteam ensure-merge                      # follow open PRs: merged, closed, labelled for changes, conflicting
+vteam ensure-merge                      # record merged and closed PRs, recover killed runs
 vteam clean                             # remove unused worktrees, leftover local branches, stale locks, orphaned tasks' claims, old logs
 vteam cron enable <agent> [expr]        # enable a cron (also for merge-ensurer); expr defaults to agent.json's
 vteam cron disable <agent>              # disable it
@@ -74,7 +74,7 @@ Runtime state is in `~/.local/state/vteam/projects/<tasks.project>/` (`logs/`, `
 | `tasks.maxRetries` | Required. A task with this many failed attempts is skipped |
 | `tasks.workspace` | Optional aven workspace |
 | `mergeEnsurer.cron` | Default cron pattern of `vteam ensure-merge` |
-| `mergeEnsurer.label` | Default `"vteam:changes-requested"`. PR label a human adds to send a PR back to the coder |
+| `mergeEnsurer.label` | Default `"vteam:changes-requested"`. PR label a human adds to have an `input: "task"` agent follow up on the PR; the run takes it off |
 | `notifications` | Default `true`. `false` turns off macOS notifications |
 | `identities` | Optional named bot accounts: `{ "bot": { "github": { "appId": 123456, "privateKey": "~/.config/vteam/bot.pem" } } }` or `{ "bot": { "gitlab": { "tokenFile": "~/.config/vteam/bot.token" } } }` |
 
@@ -96,7 +96,7 @@ All fields are optional. This lists every field, not a valid combination; the re
   "input": "task",                   // "task": pick a todo task; "review": review someone's open PR
   "output": "task",                  // return findings that become aven tasks
   "taskFilter": { "found-by": ["improver", null] },  // which tasks: metadata key → value, list, or null (missing)
-  "reviewFilter": { "authors": ["amy"], "drafts": false, "skipLabels": ["no-bot-review"] },  // no authors = anyone
+  "reviewFilter": { "authors": ["amy"], "drafts": false, "skipLabels": ["no-bot-review"] },  // no authors = anyone; see the rules below
   "approve": true,                   // a review agent may approve PRs
   "autoPR": true,                    // open a PR after pushing
   "prCreateLabels": ["vteam"],
@@ -114,7 +114,8 @@ Rules, checked when the agent loads (the JSON Schema does not know the ones that
 - Unknown keys are errors at every level. Agent names: lowercase letters, digits, `.`, `_`, `-`, at most 64 characters.
 - `readOnly` requires `worktree` and excludes `autoPR`.
 - `output: "task"` excludes `autoPR` and `readOnly`.
-- `input: "review"` requires `worktree` and `readOnly`; `reviewFilter` and `approve` require `input: "review"`.
+- `input: "review"` requires `worktree` and `readOnly`; `approve` requires `input: "review"`.
+- `reviewFilter` requires `input: "review"` (which PRs to review), or `input: "task"` with `worktree` and without `readOnly` (which labelled PRs without a task to follow up on; none when omitted).
 - `taskFilter` requires `input: "task"`; `resolveThreads` requires `input: "task"` and `worktree`.
 - `memory` requires `MEMORY.md`; `onFinish` requires `ON_FINISH.md`.
 - The markdown files hold only prompts. One that starts with `---` (frontmatter) is an error.
@@ -126,7 +127,7 @@ Rules, checked when the agent loads (the JSON Schema does not know the ones that
 | Kind of agent | Settings |
 | --- | --- |
 | Finds problems | `output: "task"` |
-| Implements tasks | `input: "task"`, `worktree`, `autoPR` |
+| Implements tasks and follows up on PRs | `input: "task"`, `worktree`, `autoPR` |
 | Opens PRs on its own (e.g. tests) | `worktree`, `autoPR` |
 | Reviews PRs | `input: "review"`, `worktree`, `readOnly` |
 | Reports freely | none, or `worktree` + `readOnly` |
@@ -135,7 +136,7 @@ To add an agent, create `vteam/agents/<name>/AGENT.md`, and `agent.json` if the 
 
 ## Prompt and output
 
-vteam builds the prompt: `AGENT.md` as the system prompt, then the focus, the agent's memory, the existing task titles, the task with its notes (or the PR to review), and the output format. Do not describe the output format in `AGENT.md`; vteam adds it and Claude Code validates the answer.
+vteam builds the prompt: `AGENT.md` as the system prompt, then the focus, the agent's memory, the existing task titles, the task with its notes, the PR to follow up on or to review, and the output format. Do not describe the output format in `AGENT.md`; vteam adds it and Claude Code validates the answer.
 
 ```
 { status, summary, content?, filesChanged?, commitMessage?, blockerReason?, memoryUpdate?, memoryFacts?, threadReplies? }
@@ -147,6 +148,7 @@ vteam builds the prompt: `AGENT.md` as the system prompt, then the focus, the ag
 
 ```
 finding → inbox → (human triages) → todo → active → PR → in review → merged → done
+                                       PR labelled or conflicting → follow-up, the task stays in review
 ```
 
 - **Triage**: only a human moves a task from `inbox` to `todo` (`aven edit <ref> --status todo`). Canceling a task means "rejected": agents still see its title and do not report it again.
@@ -159,11 +161,16 @@ finding → inbox → (human triages) → todo → active → PR → in review �
 The merge ensurer (`vteam ensure-merge`, usually on a cron) moves tasks in review on:
 
 - PR merged → `done`; PR closed → `canceled`.
-- PR has the `vteam:changes-requested` label, or conflicts with its base → `todo`. The next coder run works on the same PR: it sees the open review threads, resolves conflicts, pushes, and replies.
-- Comments alone never reopen a task.
 - It also recovers runs that were killed, and abandoned interactive sessions.
 
-To send a PR back by hand: `aven note <ref> "<what to change>"`, then `aven edit <ref> --status todo`.
+**PR follow-ups.** Before it picks a task, an `input: "task"` agent with `worktree` takes an open PR that asks for changes: one with the `vteam:changes-requested` label, whoever opened it, else a conflicting one whose task is in review. A PR with a task goes to the agent whose `taskFilter` matches the task; one without a task needs the label and an agent whose `reviewFilter` accepts it. Forks are skipped, and so is this step with `--task`.
+
+- The run takes the label off and works on the PR's branch with its open review threads and comments, resolving any conflicts. The task stays in review.
+- Nothing to push → the PR gets `vteam:stuck` and a comment with the reason, and is left alone until it gets the label again. `maxRetries` failed runs in a row end the same way.
+- A run that fails, is stopped, or is abandoned gets the label put back.
+- Comments alone never start a follow-up.
+
+A PR's task can also be reopened by hand: `aven note <ref> "<what to change>"`, then `aven edit <ref> --status todo`.
 
 See [task lifecycle](https://vteam.leodnlv.com/concepts/task-lifecycle/), [routing](https://vteam.leodnlv.com/guides/routing/), [PR follow-ups](https://vteam.leodnlv.com/guides/review-follow-ups/), and [ensure-merge](https://vteam.leodnlv.com/reference/commands/ensure-merge/).
 
@@ -184,7 +191,7 @@ The `cron` in `agent.json` is only a default. A cron runs once it is enabled, in
 
 ## Interactive runs
 
-`--interactive` opens the agent's prompt in a Claude Code session in its own worktree. `/vteam-submit` in that session hands the result to vteam, which commits, pushes, and settles the task as usual. Closing the window without submitting abandons the session: the next `vteam ensure-merge` returns its task to `todo`, and `c` on the TUI's Overview removes its worktree. See [interactive mode](https://vteam.leodnlv.com/guides/interactive-mode/).
+`--interactive` opens the agent's prompt in a Claude Code session in its own worktree. `/vteam-submit` in that session hands the result to vteam, which commits, pushes, and settles the task as usual. Closing the window without submitting abandons the session: the next `vteam ensure-merge` returns its task to `todo` (or puts the label back on the PR it followed up on), and `c` on the TUI's Overview removes its worktree. See [interactive mode](https://vteam.leodnlv.com/guides/interactive-mode/).
 
 ## Default agents
 
@@ -192,7 +199,7 @@ The `cron` in `agent.json` is only a default. A cron runs once it is enabled, in
 | --- | --- |
 | `improver` | Finds one code problem per run, as a task |
 | `security-analyst` | Finds one security problem per run, as a task |
-| `coder` | Implements one task per run and opens a PR |
+| `coder` | Follows up on a PR that needs changes, else implements a task and opens a PR |
 | `test-writer` | Adds tests for untested code and opens a PR |
 | `reviewer` | Reviews one PR per run; set `reviewFilter.authors` first |
 
