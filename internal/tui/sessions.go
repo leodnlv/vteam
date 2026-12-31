@@ -81,6 +81,7 @@ func (m Model) receiveSessionsCleaned(msg sessionsCleanedMsg) (Model, tea.Cmd) {
 		parts = append(parts, styleMuted.Render("no abandoned interactive sessions to clean up"))
 	}
 	m = m.withToast(strings.Join(parts, styleMuted.Render(" · ")))
+	m.deps.ForgetTasks()
 	return m.restartStatus()
 }
 

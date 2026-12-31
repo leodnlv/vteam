@@ -193,7 +193,7 @@ Per-task failures are logged and the sweep continues. A stop (SIGTERM) is checke
 
 Whenever the agent returned output (every ending except an error or crash), the orchestrator appends an aven note to the task: `<agent>: <status>`, the agent's `summary`, `Blocker: <blockerReason>` if present, and `PR: <url>` if one was created. A failed note write is logged and does not fail the run. Notes (from runs and from humans) are injected into the prompt the next time an agent picks the task, so retries see why earlier attempts failed.
 
-`GetIndex` and `ListReady` cost one `aven show --full --json` per task (8 concurrent), because `aven list --json` omits description, metadata, and notes. `unknown-project`/`unknown-label` errors from `aven list` are treated as an empty list.
+`GetIndex` and `ListReady` cost one `aven show --full --json` per task (8 concurrent), because `aven list --json` omits description, metadata, and notes. Only the TUI's Overview reuses details between refreshes (`tasks.DetailCache`, in memory, at most 10 minutes, only for tasks whose list row is unchanged and whose `updated_at` was at least 10 minutes old; `ctrl+r` and a session cleanup empty it), because notes do not change `updated_at`; everything else reads fresh. `unknown-project`/`unknown-label` errors from `aven list` are treated as an empty list.
 
 ### On-finish hooks
 

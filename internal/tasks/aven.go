@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/execx"
@@ -88,6 +89,9 @@ type Aven struct {
 	Exec   execx.Runner
 	// GlobalArgs are put before every aven command, e.g. ["--db", path] in tests.
 	GlobalArgs []string
+
+	// details reuses task details within and between refreshes; nil reads every task again (see DetailCache).
+	details *detailRefresh
 }
 
 func NewAven(cfg config.Tasks) *Aven {
@@ -110,6 +114,9 @@ func (a *Aven) GetIndex(ctx context.Context) (Index, error) {
 	all, err := a.list(ctx)
 	if err != nil {
 		return Index{}, err
+	}
+	if a.details != nil {
+		a.details.keepOnly(all)
 	}
 	return NewIndex(all), nil
 }
@@ -194,6 +201,26 @@ func (a *Aven) createLabels(ctx context.Context, labels []string) error {
 	return nil
 }
 
+// listedTask is one row of aven list --json; row is all of it.
+type listedTask struct {
+	ref       string
+	updatedAt time.Time
+	row       string
+}
+
+func (l *listedTask) UnmarshalJSON(data []byte) error {
+	var fields struct {
+		Ref       string `json:"ref"`
+		UpdatedAt string `json:"updated_at"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	updatedAt, _ := time.Parse(time.RFC3339, fields.UpdatedAt)
+	*l = listedTask{ref: fields.Ref, updatedAt: updatedAt, row: string(data)}
+	return nil
+}
+
 func (a *Aven) list(ctx context.Context, filters ...string) ([]model.Task, error) {
 	args := append([]string{"list", "--project", a.Config.Project, "--label", a.Config.Label}, filters...)
 	out, err := a.aven(ctx, "", append(args, "--json")...)
@@ -204,34 +231,40 @@ func (a *Aven) list(ctx context.Context, filters ...string) ([]model.Task, error
 		}
 		return nil, err
 	}
-	var summaries []struct {
-		Ref string `json:"ref"`
-	}
-	if err := json.Unmarshal([]byte(out), &summaries); err != nil {
+	var listed []listedTask
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
 		return nil, fmt.Errorf("parse aven list output: %w", err)
 	}
 
-	result := make([]model.Task, len(summaries))
+	result := make([]model.Task, len(listed))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(showConcurrency)
-	for i, s := range summaries {
-		g.Go(func() error {
-			out, err := a.aven(gctx, "", "show", s.Ref, "--full", "--json")
-			if err != nil {
-				return err
+	for i, l := range listed {
+		g.Go(func() (err error) {
+			if a.details != nil {
+				result[i], err = a.details.load(gctx, l, a.show)
+			} else {
+				result[i], err = a.show(gctx, l.ref)
 			}
-			var d avenDetail
-			if err := json.Unmarshal([]byte(out), &d); err != nil {
-				return fmt.Errorf("parse aven show %s: %w", s.Ref, err)
-			}
-			result[i] = d.toTask()
-			return nil
+			return err
 		})
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+func (a *Aven) show(ctx context.Context, ref string) (model.Task, error) {
+	out, err := a.aven(ctx, "", "show", ref, "--full", "--json")
+	if err != nil {
+		return model.Task{}, err
+	}
+	var d avenDetail
+	if err := json.Unmarshal([]byte(out), &d); err != nil {
+		return model.Task{}, fmt.Errorf("parse aven show %s: %w", ref, err)
+	}
+	return d.toTask(), nil
 }
 
 func (a *Aven) aven(ctx context.Context, stdin string, args ...string) (string, error) {

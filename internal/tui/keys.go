@@ -140,6 +140,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, keys.Refresh):
 		m.agents = m.agents.reload(m.deps.Agents(m.deps.Now()))
 		m.info = m.refreshInfo()
+		m.deps.ForgetTasks()
 		return m.restartStatus()
 	}
 	if m.tab == TabAgents {

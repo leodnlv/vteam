@@ -272,8 +272,8 @@ func renderStatus(ctx context.Context, dir string, p statedir.Project) ([]string
 }
 
 // loadAllStatus loads vteam status --all over every registered project whose repository still uses it.
-// A non-zero pipeline adds the pipeline sections, as on the TUI's Overview.
-func loadAllStatus(ctx context.Context, pipeline time.Duration) (status.Overview, error) {
+// A non-zero pipeline adds the pipeline sections, as on the TUI's Overview. A nil cache reads every task again.
+func loadAllStatus(ctx context.Context, pipeline time.Duration, cache *tasks.DetailCache) (status.Overview, error) {
 	root, err := statedir.Root()
 	if err != nil {
 		return status.Overview{}, err
@@ -292,6 +292,9 @@ func loadAllStatus(ctx context.Context, pipeline time.Duration) (status.Overview
 			sp.Err = err
 		} else {
 			sp.Deps = statusDeps(l.Repo, l.Project, cfg)
+			if cache != nil {
+				sp.Deps.Tasks = cache.NewAven(cfg.Tasks)
+			}
 		}
 		projects = append(projects, sp)
 	}
@@ -318,9 +321,13 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	overviewTasks := tasks.NewDetailCache(time.Now)
 	return tui.Run(cmd.Context(), tui.Deps{
-		Project:      loadProject(cmd.Context(), dir, p),
-		RenderStatus: loadAllStatus,
+		Project: loadProject(cmd.Context(), dir, p),
+		RenderStatus: func(ctx context.Context, window time.Duration) (status.Overview, error) {
+			return loadAllStatus(ctx, window, overviewTasks)
+		},
+		ForgetTasks:  overviewTasks.Forget,
 		Agents:       func(now time.Time) []tui.Agent { return tui.LoadAgents(dir, p.Dir(), now) },
 		LoadConfig:   func() (*config.Config, error) { return config.Load(dir) },
 		SchedulerPID: func() int { return schedule.ReadPID(p.Root) },
@@ -381,7 +388,7 @@ func statusCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var lines []string
 			if all {
-				o, err := loadAllStatus(cmd.Context(), 0)
+				o, err := loadAllStatus(cmd.Context(), 0, nil)
 				if err != nil {
 					return err
 				}
