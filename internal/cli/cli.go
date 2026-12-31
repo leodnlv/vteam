@@ -24,6 +24,7 @@ import (
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/platform"
+	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/retention"
 	"github.com/leodnlv/vteam/internal/run"
 	"github.com/leodnlv/vteam/internal/runlog"
@@ -348,17 +349,17 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 		DisableCron:    func(name string) error { return schedule.Disable(p, name) },
 		SaveCron:       func(name, expr string) error { return schedule.SaveDefaultCron(dir, name, expr) },
 		StartScheduler: func() (int, error) { return schedule.StartDetached(p.Root) },
-		AbandonedSessions: func(ctx context.Context) []session.Leftover {
+		AbandonedSessions: func(ctx context.Context) []reconcile.SessionLeftover {
 			return sessionCleaner(dir, p).Leftovers(ctx)
 		},
-		CleanSessions: func(ctx context.Context, discardUnsaved bool) session.CleanupResult {
+		CleanSessions: func(ctx context.Context, discardUnsaved bool) reconcile.SessionCleanup {
 			return sessionCleaner(dir, p).Clean(ctx, discardUnsaved)
 		},
 	})
 }
 
-func sessionCleaner(dir string, p statedir.Project) session.Cleaner {
-	return session.Cleaner{Cwd: dir, State: p.Dir(), Git: git.New(log.Discard()), Workmux: workmux.New()}
+func sessionCleaner(dir string, p statedir.Project) reconcile.SessionCleaner {
+	return reconcile.SessionCleaner{Cwd: dir, State: p.Dir(), Git: git.New(log.Discard()), Workmux: workmux.New()}
 }
 
 func loadProject(ctx context.Context, dir string, p statedir.Project) tui.Project {

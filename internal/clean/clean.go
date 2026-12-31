@@ -6,27 +6,20 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/retention"
-	"github.com/leodnlv/vteam/internal/runstate"
-	"github.com/leodnlv/vteam/internal/session"
-	"github.com/leodnlv/vteam/internal/statedir"
 	"github.com/leodnlv/vteam/internal/tasks"
 )
 
 type Deps struct {
 	Cwd string
 	// State is the project state directory (statedir.Project.Dir).
-	State string
-	Out   io.Writer
-	// Cleanup removes worktrees under worktreeDir that no path inUse returns refers to, and returns them.
-	Cleanup func(ctx context.Context, repoRoot, worktreeDir string, inUse func() []string) ([]string, error)
+	State   string
+	Out     io.Writer
+	Cleanup reconcile.RemoveWorktrees
 	// Tasks returns the task manager, or an error when the config cannot be loaded.
 	Tasks   func() (tasks.Manager, error)
 	IsAlive func(pid int) bool
@@ -37,20 +30,18 @@ func Run(ctx context.Context, d Deps) {
 	p := func(format string, args ...any) { fmt.Fprintf(d.Out, format+"\n", args...) }
 	p("=== vteam clean ===\n")
 
-	inUse := runstate.LiveWorktreePaths(runstate.FindLive(d.State))
-	sessions := session.WorktreePaths(d.State)
-	if cleaned, err := cleanup(ctx, d); err != nil {
+	if sweep, err := reconcile.RemoveUnusedWorktrees(ctx, d.Cwd, d.State, d.Cleanup); err != nil {
 		p("No worktrees to clean (or not a git repo).")
 	} else {
-		if len(inUse) > 0 {
-			p("Kept %d worktree(s) in use by a running agent.", len(inUse))
+		if sweep.UsedByRuns > 0 {
+			p("Kept %d worktree(s) in use by a running agent.", sweep.UsedByRuns)
 		}
-		if len(sessions) > 0 {
-			p("Kept %d interactive session worktree(s); clean up abandoned ones from the TUI's Overview (c) or with `workmux remove`.", len(sessions))
+		if sweep.UsedBySessions > 0 {
+			p("Kept %d interactive session worktree(s); clean up abandoned ones from the TUI's Overview (c) or with `workmux remove`.", sweep.UsedBySessions)
 		}
-		if len(cleaned) > 0 {
-			p("Removed %d worktree(s):", len(cleaned))
-			for _, path := range cleaned {
+		if len(sweep.Removed) > 0 {
+			p("Removed %d worktree(s):", len(sweep.Removed))
+			for _, path := range sweep.Removed {
 				p("  %s", path)
 			}
 		} else {
@@ -64,13 +55,6 @@ func Run(ctx context.Context, d Deps) {
 	p("\nDone.")
 }
 
-func cleanup(ctx context.Context, d Deps) ([]string, error) {
-	inUse := func() []string {
-		return append(runstate.LiveWorktreePaths(runstate.FindLive(d.State)), session.WorktreePaths(d.State)...)
-	}
-	return d.Cleanup(ctx, d.Cwd, statedir.WorktreesDir(d.State), inUse)
-}
-
 func pruneOldFiles(state string, p func(string, ...any)) {
 	removed, err := retention.PruneAll(state, time.Now())
 	if removed != (retention.Removed{}) {
@@ -82,28 +66,23 @@ func pruneOldFiles(state string, p func(string, ...any)) {
 }
 
 func breakStaleLocks(state string, p func(string, ...any)) {
-	entries, err := os.ReadDir(runstate.LocksDir(state))
+	broken, err := reconcile.BreakStaleLocks(state)
 	if err != nil {
 		return
 	}
-	broken := 0
-	for _, e := range entries {
-		name, isLock := strings.CutSuffix(e.Name(), ".lock")
-		if isLock && lock.BreakStale(filepath.Join(runstate.LocksDir(state), name)) {
-			p("Broke stale lock: %s", e.Name())
-			broken++
-		}
+	for _, name := range broken {
+		p("Broke stale lock: %s", name)
 	}
-	if broken == 0 {
+	if len(broken) == 0 {
 		p("No stale locks found.")
 	}
 }
 
 func releaseOrphanedTasks(ctx context.Context, d Deps, p func(string, ...any)) {
 	manager, err := d.Tasks()
-	var sweep tasks.OrphanSweep
+	var sweep reconcile.OrphanSweep
 	if err == nil {
-		sweep, err = tasks.ReleaseOrphaned(ctx, manager, d.IsAlive, d.Host)
+		sweep, err = reconcile.ReleaseOrphaned(ctx, manager, d.IsAlive, d.Host)
 	}
 	if err != nil {
 		p("Skipped task cleanup: %s", err)

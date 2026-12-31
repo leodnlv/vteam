@@ -6,15 +6,18 @@ package ensuremerge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/leodnlv/vteam/internal/ansi"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/platform"
+	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/workmux"
@@ -204,119 +207,81 @@ func addNote(ctx context.Context, d Deps, t model.Task, text string) {
 	}
 }
 
-// sweepSessions restarts dead finalizes, then marks open interactive sessions whose workmux window is gone as
-// abandoned and returns their tasks to todo. The worktree is left for the user. Failures are logged; they never fail the sweep.
+// sweepSessions restarts dead finalizes and abandons sessions whose window is gone. Failures are logged; they never
+// fail the sweep.
 func sweepSessions(ctx context.Context, d Deps) []session.Session {
-	var open, submitting []session.Session
-	for _, s := range session.List(d.State) {
-		switch {
-		case s.Status == session.Open && d.Workmux != nil:
-			open = append(open, s)
-		case s.Status == session.Submitting && d.Finalize != nil:
-			submitting = append(submitting, s)
+	section := sync.OnceFunc(func() { d.Log.Section("Interactive sessions") })
+	if d.Finalize != nil {
+		for _, c := range reconcile.RestartDeadFinalizes(ctx, d.State, d.Finalize) {
+			section()
+			reportFinalize(d.Log, c)
 		}
 	}
-	if len(open) == 0 && len(submitting) == 0 {
+	if d.Workmux == nil {
 		return nil
 	}
-	d.Log.Section("Interactive sessions")
-	restartFinalizes(ctx, d, submitting)
-	if len(open) == 0 {
-		return nil
-	}
-	worktrees, err := d.Workmux.List(ctx, d.Cwd)
-	if err != nil {
-		d.Log.Warn("skipped checking interactive sessions: " + err.Error())
-		return nil
-	}
-	windowOpen := map[string]bool{}
-	for _, w := range worktrees {
-		windowOpen[w.Handle] = w.IsOpen
-	}
-	var idx *tasks.Index
+	checks, err := reconcile.AbandonClosedSessions(ctx, d.Cwd, d.State, d.Workmux, d.Tasks)
 	var abandoned []session.Session
-	for _, s := range open {
-		if ctx.Err() != nil {
+	for _, c := range checks {
+		section()
+		reportWindow(d.Log, c)
+		if !c.WindowOpen && c.Err == nil {
+			abandoned = append(abandoned, c.Session)
+		}
+	}
+	if err != nil {
+		section()
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			d.Log.Warn("stopped before checking the remaining sessions")
-			break
+		} else {
+			d.Log.Warn(err.Error())
 		}
-		if windowOpen[s.Handle] {
-			d.Log.Step(ansi.Bold(s.Handle) + " " + s.Agent + " session open")
-			continue
-		}
-		ctx := context.WithoutCancel(ctx)
-		if s.Task != nil && idx == nil {
-			loaded, err := d.Tasks.GetIndex(ctx)
-			if err != nil {
-				d.Log.Warn("skipped abandoning sessions: " + err.Error())
-				return abandoned
-			}
-			idx = &loaded
-		}
-		if err := abandon(ctx, d, s, idx); err != nil {
-			d.Log.Fail(ansi.Bold(s.Handle) + " " + s.Agent + " session")
-			d.Log.Field("error", err.Error())
-			continue
-		}
-		abandoned = append(abandoned, s)
 	}
 	return abandoned
 }
 
-// restartFinalizes starts a new finalize for each submitted session no live process is finalizing. A finalize that has
-// just been started may not hold its lock yet; the lock then makes the extra one exit without doing anything.
-func restartFinalizes(ctx context.Context, d Deps, submitting []session.Session) {
-	for _, s := range submitting {
-		if ctx.Err() != nil {
-			return
-		}
-		name := ansi.Bold(s.Handle) + " " + s.Agent + " session"
-		if session.Finalizing(d.State, s.RunID) {
-			d.Log.Step(name + " finalizing")
-			continue
-		}
-		if err := d.Finalize(s); err != nil {
-			d.Log.Fail(name + " was not finalized")
-			d.Log.Field("error", err.Error())
-			continue
-		}
-		d.Log.Warn(name + " was not finalized")
-		d.Log.Field("action", "finalize started again")
+func sessionName(s session.Session) string {
+	return ansi.Bold(s.Handle) + " " + s.Agent + " session"
+}
+
+func reportFinalize(l *log.Logger, c reconcile.FinalizeCheck) {
+	name := sessionName(c.Session)
+	switch {
+	case c.Finalizing:
+		l.Step(name + " finalizing")
+	case c.Err != nil:
+		l.Fail(name + " was not finalized")
+		l.Field("error", c.Err.Error())
+	default:
+		l.Warn(name + " was not finalized")
+		l.Field("action", "finalize started again")
 	}
 }
 
-func abandon(ctx context.Context, d Deps, s session.Session, idx *tasks.Index) error {
+func reportWindow(l *log.Logger, c reconcile.WindowCheck) {
+	name := sessionName(c.Session)
+	if c.WindowOpen {
+		l.Step(name + " open")
+		return
+	}
+	if c.NoteErr != nil {
+		l.Warn(fmt.Sprintf("failed to add note to task %s: %s", c.Task.Ref, c.NoteErr))
+	}
+	if c.Err != nil {
+		l.Fail(name)
+		l.Field("error", c.Err.Error())
+		return
+	}
 	action := "abandoned"
-	if t := s.Task; t != nil {
-		current, held := heldBy(idx, t.Ref, s.RunID)
-		if held {
-			if err := d.Tasks.Update(ctx, t.Ref, tasks.Update{Status: model.StatusTodo, RemoveMetadata: tasks.SessionClaimKeys}); err != nil {
-				return err
-			}
-			addNote(ctx, d, current, fmt.Sprintf("%s: abandoned\n\nThe interactive session's window was closed without a submit. Its worktree was kept at %s.", s.Agent, s.WorktreePath))
-			action = "abandoned, task " + t.Ref + " moved to todo"
-		} else {
-			action = "abandoned, task " + t.Ref + " no longer held by it"
-		}
+	switch {
+	case c.TaskReleased:
+		action = "abandoned, task " + c.Task.Ref + " moved to todo"
+	case c.Task != nil:
+		action = "abandoned, task " + c.Task.Ref + " no longer held by it"
 	}
-	s.Status = session.Abandoned
-	if err := session.Save(d.State, s); err != nil {
-		return err
-	}
-	d.Log.Warn(ansi.Bold(s.Handle) + " " + s.Agent + " session window closed")
-	d.Log.Field("worktree", s.WorktreePath)
-	d.Log.Field("action", action)
-	return nil
-}
-
-// heldBy finds the task ref and reports whether it is still active under the session's claim.
-func heldBy(idx *tasks.Index, ref, runID string) (model.Task, bool) {
-	for _, t := range idx.All {
-		if t.Ref == ref {
-			return t, t.Status == model.StatusActive && t.Metadata[model.MetaClaimedSession] == runID
-		}
-	}
-	return model.Task{}, false
+	l.Warn(name + " window closed")
+	l.Field("worktree", c.WorktreePath)
+	l.Field("action", action)
 }
 
 func LogSummary(l *log.Logger, r Result) {

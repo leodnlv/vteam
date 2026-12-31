@@ -10,8 +10,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/schedule"
-	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/status"
 )
 
@@ -68,8 +68,8 @@ type Deps struct {
 	StartScheduler func() (int, error)
 	// AbandonedSessions lists the abandoned interactive sessions; CleanSessions removes their worktrees and branches,
 	// keeping the ones with unsaved work unless discardUnsaved.
-	AbandonedSessions func(ctx context.Context) []session.Leftover
-	CleanSessions     func(ctx context.Context, discardUnsaved bool) session.CleanupResult
+	AbandonedSessions func(ctx context.Context) []reconcile.SessionLeftover
+	CleanSessions     func(ctx context.Context, discardUnsaved bool) reconcile.SessionCleanup
 }
 
 type overviewState struct {

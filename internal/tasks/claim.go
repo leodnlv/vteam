@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"context"
 	"os"
 	"strconv"
 
@@ -75,37 +74,4 @@ func HolderOf(t model.Task, host string, isAlive func(pid int) bool) Holder {
 		return HolderLiveProcess
 	}
 	return HolderDeadProcess
-}
-
-type OrphanSweep struct {
-	Released    []model.Task
-	ForeignHost []model.Task
-	Unclaimed   []model.Task
-	// Sessions are held by interactive sessions; the merge ensurer releases those whose window was closed.
-	Sessions []model.Task
-}
-
-// ReleaseOrphaned returns active tasks claimed on this host by a dead process to todo. Tasks in review hold no claim and are skipped.
-func ReleaseOrphaned(ctx context.Context, m Manager, isAlive func(int) bool, host string) (OrphanSweep, error) {
-	var sweep OrphanSweep
-	idx, err := m.GetIndex(ctx)
-	if err != nil {
-		return sweep, err
-	}
-	for _, t := range idx.ByStatus[model.StatusActive] {
-		switch HolderOf(t, host, isAlive) {
-		case HolderSession:
-			sweep.Sessions = append(sweep.Sessions, t)
-		case HolderNone:
-			sweep.Unclaimed = append(sweep.Unclaimed, t)
-		case HolderOtherHost:
-			sweep.ForeignHost = append(sweep.ForeignHost, t)
-		case HolderDeadProcess:
-			if err := m.Update(ctx, t.Ref, Update{Status: model.StatusTodo, RemoveMetadata: ClaimKeys}); err != nil {
-				return sweep, err
-			}
-			sweep.Released = append(sweep.Released, t)
-		}
-	}
-	return sweep, nil
 }
