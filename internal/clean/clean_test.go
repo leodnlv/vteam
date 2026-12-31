@@ -30,9 +30,13 @@ import (
 )
 
 func writeLock(t *testing.T, cwd, name string, pid int) {
+	writeRunLock(t, cwd, name, pid, "")
+}
+
+func writeRunLock(t *testing.T, cwd, name string, pid int, runID string) {
 	dir := filepath.Join(runstate.LocksDir(cwd), name+".lock")
 	_ = os.MkdirAll(dir, 0o755)
-	data, _ := json.Marshal(lock.Info{PID: pid, Timestamp: time.Now().UnixMilli(), Agent: name})
+	data, _ := json.Marshal(lock.Info{PID: pid, Timestamp: time.Now().UnixMilli(), Agent: name, RunID: runID})
 	_ = os.WriteFile(filepath.Join(dir, "info.json"), data, 0o644)
 }
 
@@ -229,6 +233,38 @@ func TestRunRemovesOnlyUnusedDetachedWorktrees(t *testing.T) {
 		if !gittest.Exists(filepath.Join(path, "file.txt")) {
 			t.Errorf("%s was removed", path)
 		}
+	}
+}
+
+func TestRunKeepsTheWorktreeOfARunThatWaitedForAKilledOne(t *testing.T) {
+	g := git.New(log.Discard())
+	repo, _ := gittest.InitWithOrigin(t)
+	state := t.TempDir()
+	addRun := func(runID, startedAt string) string {
+		t.Helper()
+		wt, err := g.CreateWorktree(context.Background(), repo, "fix-"+runID, "main", statedir.WorktreesDir(state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := runstate.Write(state, model.RunState{RunID: runID, Agent: "coder", Status: model.RunClaudeRunning, StartedAt: startedAt, WorktreePath: wt.Path}); err != nil {
+			t.Fatal(err)
+		}
+		return wt.Path
+	}
+	live := addRun("20260101-100000-coder", "2026-01-01T10:00:00Z")
+	killed := addRun("20260101-100100-coder", "2026-01-01T10:01:00Z")
+	writeRunLock(t, state, "coder", os.Getpid(), "20260101-100000-coder")
+
+	Run(context.Background(), Deps{
+		Cwd: repo, State: state, Out: &bytes.Buffer{}, IsAlive: lock.IsProcessAlive, Cleanup: g.CleanupOrphaned, Git: g,
+		Tasks: func() (tasks.Manager, error) { return taskstest.New(), nil },
+	})
+
+	if !gittest.Exists(filepath.Join(live, "file.txt")) {
+		t.Error("the live run's worktree was removed")
+	}
+	if gittest.Exists(killed) {
+		t.Error("the killed run's worktree was kept")
 	}
 }
 

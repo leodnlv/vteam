@@ -90,6 +90,38 @@ func TestFindLive(t *testing.T) {
 	}
 }
 
+func TestFindLiveIdentifiesTheHolderByItsRunID(t *testing.T) {
+	now := time.Now()
+	waited := model.RunState{RunID: "20260101-100000-coder", Agent: "coder", Status: model.RunClaudeRunning, WorktreePath: "/wt/waited",
+		StartedAt: model.ISOTime(now.Add(-2 * time.Minute))}
+	killed := model.RunState{RunID: "20260101-100100-coder", Agent: "coder", Status: model.RunClaudeRunning, WorktreePath: "/wt/killed",
+		StartedAt: model.ISOTime(now.Add(-time.Minute))}
+	for name, tc := range map[string]struct {
+		lockRunID string
+		states    []model.RunState
+		want      []string
+	}{
+		"the holder waited for a run that started later and was killed": {waited.RunID, []model.RunState{waited, killed}, []string{"/wt/waited"}},
+		"the holder has not written its state yet":                      {waited.RunID, []model.RunState{killed}, nil},
+		"an old lock without a run ID":                                  {"", []model.RunState{waited, killed}, []string{"/wt/killed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cwd := t.TempDir()
+			writeLock(t, cwd, "coder", lock.Info{PID: os.Getpid(), Timestamp: now.UnixMilli(), Agent: "coder", RunID: tc.lockRunID})
+			for _, s := range tc.states {
+				write(t, cwd, s)
+			}
+			runs := FindLive(cwd)
+			if len(runs) != 1 || runs[0].Name != "coder" {
+				t.Fatalf("runs = %+v, want the live lock", runs)
+			}
+			if diff := cmp.Diff(tc.want, LiveWorktreePaths(runs)); diff != "" {
+				t.Error(diff)
+			}
+		})
+	}
+}
+
 func TestFindLiveIgnoresARunThatFinishedBeforeTheLock(t *testing.T) {
 	now := time.Now()
 	for _, status := range []model.RunStatus{model.RunCompleted, model.RunFailed, model.RunStopped} {

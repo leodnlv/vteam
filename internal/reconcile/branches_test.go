@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/leodnlv/vteam/internal/git/gittest"
@@ -100,8 +99,9 @@ func TestDeleteLeftoverBranchesKeepsThoseInUse(t *testing.T) {
 	k.branch(t, "vteam/fix-20260102-100000-my-agent", false)
 	k.branch(t, "vteam/20260102-100000-my-agent", false)
 	k.branch(t, "vteam-session/20260102-100000-my.agent", false)
-	k.save(t, model.RunState{RunID: "20260102-100000-my.agent", Agent: "my.agent", Status: model.RunStarted, StartedAt: "2026-01-02T10:00:00.000Z"})
-	k.holdLock(t, "my.agent", time.Now())
+	run := model.RunState{RunID: "20260102-100000-my.agent", Agent: "my.agent", Status: model.RunStarted, StartedAt: "2026-01-02T10:00:00.000Z"}
+	k.save(t, run)
+	k.holdLock(t, run)
 	var settled []string
 	for i, status := range []session.Status{session.Open, session.Submitting, session.Abandoned, session.Submitted, session.Removed} {
 		runID := "2026010" + string(rune('3'+i)) + "-100000-coder"
