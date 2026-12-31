@@ -12,4 +12,4 @@ vteam clean
 - Returns orphaned tasks to `todo`: tasks that are `active` with a claim from this machine whose process is no longer running. Tasks claimed on another machine and `active` tasks without a vteam claim are listed but left alone.
 - Deletes [old logs and run states](/guides/logs/#how-long-logs-are-kept) of every agent, including agents that no longer exist, and prints how many.
 
-Run this after a crash or if a lock is stuck. It is safe to run while agents work.
+The [merge ensurer](/reference/commands/ensure-merge/#recovering-killed-runs) already returns the tasks of killed runs and removes their worktrees when nothing in them is unsaved. Run `vteam clean` for the rest, if you do not run the ensurer, or if a lock is stuck. It removes worktrees with whatever is in them. It is safe to run while agents work.

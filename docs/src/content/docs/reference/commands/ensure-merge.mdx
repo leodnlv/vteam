@@ -21,6 +21,15 @@ The label is removed before the task is reopened. If that removal fails, the tas
 
 It also marks [interactive sessions](/guides/interactive-mode/) whose window was closed without submitting as abandoned and returns their tasks to `todo`. If the step that closes a submitted session died before it was done, the ensurer starts it again.
 
+## Recovering killed runs
+
+When a `vteam run` process is killed hard (`kill -9`, a reboot), it cannot clean up after itself. Each `vteam ensure-merge` does it instead:
+
+- **Task**: an `active` task whose claim names a dead process on this machine goes back to `todo`, with its retries unchanged.
+- **Worktree**: the run's worktree is removed only when it has no uncommitted changes and all its commits are on the remote. Otherwise, or when vteam cannot tell, it stays and the log says why. Files git ignores do not count as changes.
+
+A worktree you kept when stopping a run, one that belongs to an interactive session, and one vteam has no unfinished run for are never removed here. [`vteam clean`](/reference/commands/clean/) removes the worktrees left over, except those of interactive sessions, whatever is in them, so save what you need first.
+
 ## Scheduling
 
-To run the ensurer on a schedule, enable its cron (`vteam cron enable merge-ensurer`, or the TUI). `mergeEnsurer.cron` is its default pattern. Each run writes a log to `logs/merge-ensurer/` in the project's [state directory](/concepts/state/). A stop is checked between PRs.
+To run the ensurer on a schedule, enable its cron (`vteam cron enable merge-ensurer`, or the TUI). `mergeEnsurer.cron` is its default pattern. Each run writes a log to `logs/merge-ensurer/` in the project's [state directory](/concepts/state/). A stop is checked between PRs, and between the tasks and worktrees it recovers.

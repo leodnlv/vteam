@@ -79,11 +79,7 @@ func breakStaleLocks(state string, p func(string, ...any)) {
 }
 
 func releaseOrphanedTasks(ctx context.Context, d Deps, p func(string, ...any)) {
-	manager, err := d.Tasks()
-	var sweep reconcile.OrphanSweep
-	if err == nil {
-		sweep, err = reconcile.ReleaseOrphaned(ctx, manager, d.IsAlive, d.Host)
-	}
+	sweep, err := sweepTasks(ctx, d)
 	if err != nil {
 		p("Skipped task cleanup: %s", err)
 		return
@@ -104,4 +100,20 @@ func releaseOrphanedTasks(ctx context.Context, d Deps, p func(string, ...any)) {
 	list("Left active (claimed on another host):", sweep.ForeignHost)
 	list("Left active (no vteam claim, reset manually if stuck):", sweep.Unclaimed)
 	list("Left active (held by an interactive session):", sweep.Sessions)
+}
+
+func sweepTasks(ctx context.Context, d Deps) (reconcile.OrphanSweep, error) {
+	manager, err := d.Tasks()
+	if err != nil {
+		return reconcile.OrphanSweep{}, err
+	}
+	active, err := manager.ListActive(ctx)
+	if err != nil {
+		return reconcile.OrphanSweep{}, err
+	}
+	sweep, err := reconcile.ReleaseOrphaned(ctx, manager, active, d.IsAlive, d.Host)
+	if err == nil && len(sweep.Failed) > 0 {
+		err = sweep.Failed[0].Err
+	}
+	return sweep, err
 }

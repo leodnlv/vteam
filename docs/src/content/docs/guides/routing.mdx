@@ -41,4 +41,4 @@ Each `input: "task"` agent declares which tasks it works on with a `taskFilter` 
 
 Agents only pick tasks returned by `aven list --status todo --ready`, so aven's dependency blocking and deferral (`available_at`) are respected. Among those, the highest severity wins (`critical` > `high` > `medium` > `low`), oldest first within a severity. Tasks that have failed `tasks.maxRetries` times are skipped; give one another go with [`vteam run <agent> --task <ref>`](/reference/commands/run/#--task).
 
-If the vteam process is killed hard mid-run, the task may stay `active`. Run [`vteam clean`](/reference/commands/clean/) to return it to `todo`, or reset it manually with `aven edit <ref> --status todo`.
+If the vteam process is killed hard mid-run, the task may stay `active`. The next [`vteam ensure-merge`](/reference/commands/ensure-merge/#recovering-killed-runs) on the same machine returns it to `todo`. You can also run [`vteam clean`](/reference/commands/clean/), or reset it manually with `aven edit <ref> --status todo`.

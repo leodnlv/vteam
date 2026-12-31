@@ -44,6 +44,10 @@ func fakeAven(handler func(args []string) string) (*Aven, *execx.Fake) {
 	return &Aven{Config: testConfig, Exec: fake}, fake
 }
 
+func inReview(active []model.Task) []model.Task {
+	return slices.DeleteFunc(active, func(t model.Task) bool { return !InReview(t) })
+}
+
 func argsOf(f *execx.Fake) [][]string {
 	var out [][]string
 	for _, c := range f.Calls() {
@@ -180,10 +184,11 @@ func TestAvenList(t *testing.T) {
 			}
 			return detail(args[1], map[string]any{"task": task, "metadata": metadata})
 		})
-		got, err := a.ListInReview(ctx)
+		active, err := a.ListActive(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
+		got := inReview(active)
 		if diff := cmp.Diff([]string{"list", "--project", "app", "--label", "vteam", "--status", "active", "--json"}, argsOf(fake)[0]); diff != "" {
 			t.Error(diff)
 		}
@@ -429,15 +434,18 @@ func TestAvenAgainstRealBinary(t *testing.T) {
 		if err := a.Update(ctx, ref, Update{Status: "active", Metadata: map[string]string{"pr-url": "https://example.com/pr/1"}, AddLabels: []string{ReviewLabel}}); err != nil {
 			t.Fatal(err)
 		}
-		inReview, err := a.ListInReview(ctx)
-		if err != nil || len(inReview) != 1 || inReview[0].Ref != ref {
-			t.Fatalf("in review = %+v, err %v", inReview, err)
+		active, err := a.ListActive(ctx)
+		if got := inReview(active); err != nil || len(got) != 1 || got[0].Ref != ref {
+			t.Fatalf("in review = %+v, err %v", got, err)
+		}
+		if got, err := a.Get(ctx, ref); err != nil || got.Status != "active" || got.Metadata["pr-url"] == "" {
+			t.Errorf("get = %+v, err %v", got, err)
 		}
 		if err := a.Update(ctx, ref, Update{Status: "done", RemoveLabels: []string{ReviewLabel}}); err != nil {
 			t.Fatal(err)
 		}
-		if inReview, _ := a.ListInReview(ctx); len(inReview) != 0 {
-			t.Errorf("in review = %+v", inReview)
+		if active, _ := a.ListActive(ctx); len(active) != 0 {
+			t.Errorf("active = %+v", active)
 		}
 		if labels := labelsOf(t, run, ref); slices.Contains(labels, ReviewLabel) {
 			t.Errorf("labels = %v", labels)

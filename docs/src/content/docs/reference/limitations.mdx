@@ -9,6 +9,6 @@ description: Known limitations to keep in mind when running vteam.
 - **One reviewer run per head**: an interactive review session holds no lock on its PR, so a headless run of the same agent may review that PR before the session submits.
 - **Title-based dedup only**: Duplicate detection relies on Claude reading existing task titles in its prompt. Similar but differently-worded findings may slip through. See [Deduplication](/concepts/deduplication/).
 - **One `aven show` per task**: `aven list --json` doesn't include metadata or descriptions, so building the task index runs `aven show --full --json` for every labelled task (8 at a time). Large projects make prompt building slower.
-- **Stuck `active` tasks**: If the vteam process is killed hard, the picked task stays `active` and won't be retried until `vteam clean` (on the same machine) or `aven edit <ref> --status todo` resets it.
+- **Stuck `active` tasks**: If the vteam process is killed hard, the picked task stays `active` and won't be retried until `vteam ensure-merge` or `vteam clean` (on the same machine) or `aven edit <ref> --status todo` resets it.
 - **Local locks**: Locks don't protect against runs on multiple machines. See [Locking and worktrees](/concepts/locking-and-worktrees/).
 - **Notifications are macOS only**: use an [on-finish hook](/configuration/on-finish-hooks/) for other channels.
