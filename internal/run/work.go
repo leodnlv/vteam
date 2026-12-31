@@ -91,7 +91,7 @@ func (r *runner) pickTask() (work, error) {
 	}
 	r.task = task
 	picked := fmt.Sprintf("picked task %s: %s (%s)", task.Ref, task.Title, task.Severity)
-	if r.chosenTask != "" {
+	if r.opts.Task != "" {
 		picked += ", chosen with --task"
 	}
 	r.Log.Step(picked)

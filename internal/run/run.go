@@ -48,6 +48,21 @@ func RunID(agent string, now time.Time) string {
 
 func LocksDir(cwd string) string { return runstate.LocksDir(cwd) }
 
+// interactiveSession is what only an interactive run has; it is zero in a headless one.
+type interactiveSession struct {
+	// handle is the workmux worktree, localBranch its branch.
+	handle      string
+	localBranch string
+	// startSHA is HEAD when the session was handed off; later commits are the session's own.
+	startSHA string
+	// scratch is a worktree for an agent without worktree: true; nothing is committed from it.
+	scratch bool
+	// handedOff means the session is open, so the task stays claimed and the worktree stays.
+	handedOff bool
+	// submitted is the session being submitted or finalized, nil before that; it records progress for a retry.
+	submitted *session.Session
+}
+
 type runner struct {
 	Deps
 	// ctx is the context of every external call; it stops being cancellable once Claude has answered.
@@ -55,23 +70,8 @@ type runner struct {
 	// stopCtx is the context Run was given; it is cancelled when the run is asked to stop.
 	stopCtx context.Context
 	agent   *config.Agent
-	focus   string
-	logPath string
-	// chosenTask is the ref given with --task, or "" to pick the next task by priority.
-	chosenTask string
-
-	interactive bool
-	// handle is the workmux worktree of an interactive run, localBranch its branch.
-	handle      string
-	localBranch string
-	// startSHA is HEAD when the session was handed off; later commits are the session's own.
-	startSHA string
-	// scratch is an interactive worktree for an agent without worktree: true; nothing is committed from it.
-	scratch bool
-	// handedOff means the session is open, so the task stays claimed and the worktree stays.
-	handedOff bool
-	// submitted is the session being submitted or finalized, nil in a headless run; it records progress for a retry.
-	submitted *session.Session
+	opts    Options
+	interactiveSession
 
 	// locked means the run got the agent lock; one that never did did no work and leaves no run state.
 	locked    bool
@@ -93,7 +93,7 @@ type runner struct {
 
 // Run runs agent once. It returns ErrFailed when the run failed; the failure is already in the output.
 func Run(ctx context.Context, d Deps, agent *config.Agent, opts Options) error {
-	r := &runner{Deps: d, ctx: ctx, stopCtx: ctx, agent: agent, focus: opts.Focus, chosenTask: opts.Task, interactive: opts.Interactive, logPath: opts.LogPath, work: taskless{}}
+	r := &runner{Deps: d, ctx: ctx, stopCtx: ctx, agent: agent, opts: opts, work: taskless{}}
 	r.runID = RunID(agent.Name, d.Now())
 	r.startedAt = model.ISOTime(d.Now())
 	r.state = model.RunState{RunID: r.runID, Agent: agent.Name, StartedAt: r.startedAt}
@@ -173,7 +173,7 @@ func (r *runner) fail(err error) {
 func (r *runner) newOutcome(status, completedAt string) *model.RunOutcome {
 	return &model.RunOutcome{
 		Agent: r.agent.Name, Status: status, StartedAt: r.startedAt, CompletedAt: completedAt,
-		Focus: r.focus, Task: r.taskRef(), Branch: r.branch(), ReviewedPR: r.work.context().reviewedPR,
+		Focus: r.opts.Focus, Task: r.taskRef(), Branch: r.branch(), ReviewedPR: r.work.context().reviewedPR,
 	}
 }
 
@@ -206,7 +206,7 @@ func (r *runner) execute() (*lock.Lock, error) {
 	}
 	r.writeState()
 
-	if r.interactive {
+	if r.opts.Interactive {
 		if err := r.prepareSession(); err != nil {
 			return agentLock, err
 		}
@@ -261,7 +261,7 @@ func (r *runner) finish(stopped bool) {
 		r.Log.HandedOff(r.agent.Name)
 		return
 	}
-	if r.interactive {
+	if r.opts.Interactive {
 		_ = os.RemoveAll(session.Dir(r.State, r.runID))
 	}
 	if r.holdsTask() {

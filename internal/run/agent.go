@@ -18,21 +18,30 @@ func (r *runner) readMemory() (facts, log string) {
 	return memory.ReadFacts(r.State, r.agent.Name), memory.ReadLog(r.State, r.agent.Name)
 }
 
-func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
+// buildPrompt takes the command that submits an interactive session's output, "" for a headless run.
+func (r *runner) buildPrompt(submitCommand string) (prompt.Parts, error) {
 	idx, err := r.Tasks.GetIndex(r.ctx)
 	if err != nil {
-		return model.AgentOutput{}, err
+		return prompt.Parts{}, err
 	}
 	facts, recent := r.readMemory()
 	about := r.work.context()
 	parts, err := prompt.Build(prompt.Input{
 		Agent: r.agent, Existing: idx.All, Task: r.task, FollowUp: about.followUp, CodeReview: about.codeReview,
-		Focus: r.focus, MemoryFacts: facts, MemoryLog: recent,
+		Focus: r.opts.Focus, MemoryFacts: facts, MemoryLog: recent, SubmitCommand: submitCommand,
 	})
+	if err != nil {
+		return prompt.Parts{}, err
+	}
+	r.Log.Step("prompt built")
+	return parts, nil
+}
+
+func (r *runner) runAgent(dir string) (model.AgentOutput, error) {
+	parts, err := r.buildPrompt("")
 	if err != nil {
 		return model.AgentOutput{}, err
 	}
-	r.Log.Step("prompt built")
 
 	title := "Agent: " + r.agent.Name
 	if r.agent.Model != "" {

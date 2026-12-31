@@ -28,7 +28,7 @@ func (r *runner) claimTask() (*model.Task, error) {
 		return nil, err
 	}
 	claim := tasks.ClaimMetadata(r.runID, r.PID, r.Host)
-	if r.interactive {
+	if r.opts.Interactive {
 		claim = tasks.SessionClaimMetadata(r.runID, r.Host)
 	}
 	u := tasks.Update{Status: model.StatusActive, Metadata: claim}
@@ -42,13 +42,13 @@ func (r *runner) claimTask() (*model.Task, error) {
 }
 
 func (r *runner) chooseTask(ready []model.Task) (model.Task, bool, error) {
-	if r.chosenTask == "" {
+	if r.opts.Task == "" {
 		task, ok := tasks.PickNext(ready, r.agent.TaskFilter, r.Config.Tasks.MaxRetries)
 		return task, ok, nil
 	}
-	i := slices.IndexFunc(ready, func(t model.Task) bool { return strings.EqualFold(t.Ref, r.chosenTask) })
+	i := slices.IndexFunc(ready, func(t model.Task) bool { return strings.EqualFold(t.Ref, r.opts.Task) })
 	if i < 0 {
-		return model.Task{}, false, fmt.Errorf("task %s is not ready: it must be a todo task labelled %q with no open dependencies, not claimed by another run", r.chosenTask, r.Config.Tasks.Label)
+		return model.Task{}, false, fmt.Errorf("task %s is not ready: it must be a todo task labelled %q with no open dependencies, not claimed by another run", r.opts.Task, r.Config.Tasks.Label)
 	}
 	if !tasks.MatchesFilter(ready[i], r.agent.TaskFilter) {
 		return model.Task{}, false, fmt.Errorf("task %s is not routed to %s: it does not match the agent's taskFilter", ready[i].Ref, r.agent.Name)
@@ -57,7 +57,7 @@ func (r *runner) chooseTask(ready []model.Task) (model.Task, bool, error) {
 }
 
 func (r *runner) claimKeys() []string {
-	if r.interactive {
+	if r.opts.Interactive {
 		return tasks.SessionClaimKeys
 	}
 	return tasks.ClaimKeys
