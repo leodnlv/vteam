@@ -22,8 +22,8 @@ type OpenOptions struct {
 	PromptFile string
 	// ConfigFile is an extra workmux config, used to set the agent command.
 	ConfigFile string
-	// ParentSession is the tmux session the window is created in. A window in the caller's own session
-	// would be switched to, so interactive runs always use a dedicated one.
+	// ParentSession is the tmux session the window is created in, without switching to it. When empty, the window opens
+	// in the caller's own session and workmux switches to it.
 	ParentSession string
 }
 

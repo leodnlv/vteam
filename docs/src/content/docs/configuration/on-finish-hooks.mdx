@@ -27,7 +27,13 @@ The hook's model and tools go in the `onFinish` section of `agent.json`:
 
 ## The hook's prompt
 
-The user prompt is generated from the run outcome and includes: agent name, status (completed/failed), timestamps, task details, branch name, PR URL, reviewed PR info, agent content output (review text, analysis, etc.), and error message (if any). When the agent returns `content` in its output, the hook receives it in a `## Content` section. This lets hooks act on the agent's primary deliverable (e.g. post a PR review as a GitHub comment).
+The user prompt is generated from the run outcome and includes: agent name, status (completed/failed), timestamps, task details, branch name, PR URL, reviewed PR info, agent content output (review text, analysis, etc.), and error message (if any).
+
+When the agent returns `content` in its output, the hook receives it in a `## Content` section, so it can act on the agent's primary deliverable (e.g. post a report to a channel):
+
+- a freeform deliverable as plain text,
+- a task finding or a PR review as JSON,
+- several findings from one [interactive session](/guides/interactive-mode/) as a JSON list.
 
 ## `onFinish` fields
 

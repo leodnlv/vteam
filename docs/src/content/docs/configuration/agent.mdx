@@ -21,7 +21,7 @@ Each agent lives in `vteam/agents/<name>/`. `AGENT.md` is required and holds onl
 
 ## Validation
 
-Validation is strict: unknown keys are rejected everywhere, including inside `memory` and `onFinish`. Invalid JSON fails with `Invalid JSON in <name>/agent.json`; schema violations fail with `Invalid config in <name>/agent.json:` followed by one line per offending path.
+Validation is strict: unknown keys are rejected everywhere, including inside `memory` and `onFinish`. Invalid JSON fails with `invalid JSON in <name>/agent.json`; schema violations fail with `invalid config in <name>/agent.json:` followed by one line per offending path.
 
 YAML frontmatter is rejected: an `AGENT.md`, `MEMORY.md` or `ON_FINISH.md` that starts with `---` is a load error. Agents in the old format must be converted by hand: move the frontmatter fields into `agent.json` and leave only the prompt in the markdown file.
 

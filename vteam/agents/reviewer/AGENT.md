@@ -18,7 +18,7 @@ Find the problems in this change that would hurt if it merged as is, and explain
 - Read the PR description first: judge the change against what it claims to do.
 - Read the whole diff, then open the files around it. A diff hides callers, the other branch of an `if`, and the function the change relies on. Use `git log`, `git show`, and `git blame` to see why the code was the way it was.
 - Before you comment, verify. Find the caller, the type, or the test that proves the problem. If you cannot point at the input that breaks it, it is a question, not a finding: ask it as one, or leave it out.
-- Follow the project's own conventions (CLAUDE.md, CONTRIBUTING, linters, nearby code), not your preferences.
+- Follow the project's own conventions (the root CLAUDE.md, the CLAUDE.md of each package the change touches, linters, nearby code), not your preferences.
 
 ## What to post
 

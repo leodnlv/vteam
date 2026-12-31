@@ -30,4 +30,4 @@ just docs           # bun run dev in docs/
 just docs-build     # bun run build in docs/ (output in docs/dist)
 ```
 
-Pages are MDX files in `docs/src/content/docs/`; the sidebar, header links, and footer are configured in `docs/astro.config.ts`.
+Pages are MDX files in `docs/src/content/docs/`; the sidebar, header links, and footer are configured in `docs/astro.config.ts`. Pushes to `main` that touch `docs/` deploy the site to GitHub Pages (`.github/workflows/docs.yml`).

@@ -6,8 +6,10 @@ description: How agents avoid reporting the same finding twice.
 There is no separate overview file. At prompt-build time, the orchestrator lists every non-deleted task in the aven project carrying the vteam label, of every status (inbox, backlog, todo, active, done, canceled), and injects them into the agent's prompt as:
 
 ```
-- [status] severity | title | files
+- [status] severity | title
 ```
+
+A task whose PR is waiting for review and merge shows `in review` as its status. [Review agents](/agents/reviewer/) don't get the list, because they create no tasks.
 
 Claude uses this list to avoid reporting duplicate findings. Canceling a task in aven therefore marks it as rejected (e.g. a false positive): agents see it and won't report it again.
 

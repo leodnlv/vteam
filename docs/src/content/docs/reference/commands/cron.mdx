@@ -11,6 +11,6 @@ vteam cron start                   # start the one scheduler for the enabled cro
 
 Use `merge-ensurer` as the agent name to schedule [`vteam ensure-merge`](/reference/commands/ensure-merge/); its default pattern is `mergeEnsurer.cron`.
 
-`vteam cron start` refuses to start while another scheduler's pid in `~/.local/state/vteam/scheduler/cron.pid` is alive. Stop it with Ctrl+C.
+`vteam cron start` refuses to start when no crons are enabled, or while another scheduler's pid in `~/.local/state/vteam/scheduler/cron.pid` is alive. Stop it with Ctrl+C.
 
 See [Running on a schedule](/guides/scheduling/) for how the scheduler behaves and the cron expression syntax. Scheduler state shows in [`vteam status`](/reference/commands/status/).
