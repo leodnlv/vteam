@@ -19,13 +19,13 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 | [x] | [A4](#a4-interactive-sessions-can-get-stuck-or-file-duplicates) Interactive sessions can get stuck or file duplicates | Bug | |
 | [x] | [A5](#a5-failed-and-stopped-runs-lose-their-context) Failed and stopped runs lose their context | Bug | |
 | [x] | [A6](#a6-a-resubmit-with-a-new-commit-is-rejected-after-a-successful-push) A resubmit with a new commit is rejected after a successful push | Bug | A4 |
-| [ ] | [B1](#b1-recovery-is-scattered-over-four-places) Recovery is scattered over four places | Data flow | A1, A2, A4 |
-| [ ] | [B2](#b2-stuck-tasks-are-classified-three-times) Stuck tasks are classified three times | Data flow | |
+| [x] | [B1](#b1-recovery-is-scattered-over-four-places) Recovery is scattered over four places | Data flow | A1, A2, A4 |
+| [x] | [B2](#b2-stuck-tasks-are-classified-three-times) Stuck tasks are classified three times | Data flow | |
 | [ ] | [B3](#b3-the-runner-struct-mixes-every-mode) The runner struct mixes every mode | Data flow | A2 to A6, C1 |
-| [ ] | [B4](#b4-the-output-contract-is-written-by-hand-in-several-places) The output contract is written by hand in several places | Data flow | |
-| [ ] | [B5](#b5-the-overview-mixes-data-with-rendered-text) The Overview mixes data with rendered text | Data flow | |
-| [ ] | [B6](#b6-loading-tasks-costs-one-process-per-task) Loading tasks costs one process per task | Data flow | |
-| [ ] | [B7](#b7-platform-detection-is-repetitive) Platform detection is repetitive | Data flow | C1 |
+| [x] | [B4](#b4-the-output-contract-is-written-by-hand-in-several-places) The output contract is written by hand in several places | Data flow | |
+| [x] | [B5](#b5-the-overview-mixes-data-with-rendered-text) The Overview mixes data with rendered text | Data flow | |
+| [x] | [B6](#b6-loading-tasks-costs-one-process-per-task) Loading tasks costs one process per task | Data flow | |
+| [x] | [B7](#b7-platform-detection-is-repetitive) Platform detection is repetitive | Data flow | C1 |
 | [x] | [C1](#c1-retire-input-pr) Retire `input: "pr"` | Unused | A1 to A6 |
 | [x] | [C2](#c2-delete-code-only-tests-use) Delete code only tests use | Unused | |
 | [x] | [D1](#d1-drop-support-for-in-repo-state) Drop support for in-repo state | Legacy | |
