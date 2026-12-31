@@ -21,7 +21,7 @@ export default defineConfig({
           navLinks: [
             { label: 'Docs', link: '/start/overview/' },
             { label: 'Agents', link: '/agents/' },
-            { label: 'Reference', link: '/reference/command/' },
+            { label: 'Reference', link: '/reference/commands/' },
           ],
           footerText: 'MIT License © 2026 Leonid Danilov.',
         }),
