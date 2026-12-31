@@ -23,8 +23,7 @@ export default defineConfig({
             { label: 'Agents', link: '/agents/' },
             { label: 'Reference', link: '/reference/commands/' },
           ],
-          footerText:
-            'MIT License © 2026 Leonid Danilov. Built with [Astro Starlight](https://starlight.astro.build) and [Lucode](https://github.com/lucas-labs/lucode-starlight-theme).',
+          footerText: 'MIT License © 2026 Leonid Danilov.',
         }),
       ],
       sidebar: [
