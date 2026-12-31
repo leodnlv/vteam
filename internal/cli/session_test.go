@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +55,48 @@ func TestSubmitRejectsClosedSessions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSubmitSaysWhatBecameOfTheSessionWhileItWaitedForTheLock(t *testing.T) {
+	for status, want := range map[session.Status]string{
+		session.Abandoned:  "was abandoned",
+		session.Removed:    "was abandoned",
+		session.Submitting: "already submitted",
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			project, runID := sessionProject(t, session.Open)
+			p, _, err := statedir.Open(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, err := lock.Acquire(context.Background(), session.SubmitLock(p.Dir(), runID), "submit", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settle := inputFunc(func() {
+				s, _ := session.Load(p.Dir(), runID)
+				s.Status = status
+				if err := session.Save(p.Dir(), s); err != nil {
+					t.Error(err)
+				}
+				l.Release()
+			})
+
+			err = submit(context.Background(), project, runID, io.MultiReader(settle, strings.NewReader(`{"status":"completed","summary":"done"}`)))
+
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %v, want it to contain %q", err, want)
+			}
+		})
+	}
+}
+
+// inputFunc is an empty reader that runs when submit reads its input, after its first check of the session.
+type inputFunc func()
+
+func (f inputFunc) Read([]byte) (int, error) {
+	f()
+	return 0, io.EOF
 }
 
 func TestSubmitAsksForFixedJSONWhenOutputIsInvalid(t *testing.T) {
