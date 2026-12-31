@@ -23,6 +23,7 @@ import (
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/platform"
 	"github.com/leodnlv/vteam/internal/prompt"
 	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/statedir"
@@ -143,7 +144,7 @@ func (h *harness) deps() Deps {
 	if h.claudeCLI != nil {
 		runner = h.claudeCLI
 	}
-	return Deps{Cwd: h.cwd, State: h.state, Config: cfg, Log: h.logger, Tasks: h.tasks, Claude: runner, Git: worktrees, Platform: h.platform,
+	return Deps{Cwd: h.cwd, State: h.state, Config: cfg, Log: h.logger, Tasks: h.tasks, Claude: runner, Git: worktrees, Platform: platform.Fixed(h.platform),
 		Workmux: h.workmux, Notifier: h.notifier, Identity: h.identity, Bin: "vteam", Now: time.Now, PID: 4242, Host: "test-host", LockTimeout: 10 * time.Second}
 }
 

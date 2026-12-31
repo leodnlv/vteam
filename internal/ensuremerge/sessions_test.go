@@ -15,6 +15,7 @@ import (
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/platform"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
@@ -54,7 +55,7 @@ func TestSweepAbandonsSessionsWhoseWindowWasClosed(t *testing.T) {
 	wm := &fakeWorkmux{list: []workmux.Worktree{{Handle: "closed"}, {Handle: "open", IsOpen: true}, {Handle: "scratch"}}}
 
 	var out bytes.Buffer
-	res, err := Sweep(context.Background(), Deps{Cwd: cwd, State: cwd, Config: cfg, Log: log.New(&out, &out), Tasks: fake, Platform: &fakePlatform{}, Workmux: wm})
+	res, err := Sweep(context.Background(), Deps{Cwd: cwd, State: cwd, Config: cfg, Log: log.New(&out, &out), Tasks: fake, Platform: platform.Fixed(&fakePlatform{}), Workmux: wm})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +98,7 @@ func TestSweepSkipsSessionsWithoutWorkmux(t *testing.T) {
 	cwd := t.TempDir()
 	saveSession(t, cwd, "run-1", "closed", session.Open, nil)
 	var out bytes.Buffer
-	res, err := Sweep(context.Background(), Deps{Cwd: cwd, State: cwd, Config: cfg, Log: log.New(&out, &out), Tasks: taskstest.New(), Platform: &fakePlatform{}})
+	res, err := Sweep(context.Background(), Deps{Cwd: cwd, State: cwd, Config: cfg, Log: log.New(&out, &out), Tasks: taskstest.New(), Platform: platform.Fixed(&fakePlatform{})})
 	if err != nil || len(res.Abandoned) != 0 {
 		t.Errorf("res %+v err %v", res, err)
 	}
@@ -135,7 +136,7 @@ func TestSweepRestartsOnlyDeadFinalizes(t *testing.T) {
 
 	var started []string
 	var out bytes.Buffer
-	d := Deps{Cwd: cwd, State: cwd, Config: cfg, Log: log.New(&out, &out), Tasks: taskstest.New(), Platform: &fakePlatform{},
+	d := Deps{Cwd: cwd, State: cwd, Config: cfg, Log: log.New(&out, &out), Tasks: taskstest.New(), Platform: platform.Fixed(&fakePlatform{}),
 		Finalize: func(s session.Session) error {
 			started = append(started, s.Handle)
 			if s.Handle == "never-started" {
