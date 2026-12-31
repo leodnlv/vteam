@@ -97,29 +97,6 @@ func commentableLines(patch string) string {
 	return strings.Join(lines, "\n")
 }
 
-func reviewContentInstruction(agent *config.Agent) string {
-	approve := ""
-	if agent.Approve {
-		approve = ",\n      \"approve\": true|false"
-	}
-	return `  "content": {
-    "type": "review",
-    "body": {
-      "comments": [
-        { "path": "path/in/repo.go", "line": 42, "body": "the problem, why it matters, and the fix, in markdown" }
-      ]` + approve + `
-    }
-  }`
-}
-
-func reviewFields(agent *config.Agent) (field, hint string) {
-	if agent.Memory != nil {
-		field = ",\n  \"memoryUpdate\": \"optional: brief notes about this review to remember for future runs\"" + memoryFactsField
-		hint = memoryFactsNote
-	}
-	return field, hint
-}
-
 const reviewNotesCommon = `- Put your review in "content" with status "completed". Every finding that concerns code is an entry in "comments", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in "comments" is lost. "comments" may be empty when there is nothing to flag.
 - Use "blocked" or "failed" (with "blockerReason") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.`
 
@@ -132,44 +109,33 @@ func reviewNotes(agent *config.Agent) string {
 - The review is posted as a comment. It never approves or requests changes.`
 }
 
+func reviewOutputJSON(agent *config.Agent) string {
+	fields := []string{
+		statusField,
+		summaryField("one line on what you reviewed and what you found"),
+		contentField("review", reviewBody(agent.Approve)),
+		blockerReasonField,
+	}
+	notes := []string{reviewNotes(agent)}
+	if agent.Memory != nil {
+		fields = append(fields, memoryFields("this review", ""))
+		notes = append(notes, memoryNote)
+	}
+	return outputJSON(fields, notes)
+}
+
 func reviewOutputInstruction(agent *config.Agent) string {
-	memoryField, memoryHint := reviewFields(agent)
 	return `## Output Format
 
 Return your review as a JSON object as the LAST thing you produce. Do NOT post it yourself — the orchestrator posts it to the pull request. Output ONLY valid JSON with no markdown fencing.
 
-{
-  "status": "completed|partial|blocked|failed",
-  "summary": "one line on what you reviewed and what you found",
-` + reviewContentInstruction(agent) + `,
-  "blockerReason": "only if status is blocked or failed"` + memoryField + `
-}
-
-` + reviewNotes(agent) + memoryHint
+` + reviewOutputJSON(agent)
 }
 
 func interactiveReviewOutputInstruction(agent *config.Agent, submitCommand string) string {
-	memoryField, memoryHint := reviewFields(agent)
-	return `## Interactive Session
-
-This is an interactive session: the user is here with you. Review the pull request above together with them, and let them steer what goes into the review.
-
-Do not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit the review by piping a JSON object to this command:
-
-` + "```" + `
-` + submitCommand + ` <<'VTEAM_OUTPUT'
-{ ...the JSON object below... }
-VTEAM_OUTPUT
-` + "```" + `
-
-If the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam posts the review to the pull request and closes this session. Do NOT post comments yourself, and do not edit or commit files: nothing in this checkout is kept.
-
-{
-  "status": "completed|partial|blocked|failed",
-  "summary": "one line on what you reviewed and what you found",
-` + reviewContentInstruction(agent) + `,
-  "blockerReason": "only if status is blocked or failed"` + memoryField + `
-}
-
-` + reviewNotes(agent) + memoryHint
+	return interactiveSession(submitCommand,
+		"Review the pull request above together with them, and let them steer what goes into the review.",
+		"the review",
+		"posts the review to the pull request and closes this session. Do NOT post comments yourself, and do not edit or commit files: nothing in this checkout is kept.") +
+		"\n\n" + reviewOutputJSON(agent)
 }

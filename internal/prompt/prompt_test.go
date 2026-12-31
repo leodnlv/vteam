@@ -2,8 +2,11 @@ package prompt
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,6 +32,25 @@ type goldenAgent struct {
 	Worktree bool
 	Memory   bool
 	Approve  bool
+}
+
+var topLevelField = regexp.MustCompile(`(?m)^  "(\w+)":`)
+
+func requirePromptOffersSchemaFields(t *testing.T, p Parts) {
+	t.Helper()
+	var schema struct{ Properties map[string]any }
+	if err := json.Unmarshal([]byte(p.OutputSchema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var offered []string
+	example := p.UserPrompt[strings.LastIndex(p.UserPrompt, "\n{\n"):]
+	for _, m := range topLevelField.FindAllStringSubmatch(example, -1) {
+		offered = append(offered, m[1])
+	}
+	slices.Sort(offered)
+	if diff := cmp.Diff(slices.Sorted(maps.Keys(schema.Properties)), offered); diff != "" {
+		t.Errorf("fields offered by the prompt differ from the schema's (-schema +prompt):\n%s", diff)
+	}
 }
 
 func TestBuildGolden(t *testing.T) {
@@ -61,6 +83,7 @@ func TestBuildGolden(t *testing.T) {
 			if got.OutputSchema == "" {
 				t.Error("agent prompts must carry an output schema")
 			}
+			requirePromptOffersSchemaFields(t, got)
 			got.OutputSchema = ""
 			if diff := cmp.Diff(c.Expected, got); diff != "" {
 				t.Errorf("(-want +got):\n%s", diff)

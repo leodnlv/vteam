@@ -198,125 +198,56 @@ func ThreadRef(index int) string {
 	return fmt.Sprintf("T%d", index+1)
 }
 
-const taskContentInstruction = `  "content": {
-    "type": "task",
-    "body": {
-      "title": "short descriptive title",
-      "severity": "critical|high|medium|low",
-      "description": "detailed description of the issue and its impact",
-      "suggestedFix": "how to fix it",
-      "files": ["file:line"]
-    }
-  }`
-
-const genericContentInstruction = `  "content": {
-    "type": "generic",
-    "body": "your primary output as a string (analysis, review, report, etc.)"
-  }`
-
 func outputInstruction(agent *config.Agent, replyableThreads bool) string {
-	memoryNote, memoryHint, threadField, threadNote := "", "", "", ""
-	if agent.Memory != nil {
-		memoryNote = ",\n  \"memoryUpdate\": \"optional: brief notes about this run to remember for future runs (patterns noticed, decisions made, areas covered)\"" + memoryFactsField
-		memoryHint = memoryFactsNote
-	}
-	if replyableThreads {
-		threadField = ",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]"
-		threadNote = "\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
-	}
-	content := genericContentInstruction
+	content := contentField("generic", genericBody)
 	preamble := "After completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing."
 	if agent.Output == config.OutputTask {
-		content = taskContentInstruction
+		content = contentField("task", taskBody)
 		preamble = "Return your finding as a JSON object. Do NOT create or modify tasks yourself (no aven commands) — the orchestrator creates them from your output. Output ONLY valid JSON with no markdown fencing."
 	}
-	return `## Output Format
-
-` + preamble + `
-
-{
-  "status": "completed|partial|blocked|failed",
-  "summary": "what you did",
-` + content + `,
-  "filesChanged": ["path/to/file1.ts"],
-  "commitMessage": {
-    "subject": "vteam: <short subject>",
-    "body": "PR-ready description of the change"
-  },
-  "blockerReason": "only if status is blocked or failed"` + memoryNote + threadField + `
-}
-
-- "content" is optional. Include it when you have a primary deliverable (finding, review, analysis).
-- "filesChanged" and "commitMessage" are optional. Include them only when you modified files.
-- "blockerReason" is optional. Include it only when status is "blocked" or "failed".` + memoryHint + threadNote
-}
-
-const memoryFactsField = ",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"]"
-
-const memoryFactsNote = "\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\"."
-
-const taskListContentInstruction = `  "content": {
-    "type": "tasks",
-    "body": [
-      {
-        "title": "short descriptive title",
-        "severity": "critical|high|medium|low",
-        "description": "detailed description of the issue and its impact",
-        "suggestedFix": "how to fix it",
-        "files": ["file:line"]
-      }
-    ]
-  }`
-
-// interactiveOutputInstruction replaces outputInstruction in an interactive session, where the output is
-// submitted with a command once the user is done rather than returned as the final answer.
-func interactiveOutputInstruction(agent *config.Agent, replyableThreads bool, submitCommand string) string {
-	memoryField, memoryHint, threadField, threadNote := "", "", "", ""
+	fields := []string{statusField, summaryField("what you did"), content, commitFields, blockerReasonField}
+	notes := []string{
+		`- "content" is optional. Include it when you have a primary deliverable (finding, review, analysis).`,
+		commitNote("you modified files"),
+		blockerReasonNote,
+	}
 	if agent.Memory != nil {
-		memoryField = ",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\"" + memoryFactsField
-		memoryHint = memoryFactsNote
+		fields = append(fields, memoryFields("this run", memoryExamples))
+		notes = append(notes, memoryNote)
 	}
 	if replyableThreads {
-		threadField = ",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]"
-		threadNote = "\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+		fields = append(fields, threadRepliesField)
+		notes = append(notes, threadRepliesNote("you addressed in this change",
+			"Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."))
 	}
-	content := genericContentInstruction
+	return "## Output Format\n\n" + preamble + "\n\n" + outputJSON(fields, notes)
+}
+
+// interactiveOutputInstruction replaces outputInstruction in an interactive session.
+func interactiveOutputInstruction(agent *config.Agent, replyableThreads bool, submitCommand string) string {
+	content := contentField("generic", genericBody)
 	work := "Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too."
-	contentNote := "- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report)."
+	contentNote := `- "content" is optional. Include it when you have a primary deliverable (review, analysis, report).`
 	if agent.Output == config.OutputTask {
-		content = taskListContentInstruction
+		content = contentField("tasks", taskListBody())
 		work = "Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept."
 		contentNote = "- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one."
 	}
-	return `## Interactive Session
-
-This is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.
-
-Do not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:
-
-` + "```" + `
-` + submitCommand + ` <<'VTEAM_OUTPUT'
-{ ...the JSON object below... }
-VTEAM_OUTPUT
-` + "```" + `
-
-If the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. ` + work + `
-
-{
-  "status": "completed|partial|blocked|failed",
-  "summary": "what you did",
-` + content + `,
-  "filesChanged": ["path/to/file1.ts"],
-  "commitMessage": {
-    "subject": "vteam: <short subject>",
-    "body": "PR-ready description of the change"
-  },
-  "blockerReason": "only if status is blocked or failed"` + memoryField + threadField + `
-}
-
-` + contentNote + `
-- "filesChanged" and "commitMessage" are optional. Include them only when files were modified.
-- "blockerReason" is optional. Include it only when status is "blocked" or "failed".` + memoryHint + threadNote
+	fields := []string{statusField, summaryField("what you did"), content, commitFields, blockerReasonField}
+	notes := []string{contentNote, commitNote("files were modified"), blockerReasonNote}
+	if agent.Memory != nil {
+		fields = append(fields, memoryFields("this session", memoryExamples))
+		notes = append(notes, memoryNote)
+	}
+	if replyableThreads {
+		fields = append(fields, threadRepliesField)
+		notes = append(notes, threadRepliesNote("you addressed",
+			"Do not reply to threads yourself; vteam posts the replies after the change is pushed."))
+	}
+	return interactiveSession(submitCommand,
+		"Work on the request above together with them, ask when something is unclear, and let them steer.",
+		"your result",
+		"closes this session. "+work) + "\n\n" + outputJSON(fields, notes)
 }
 
 func taskNotesSection(notes []model.TaskNote) string {
