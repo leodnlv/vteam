@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -93,6 +95,57 @@ Done.
 	}
 	if _, err := os.Stat(filepath.Join(runstate.LocksDir(state), "coder.lock")); err != nil {
 		t.Error("live lock was broken")
+	}
+}
+
+func TestRunListsReleasedAndFailedTasks(t *testing.T) {
+	dead := map[string]string{"claimed-by": "run", "claimed-pid": "999999", "claimed-host": "box"}
+	for name, tc := range map[string]struct {
+		locked []string
+		want   string
+	}{
+		"some fail": {[]string{"A", "C"}, `Returned 1 orphaned task(s) to todo:
+  B Second
+Failed to return 2 orphaned task(s) to todo:
+  A First: A is locked
+  C Third: C is locked
+Left active (no vteam claim, reset manually if stuck):
+  D No claim
+`},
+		"all fail": {[]string{"A", "B", "C"}, `Failed to return 3 orphaned task(s) to todo:
+  A First: A is locked
+  B Second: B is locked
+  C Third: C is locked
+Left active (no vteam claim, reset manually if stuck):
+  D No claim
+`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := taskstest.New(
+				model.Task{Ref: "A", Title: "First", Status: "active", Metadata: maps.Clone(dead)},
+				model.Task{Ref: "B", Title: "Second", Status: "active", Metadata: maps.Clone(dead)},
+				model.Task{Ref: "C", Title: "Third", Status: "active", Metadata: maps.Clone(dead)},
+				model.Task{Ref: "D", Title: "No claim", Status: "active"},
+			)
+			fake.FailUpdate = func(ref string, _ tasks.Update) error {
+				if slices.Contains(tc.locked, ref) {
+					return errors.New(ref + " is locked")
+				}
+				return nil
+			}
+			state := t.TempDir()
+			_ = os.MkdirAll(runstate.LocksDir(state), 0o755)
+			var out bytes.Buffer
+			Run(context.Background(), Deps{
+				Cwd: t.TempDir(), State: state, Out: &out, Host: "box", IsAlive: lock.IsProcessAlive,
+				Cleanup: func(context.Context, string, string, func() []string) ([]string, error) { return nil, nil },
+				Tasks:   func() (tasks.Manager, error) { return fake, nil },
+			})
+			want := "=== vteam clean ===\n\nNo orphaned worktrees found.\nNo stale locks found.\n" + tc.want + "\nDone.\n"
+			if diff := cmp.Diff(want, out.String()); diff != "" {
+				t.Errorf("(-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

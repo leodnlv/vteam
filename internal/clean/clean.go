@@ -93,10 +93,16 @@ func releaseOrphanedTasks(ctx context.Context, d Deps, p func(string, ...any)) {
 			p("  %s %s", t.Ref, t.Title)
 		}
 	}
-	if len(sweep.Released) == 0 {
+	if len(sweep.Released)+len(sweep.Failed) == 0 {
 		p("No orphaned active tasks found.")
 	}
 	list(fmt.Sprintf("Returned %d orphaned task(s) to todo:", len(sweep.Released)), sweep.Released)
+	if len(sweep.Failed) > 0 {
+		p("Failed to return %d orphaned task(s) to todo:", len(sweep.Failed))
+		for _, f := range sweep.Failed {
+			p("  %s %s: %s", f.Task.Ref, f.Task.Title, f.Err)
+		}
+	}
 	list("Left active (claimed on another host):", sweep.ForeignHost)
 	list("Left active (no vteam claim, reset manually if stuck):", sweep.Unclaimed)
 	list("Left active (held by an interactive session):", sweep.Sessions)
@@ -111,9 +117,5 @@ func sweepTasks(ctx context.Context, d Deps) (reconcile.OrphanSweep, error) {
 	if err != nil {
 		return reconcile.OrphanSweep{}, err
 	}
-	sweep, err := reconcile.ReleaseOrphaned(ctx, manager, active, d.IsAlive, d.Host, reconcile.ReleaseUnchanged)
-	if err == nil && len(sweep.Failed) > 0 {
-		err = sweep.Failed[0].Err
-	}
-	return sweep, err
+	return reconcile.ReleaseOrphaned(ctx, manager, active, d.IsAlive, d.Host, reconcile.ReleaseUnchanged)
 }
