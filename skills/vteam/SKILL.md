@@ -3,363 +3,218 @@ name: vteam
 description: Context injection for the vteam framework — a virtual development team that orchestrates AI agents via Claude Code to autonomously review codebases and implement fixes. This skill provides no interactive flow; it loads background knowledge so you can assist with vteam configuration, agent authoring, troubleshooting, and usage.
 ---
 
-You now have full context on the **vteam** framework. Use this knowledge to assist the user with any vteam-related task — writing agents, configuring runs, troubleshooting, extending the framework, or understanding how it works. Do NOT ask the user questions from this skill; it is purely contextual.
+You now have the essentials of **vteam**: enough to configure it, write agents, and troubleshoot runs. Do NOT ask the user questions from this skill; it is purely contextual.
 
----
+The full documentation is at <https://vteam.leodnlv.com>. This skill links to the page for each topic; read it when a question goes beyond what is here.
 
 ## What vteam is
 
-vteam is a Go CLI that orchestrates AI agents powered by `claude -p` (Claude Code's headless mode). The user defines agent prompts, triages findings, and reviews pull requests. vteam handles everything else: scheduling agent runs, managing task lifecycle, isolating work in git worktrees, and creating branches and pull requests.
+vteam is a Go CLI that runs AI agents on a codebase through `claude -p` (Claude Code's headless mode). Agents find problems, fix them, and review pull requests. The user writes agent prompts, triages findings, and reviews PRs.
 
-**Core separation of concerns:** the Go orchestrator owns all state (files, git, aven tasks, PRs). Claude owns all intelligence (reading code, finding issues, implementing fixes). If Claude crashes mid-run, no state is corrupted — the orchestrator applies state transitions only after Claude finishes and returns structured output.
+- **vteam owns all state, Claude owns all intelligence.** Claude reads and edits code and returns JSON. vteam creates worktrees, commits, pushes, opens PRs, and updates tasks, and only after Claude has finished.
+- **Agents are stateless.** Everything an agent knows comes from its prompt: the task and its notes, the existing task titles, its memory.
+- **Tasks live in aven**, a local task manager, not in the repository. vteam writes nothing into the repository at runtime.
 
-## Prerequisites
-
-- **vteam** binary on PATH — `go install github.com/leodnlv/vteam/cmd/vteam@latest` (Go 1.27+)
-- **Claude Code** CLI — `claude` must be on PATH
-- **Git** — the project must be a git repository
-- **aven** — local-first SQLite task manager CLI; `aven` must be installed and on PATH. All vteam tasks live in aven.
-- **`gh`** (GitHub CLI) or **`glab`** (GitLab CLI) — for automatic PR creation. Without it, branches are pushed but PRs must be created manually.
+It needs `git`, `claude`, and `aven` on PATH, plus `gh` (GitHub) or `glab` (GitLab) for PRs. Interactive runs also need `workmux` and tmux. See [installation](https://vteam.leodnlv.com/start/installation/).
 
 ## CLI commands
 
 ```
-vteam                                   # interactive TUI, opens on Agents: Agents (live run logs, p/n through runs; space for actions: run once with an optional multiline --focus and, for input: task agents, a task picker (--task), stop a running agent (x), run on cron, stop cron), Overview (Projects, then a Pipeline board Needs you (triage, review, stuck) → Queued → Working → Done (in the window), tasks only: h/l focus a stage, ⏎ lists its tasks, p scopes to one project; then the status --all sections and pipeline stats for the last 7d, t toggles 24h), Info (config + agent settings); ? for keys
-vteam init                              # scaffold vteam/ directory in the current project
-vteam run <agent>                       # run a specific agent (hidden from --help, still works)
-vteam run <agent> --focus "..."         # run with priority context injected into the prompt
-vteam run <agent> --task <ref>          # input: task agents: claim this ready, routed task instead of the next by priority (ignores maxRetries)
-vteam run <agent> --interactive         # open the prompt in an interactive Claude session in a workmux window instead of claude -p
-vteam submit                            # (inside an interactive session) submit its AgentOutput JSON from stdin; settles the run and closes the session
-vteam run                               # (no agent) list available agents
-vteam status --all                      # a Projects list (repo, in-flight task bar, tally), then every project in one set of sections, rows tagged by project, from any directory
-vteam projects                          # registered projects, their repositories and state directories; `prune` forgets ones whose repository is gone
-vteam status                            # running agents (pid, task, worktree), scheduler state + next fires, each task agent's next pick, PRs awaiting merge, agents whose last 3 runs failed, tasks/worktrees needing attention
-vteam clean                             # remove worktrees no running agent uses, delete local branches of earlier runs whose commits are on the remote, break stale locks, release orphaned active tasks, delete old run states and logs
-vteam ensure-merge                      # mark tasks in review done when their PR merged, cancel closed ones, reopen ones whose PR is labelled or conflicting (hidden from --help, still works)
-vteam cron enable <agent> [expr]        # enable an agent's cron (or merge-ensurer's); expr defaults to the agent.json cron
+vteam                                   # interactive TUI: agents, logs, crons, overview
+vteam init                              # scaffold vteam/ with the default agents
+vteam run                               # list agents
+vteam run <agent>                       # run an agent once
+vteam run <agent> --focus "..."         # put priority context first in the prompt
+vteam run <agent> --task <ref>          # input: "task" agents: take this task instead of the next one
+vteam run <agent> --interactive         # work with the agent in a Claude Code session in a workmux window
+vteam submit                            # submit an interactive session's output (Claude runs this)
+vteam status [--all]                    # running agents, next picks, what waits on the user (--all: every project)
+vteam ensure-merge                      # follow open PRs: merged, closed, labelled for changes, conflicting
+vteam clean                             # remove unused worktrees, leftover local branches, stale locks, orphaned tasks' claims, old logs
+vteam cron enable <agent> [expr]        # enable a cron (also for merge-ensurer); expr defaults to agent.json's
 vteam cron disable <agent>              # disable it
-vteam cron start                        # start the one scheduler for the enabled crons of every project (foreground, any directory)
-vteam skill install                     # copy vteam's skills into ~/.claude/skills/ (--pi: pi's skills directory; --force: overwrite edited ones)
-vteam skill uninstall                   # remove them again (same flags)
+vteam cron start                        # run the scheduler for every project in the foreground
+vteam projects [prune]                  # list registered projects; forget those whose repository is gone
+vteam skill install [--pi]              # install or update these skills
 ```
 
-## Project structure after `vteam init`
+`run` and `ensure-merge` work but are left out of `--help`. Details: [CLI commands](https://vteam.leodnlv.com/reference/commands/), [TUI](https://vteam.leodnlv.com/reference/commands/tui/).
+
+## Files
 
 ```
 vteam/
-├── vteam.config.json               # Project-level configuration
-├── agent.schema.json               # JSON Schema for agent.json (generated by vteam init)
-├── agents/
-│   ├── improver/
-│   │   ├── agent.json              # Optional: agent config (missing = all defaults)
-│   │   ├── AGENT.md                # Required: system prompt only; marks the agent's existence
-│   │   ├── MEMORY.md               # Optional: rolling-log curation prompt; its existence enables memory
-│   │   └── ON_FINISH.md            # Optional: post-run hook prompt; its existence enables the hook
-│   ├── security-analyst/
-│   ├── coder/
-│   └── test-writer/
+├── vteam.config.json               # project settings
+├── agent.schema.json               # JSON Schema for agent.json, written by vteam init
+└── agents/<name>/
+    ├── AGENT.md                    # required: the system prompt; its presence defines the agent
+    ├── agent.json                  # optional: how vteam runs the agent (missing = all defaults)
+    ├── MEMORY.md                   # optional: turns memory on; how to compact the log
+    └── ON_FINISH.md                # optional: turns the post-run hook on; its system prompt
 ```
 
-`vteam init` writes `agent.json`, `AGENT.md` and `MEMORY.md` for each default agent (no `ON_FINISH.md`).
+Runtime state is in `~/.local/state/vteam/projects/<tasks.project>/` (`logs/`, `runs/`, `locks/`, `memory/`, `sessions/`, `worktrees/`, `schedules.json`). `VTEAM_STATE_DIR` or `$XDG_STATE_HOME` moves it. Two repositories cannot share a `tasks.project`. See [state](https://vteam.leodnlv.com/concepts/state/).
 
-`vteam init` sets `tasks.project` to the current directory name and registers the project. vteam writes nothing into the repository at runtime, so nothing needs gitignoring: logs, run state, locks, memory, sessions, enabled crons, and worktrees live in the project state directory `~/.local/state/vteam/projects/<project>/` (key = `tasks.project` lowercased; root overridable with `VTEAM_STATE_DIR` or `$XDG_STATE_HOME`). `~/.local/state/vteam/projects.json` maps each project to its repository; two repositories cannot share a `tasks.project`, a moved repository takes its state along, and renaming `tasks.project` renames the state directory. `vteam projects` lists them, `vteam projects prune` forgets ones whose repository is gone (deleting their state). State older versions kept in `vteam/.runs`, `.logs`, `.memory`, `.sessions`, `.cron` is no longer moved and can be deleted; worktrees they left in `.vteam-worktrees/` are not cleaned up by `vteam clean`; remove them with `git worktree remove`. Tasks live in aven, not in the repo — the real shared artifacts are the PRs.
-
-## Configuration
-
-### vteam.config.json
+## vteam.config.json
 
 ```json
 {
   "baseBranch": "main",
-  "tasks": {
-    "maxRetries": 3,
-    "project": "my-app",
-    "label": "vteam",
-    "workspace": "optional"
-  },
-  "mergeEnsurer": {
-    "cron": "*/15 * * * *",
-    "label": "vteam:changes-requested"
-  }
+  "tasks": { "maxRetries": 3, "project": "my-app", "label": "vteam" },
+  "mergeEnsurer": { "cron": "*/15 * * * *", "label": "vteam:changes-requested" }
 }
 ```
 
-| Field              | Description                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------- |
-| `baseBranch`       | Branch to create worktrees from and target PRs against                                  |
-| `platform`         | Optional. `"github"` or `"gitlab"` — which CLI (`gh` / `glab`) vteam uses for PRs. When omitted, vteam detects it from the `origin` remote's host (`github.com`, `gitlab.com`, or a host whose name contains `github`/`gitlab`; SSH host aliases are resolved with `ssh -G`). Set it for self-hosted servers with other hostnames. |
-| `tasks.maxRetries` | How many times the coder retries a failing task before skipping it                      |
-| `tasks.project`    | Required, non-empty. aven project for vteam's tasks; aven auto-creates it on the first task |
-| `tasks.label`      | Default `"vteam"`. Opt-in label — vteam only sees/picks up tasks carrying it. Auto-created. vteam also adds `<label>-<agent>` labels: the creating agent's on new tasks (`vteam-improver`), the finishing agent's on `done` or in review (`vteam-coder`). The fixed label `review` marks a task in review |
-| `tasks.workspace`  | Optional. aven workspace, passed as `--workspace` to every `aven` call                  |
-| `mergeEnsurer.cron` | Optional. Default cron pattern for `vteam ensure-merge` once its cron is enabled     |
-| `mergeEnsurer.label` | Default `"vteam:changes-requested"`. PR label a human adds to approve review feedback; the ensurer reopens the task and removes it |
-| `identities` | Optional. Named accounts agents act as instead of the user: `{ "bot": { "github": { "appId": 123456, "privateKey": "~/.config/vteam/bot.pem" } } }` (a GitHub App; `privateKey` is a path, `~` and project-relative allowed), or `{ "bot": { "gitlab": { "tokenFile": "~/.config/vteam/bot.token" } } }` (a GitLab access token; `tokenFile` is a path like `privateKey`). Strict keys; exactly one of `github`/`gitlab` |
+| Field | Description |
+| --- | --- |
+| `baseBranch` | Branch worktrees start from and PRs target |
+| `platform` | Optional: `"github"` or `"gitlab"`. Detected from the `origin` host; set it for self-hosted servers whose name contains neither |
+| `tasks.project` | Required. aven project; created on the first task |
+| `tasks.label` | Default `"vteam"`. vteam only sees tasks with this label |
+| `tasks.maxRetries` | A task with this many failed attempts is skipped |
+| `tasks.workspace` | Optional aven workspace |
+| `mergeEnsurer.cron` | Default cron pattern of `vteam ensure-merge` |
+| `mergeEnsurer.label` | Default `"vteam:changes-requested"`. PR label a human adds to send a PR back to the coder |
+| `notifications` | Default `true`. `false` turns off macOS notifications |
+| `identities` | Optional named bot accounts: `{ "bot": { "github": { "appId": 123456, "privateKey": "~/.config/vteam/bot.pem" } } }` or `{ "bot": { "gitlab": { "tokenFile": "~/.config/vteam/bot.token" } } }` |
 
-### Bot identity (GitHub App or GitLab access token)
+An agent with `"identity": "bot"` pushes, commits, and calls `gh`/`glab` as that GitHub App or GitLab token instead of as the user, so the user can approve its PRs. Setup, permissions, and token rotation: [bot identity](https://vteam.leodnlv.com/configuration/identities/).
 
-An agent with `"identity": "<name>"` runs every `gh` call with the app's installation token (`GH_TOKEN`), pushes (and `ls-remote`s) over HTTPS with the token in an `http.extraheader` passed through `GIT_CONFIG_*` env vars (credential helpers off, origin rewritten with `url.<https>.insteadOf`, so SSH origins work), and authors vteam's commits as `<slug>[bot]` with its noreply email. Fetches and worktree creation use the user's own credentials. The token lives only in those subprocesses' environment: never in args, logs, or the `claude` process. Tokens are minted lazily for the origin repository (installation found with `GET /repos/{owner}/{repo}/installation`) and renewed 5 minutes before they expire. Each run checks the identity after taking its lock and logs `acting as <slug>[bot]`; a broken setup fails before a task is claimed. The user creates the app in the GitHub UI (webhook off; Contents, Pull requests, Issues read/write; Workflows if agents touch `.github/workflows/`), downloads a private key, and installs it on the repository. Use it for agents that open PRs (coder, test-writer) so the user can approve them; point the reviewer's `reviewFilter.authors` at `<slug>[bot]`.
+See [project configuration](https://vteam.leodnlv.com/configuration/project/).
 
-On GitLab the identity is an access token used as is (GitLab "Applications" are OAuth clients that act as whoever authorizes them, so they give no bot): a project or group access token (Settings → Access tokens; creates a bot user named after the token; role Developer; scopes `api` + `write_repository`) or a service account's token. `glab` gets `GITLAB_TOKEN`, pushes use the same HTTPS header trick with user `oauth2`, commits are authored with the token user's name and commit email. Each run checks `GET /user`, the token's scopes (`api` required) and access to the project, and logs `acting as <username>`, with a reminder in the last 14 days before the token expires: tokens are rotated by hand. Point the reviewer's `reviewFilter.authors` at the bot's username (e.g. `project_12_bot_<hash>`). For the reviewer to approve them (`approve: true`), it must not run as the same bot.
+## agent.json
 
-## Agent configuration (agent.json)
-
-Agents are defined by a directory `vteam/agents/<name>/` containing `AGENT.md`. All markdown files are pure prompts: `AGENT.md` is the agent's system prompt. Orchestrator behavior lives in `agent.json` next to it (optional; missing = all defaults). Add custom agents by creating a new directory with an `AGENT.md` — no config changes needed. Names must match `^[a-z0-9][a-z0-9._-]{0,63}$` (no `..`), or the agent fails to load with `invalid agent name`.
-
-### agent.json fields
-
-All fields are optional.
+All fields are optional. This lists every field, not a valid combination; the real file is plain JSON without comments.
 
 ```jsonc
 {
-  "$schema": "../../agent.schema.json",      // editor autocomplete/validation
-  "model": "sonnet",                         // alias ("sonnet", "opus", "haiku") or full model ID; omit for Claude Code's default
-  "cron": "0 */6 * * *",                     // default cron pattern (5 fields, no L or #); does not schedule until enabled
-  "worktree": true,                          // run in an isolated git worktree
-  "readOnly": true,                          // worktree but no commit/push/PR (requires worktree: true)
-  "input": "task",                           // "task" (pick from the aven todo queue), or "review" (review others' PRs)
-  "output": "task",                          // "task" to produce findings as aven tasks
-  "taskFilter": {                            // requires input: "task" — aven metadata key → value | [values] | null (missing); keys AND, list values OR
-    "found-by": ["improver", "security-analyst"]
-  },
-  "reviewFilter": {                          // requires input: "review" — which open PRs to review
-    "authors": ["amy"], "drafts": false, "skipLabels": ["no-bot-review"] // authors empty/omitted = anyone
-  },
-  "approve": true,                           // requires input: "review" — may approve PRs it finds ready to merge
-  "autoPR": true,                            // create a PR after pushing
-  "prCreateLabels": ["vteam"],               // labels applied to created PRs
-  "resolveThreads": true,                    // PR follow-ups: resolve threads the agent replied to (requires input: "task" + worktree)
-  "allowedTools": ["Read", "Grep"],          // Claude Code tools the agent may use; when set, also its whole built-in toolset (--tools)
-  "disallowedTools": [],                     // Claude Code tools the agent may NOT use
-  "memory": { "model": "haiku" },            // curation agent: model, allowedTools, disallowedTools, maxLines (requires MEMORY.md)
-  "onFinish": { "model": "haiku", "allowedTools": ["mcp__slack__send_message"] }, // hook: same keys (requires ON_FINISH.md)
-  "identity": "bot"                          // act as an identity from vteam.config.json's identities (GitHub App or GitLab token) instead of the user's gh/glab login
+  "$schema": "../../agent.schema.json",
+  "model": "sonnet",                 // alias or full model ID; omit for Claude Code's default
+  "cron": "0 */6 * * *",             // default pattern, 5 fields; does not schedule until the cron is enabled
+  "worktree": true,                  // run in a git worktree; push a branch when files changed
+  "readOnly": true,                  // worktree, but never commit or push
+  "input": "task",                   // "task": pick a todo task; "review": review someone's open PR
+  "output": "task",                  // return findings that become aven tasks
+  "taskFilter": { "found-by": ["improver", null] },  // which tasks: metadata key → value, list, or null (missing)
+  "reviewFilter": { "authors": ["amy"], "drafts": false, "skipLabels": ["no-bot-review"] },  // no authors = anyone
+  "approve": true,                   // a review agent may approve PRs
+  "autoPR": true,                    // open a PR after pushing
+  "prCreateLabels": ["vteam"],
+  "resolveThreads": true,            // resolve the review threads it replied to on a PR follow-up
+  "allowedTools": ["Read", "Bash(git *)"],
+  "disallowedTools": [],
+  "memory": { "model": "haiku", "maxLines": 40 },    // also allowedTools, disallowedTools
+  "onFinish": { "model": "haiku", "allowedTools": ["mcp__slack__send_message"] },  // also disallowedTools
+  "identity": "bot"                  // a name from vteam.config.json's identities
 }
 ```
 
-This lists every field, not a valid combination. The comments are illustrative — `agent.json` is plain JSON and must not contain them.
+Rules, checked when the agent loads (the JSON Schema does not know the ones that involve two fields):
 
-### Validation rules (enforced by the orchestrator)
+- Unknown keys are errors at every level. Agent names: lowercase letters, digits, `.`, `_`, `-`, at most 64 characters.
+- `readOnly` requires `worktree` and excludes `autoPR`.
+- `output: "task"` excludes `autoPR` and `readOnly`.
+- `input: "review"` requires `worktree` and `readOnly`; `reviewFilter` and `approve` require `input: "review"`.
+- `taskFilter` requires `input: "task"`; `resolveThreads` requires `input: "task"` and `worktree`.
+- `memory` requires `MEMORY.md`; `onFinish` requires `ON_FINISH.md`.
+- The markdown files hold only prompts. One that starts with `---` (frontmatter) is an error.
+- `input: "pr"` and `prTriggerLabel` were removed; use the `mergeEnsurer.label` PR label instead.
+- `identity` is checked when a run starts.
 
-- Strict keys: unknown keys are rejected anywhere, including inside `memory` / `onFinish`. `$schema` is allowed.
-- Invalid JSON → `Invalid JSON in <name>/agent.json`; schema errors → `Invalid config in <name>/agent.json:` with one line per offending path.
-- A `memory` / `onFinish` section without the matching `MEMORY.md` / `ON_FINISH.md` is a load error. The `.md` file turns the feature on; the section only configures it.
-- YAML frontmatter is rejected: an `AGENT.md`, `MEMORY.md` or `ON_FINISH.md` starting with `---` is a load error telling the user to move its fields into `agent.json`. There is no migration command — old-format agents are converted by hand.
-- The cross-field rules below are checked only by vteam at load time, not by `agent.schema.json`:
+`allowedTools` does two things: it pre-approves the listed tools, and it removes every other built-in tool. MCP servers from the user's Claude Code config stay available, but their tools must be listed to be pre-approved. Read-only agents usually get `["Read", "Glob", "Grep"]`; agents that write also need `Edit`, `Write`, and the project's commands (`Bash(npm *)`).
 
-- `input: "pr"` and `prTriggerLabel` were removed and fail to load: to send a PR back for changes, add the merge ensurer's label (`mergeEnsurer.label`), which returns its task to the `input: "task"` agent
-- `input: "review"` requires `worktree: true` and `readOnly: true`
-- `reviewFilter` requires `input: "review"`
-- `approve` requires `input: "review"`
-- `readOnly: true` requires `worktree: true`
-- `readOnly: true` is incompatible with `autoPR: true`
-- `resolveThreads: true` requires `input: "task"` and `worktree: true`
-- `output: "task"` is incompatible with `autoPR: true`
-- `output: "task"` is incompatible with `readOnly: true`
-- `taskFilter` requires `input: "task"`
-- `identity` must name an entry of `vteam.config.json`'s `identities`; this is checked when the run starts, not at load
+| Kind of agent | Settings |
+| --- | --- |
+| Finds problems | `output: "task"` |
+| Implements tasks | `input: "task"`, `worktree`, `autoPR` |
+| Opens PRs on its own (e.g. tests) | `worktree`, `autoPR` |
+| Reviews PRs | `input: "review"`, `worktree`, `readOnly` |
+| Reports freely | none, or `worktree` + `readOnly` |
 
-### Common agent archetypes
+To add an agent, create `vteam/agents/<name>/AGENT.md`, and `agent.json` if the defaults do not fit. `/create-vteam-agent` does it interactively. See [agent configuration](https://vteam.leodnlv.com/configuration/agent/) and [custom agents](https://vteam.leodnlv.com/agents/custom-agents/).
 
-| Archetype                | worktree | input  | output | autoPR | Description                                                   |
-| ------------------------ | -------- | ------ | ------ | ------ | ------------------------------------------------------------- |
-| Scanner / improver       | —        | —      | `task` | —      | Scans codebase, returns findings as tasks                     |
-| Implementer / coder      | `true`   | `task` | —      | `true` | Picks a task, fixes it, creates a PR                          |
-| Code reviewer            | `true`   | `review` | —    | —      | Reviews teammates' open PRs, vteam posts the review (`readOnly: true`) |
-| Read-only analyzer       | `true`   | —      | —      | —      | Reads code in a worktree, returns text (set `readOnly: true`) |
-| Generic reporter         | —        | —      | —      | —      | Returns freeform text output                                  |
+## Prompt and output
 
-## How agents run
+vteam builds the prompt: `AGENT.md` as the system prompt, then the focus, the agent's memory, the existing task titles, the task with its notes (or the PR to review), and the output format. Do not describe the output format in `AGENT.md`; vteam adds it and Claude Code validates the answer.
 
-Each agent is invoked as a `claude -p` subprocess. The orchestrator assembles a layered prompt:
-
-1. **System prompt** — the AGENT.md content
-2. **Priority focus** — optional `--focus` text, injected first so Claude prioritizes it
-3. **Agent memory** — accumulated memory from previous runs (if MEMORY.md exists)
-4. **Existing tasks** — every non-deleted labelled task in the aven project, all statuses, as `- [status] severity | title` (for deduplication); left out for `input: "review"` agents
-5. **Task content** — if `input: "task"`, the specific task to implement, followed by a `## Task Notes` section with the task's aven notes (oldest first) when it has any
-6. **Pull request** — on a PR follow-up (`input: "task"`, the task has `pr-url`), the PR's unresolved review threads; if `input: "review"`, `## Pull Request Under Review` (title, author, description, open threads, the diff, and on a re-review the head reviewed last time)
-7. **Output format instructions** — JSON schema the agent must return
-
-Claude returns structured JSON matching the unified `AgentOutput` schema:
-
-```json
-{
-  "status": "completed|partial|blocked|failed",
-  "summary": "what you did",
-  "content": { "type": "task|review|generic", "body": "..." },
-  "filesChanged": ["path/to/file.ts"],
-  "commitMessage": { "subject": "vteam: ...", "body": "..." },
-  "blockerReason": "only if blocked/failed",
-  "memoryUpdate": "optional notes about this run (rolling log)",
-  "memoryFacts": ["optional durable facts, one per entry"],
-  "threadReplies": [{ "thread": "T1", "body": "what changed" }]
-}
+```
+{ status, summary, content?, filesChanged?, commitMessage?, blockerReason?, memoryUpdate?, memoryFacts?, threadReplies? }
 ```
 
-Review agents return `content: { "type": "review", "body": { "comments": [{ "path": "a.go", "line": 42, "body": "..." }] } }` and are not offered `filesChanged`/`commitMessage`.
-
-`threadReplies` is only requested on PR follow-ups with open review threads (labelled `T1`, `T2`, … in the prompt). Claude replies only to threads it addressed.
-
-The orchestrator then:
-
-- Creates an aven task from `content` when `type: "task"`
-- Commits + pushes from `commitMessage` when the agent modified files
-- Creates a PR if `autoPR: true`
-- Puts the task in review (`active` + the `review` label, metadata `completed`, `branch`, `pr-url`, claim removed) if a commit was pushed with a PR (new or follow-up); `done` if pushed without a PR (`autoPR: false`)
-- If creating the PR fails, uses the branch's open PR when there is one; otherwise moves the task to `backlog` with `branch` metadata and a note naming the pushed branch and the error, and `vteam status` lists it under Waiting on you until it gets a `pr-url` or leaves `backlog`
-- When an agent without a task opens a PR, creates a task in review recording it (title from the commit subject, severity `low`, `found-by=<agent>`, metadata `completed`, `branch`, `pr-url`, plus a run note) so the merge ensurer tracks every vteam PR. Failure to record it is logged, not fatal
-- Follows up on an existing PR when a worktree agent picks a task that already has `pr-url` metadata: checks out the PR branch, adds the PR's unresolved review threads to the prompt (`## Existing Pull Request`), pushes to that branch and skips `autoPR`. If the PR conflicts with its base, merges `origin/<base>` into the worktree first and lists the conflicted files in a `## Merge Conflicts` prompt section; leftover conflict markers block the commit (counted as no changes), and a clean merge is pushed even without other changes. After the push it posts the agent's `threadReplies` to their threads (`🤖 **vteam <agent>:** …` + `Fixed in <sha>`) and resolves them if `resolveThreads: true`; reply failures are non-fatal. If the PR is merged or closed, moves the task to `backlog` with a note instead of running
-- Returns the task to `todo` and increments `retry-count` metadata if the agent produced no changes
-- For an agent that never pushes (`worktree: false` or `readOnly: true`): sets the task to `done` (metadata `completed`, the agent's done label) when the agent's status is `completed`; otherwise returns it to `todo` and increments `retry-count`
-- Returns the task to `todo` without incrementing on any other ending (crash, error, stop)
-- Appends an aven note to the task (`<agent>: <status>`, `summary`, `Blocker: …`, `PR: …`) whenever the agent returned output; a failed note write is non-fatal
-- For `input: "review"` agents: posts the review as one comment-only review (never requests changes). With `approve: true` the review content has a required `approve` verdict; when true and the status is `completed`, the review approves the head (GitHub: `event: APPROVE`; GitLab: `POST /approve` with `sha` first, skipped if `user_has_approved`, then the note), the body says `, approved`, and the marker gets ` approved`. A re-review that does not approve withdraws the agent's earlier approval (GitHub: dismisses its `APPROVED` reviews carrying its marker; GitLab: `POST /unapprove`). A rejected approval (e.g. approving one's own PR, which both platforms forbid, so the reviewer needs a different identity than the coder) falls back to a comment review. Inline comments go on their diff line (`🤖 **vteam <agent>:** …`; the prompt lists each file's commentable ranges); a comment off the diff moves to the nearest diff line of its file with `**Line N:**`, and only one on a file outside the PR goes into the review body; there is no summary, the body is one line (`reviewed <sha>: N comments`); interactive submits are rejected until every comment is on a commentable line; the body ends with a hidden marker `<!-- vteam-review agent=<agent> sha=<head> -->`, which is how later runs skip PRs already reviewed at their head (GitHub/GitLab is the only record). GitHub: one `POST /pulls/<n>/reviews`, retried with all comments in the body if rejected. GitLab: a note plus one diff discussion per comment; rejected ones are posted as a separate comment. Blocked/failed runs post nothing, so the PR is picked again. PR picking: open PRs filtered by `reviewFilter` (authors, drafts, skipLabels; forks skipped), oldest first
-- Passes `content` through to the ON_FINISH hook
+`status` is `completed`, `partial`, `blocked`, or `failed`. `content` is a finding, a review, or free text, depending on `output` and `input`. Claude does not commit, push, or post anything; vteam does that from this output.
 
 ## Task lifecycle
 
 ```
-improver finds issue → aven task in inbox
-human triages → todo
-coder picks task → active → implements fix → branch + PR → in review (active + `review` label)
-agent without a PR (no worktree or readOnly) completes → done
-no changes / crash / error / stop → active → back to todo
-review comments to apply → human adds the vteam:changes-requested PR label → vteam ensure-merge moves the task to todo → coder pushes to the same PR → in review
-PR conflicts with base → vteam ensure-merge moves the task to todo → coder merges base, resolves conflicts → in review
-PR merged → vteam ensure-merge sets done + merged=true; PR closed → task canceled
+finding → inbox → (human triages) → todo → active → PR → in review → merged → done
 ```
 
-Tasks live in aven, scoped to `tasks.project` + `tasks.label`. Refs look like `APP-7KQ9` (recorded as `taskRef` in the state directory's `runs/*.json`).
+- **Triage**: only a human moves a task from `inbox` to `todo` (`aven edit <ref> --status todo`). Canceling a task means "rejected": agents still see its title and do not report it again.
+- **Own tasks**: add the `vteam` label to any aven task in the project to queue it.
+- **Picking**: ready `todo` tasks that match the agent's `taskFilter` and are below `maxRetries`, highest severity first, then oldest. Tasks that are blocked or deferred in aven are not ready. A task no agent's filter matches is never picked.
+- **In review**: status `active`, with `pr-url` metadata and the `review` label. aven has no such status of its own.
+- **Back to `todo`**: no changes (counts as a retry), or an error, crash, or stop (does not count).
+- **Agents that never push** set their task to `done` when they complete it.
 
-- **Creating** (`output: "task"`): `aven add` with `--project`, `--status inbox`, `--label`, priority from severity (critical→urgent, high→high, medium→medium, low→low), metadata `found-by=<agent>`, and a markdown description (Description / Suggested Fix / Affected Files). Aven priority `none` reads back as `low`. aven promotes inbox tasks with priority medium or higher to `todo` on add, so vteam follows up with `aven edit <ref> --status inbox`. Tasks are only picked once a human moves them to `todo`.
-- **Routing**: each `input: "task"` agent's `taskFilter` (in `agent.json`) selects tasks by aven metadata — keys AND, list values OR, `null` = key missing/empty. No `taskFilter` = matches everything. There is no fallback: a task no agent's filter matches is never picked (`vteam status` warns and shows each agent's next pick). Overlaps are allowed; picking runs under a global claim lock, so exactly one agent gets each task. vteam only writes `found-by`; other keys (e.g. `actor`) are set by humans via `aven edit <ref> --metadata actor=<agent>`.
-- **Picking** (`input: "task"`): `aven list --project P --label L --status todo --ready` (one `aven show` per ready task), then routed in-process as above, so aven dependency blocking and `available_at` deferral are respected. Tasks with `retry-count` >= `maxRetries` are skipped. Sorted by severity (`critical` > `high` > `medium` > `low`), then oldest first. The picked task is set to `active` immediately with metadata `claimed-by` (runId), `claimed-pid`, `claimed-host`. The whole list → pick → `active` step holds `locks/task-claim` in the project state directory (shared by all agents, released before Claude runs), so concurrent agents with overlapping filters never get the same task. Claim metadata is removed whenever the run settles the task (a task in review is `active` without a claim). Claiming removes a leftover `review` label. Local to one machine only.
-- **Branch names**: `vteam/<slugified-title>-<runId>` — aven refs are local and are kept out of remote systems.
-- **Human triage**: users can manage tasks in aven (`aven tui` or CLI) — move findings to backlog/canceled, reprioritize, add dependencies, or add the `vteam` label to their own tasks to queue them for the coder. Canceled tasks still appear in the dedup list, so canceling marks a finding as rejected/false positive.
-- **In review**: `active` + `pr-url` + no `claimed-by` (`tasks.InReview`). The fixed `review` label is only a hint for humans in aven: vteam adds it on the way in, removes it on the way out, and the merge ensurer restores it on waiting tasks; it never decides what is in review. aven's statuses are fixed, so this is vteam's own stage between `active` and `done`; `vteam status` lists these tasks under Awaiting merge, and neither `status` nor `clean` treats them as orphaned.
-- **Merge ensurer** (`vteam ensure-merge`, no Claude): for each task in review, looks the PR up; every transition removes the `review` label, and a waiting task that lost it gets it back. Merged → `done` + metadata `merged=true`. Closed → `canceled` + note. Open with `mergeEnsurer.label` → removes the PR label first (if that fails the task stays in review), then `todo`, clears `retry-count`, adds a note. Open and conflicting → `todo` + note. Otherwise nothing; comments alone never reopen a task. Unknown mergeability is skipped. Holds `locks/merge-ensurer`, logs to `logs/merge-ensurer/` (both in the project state directory).
-- **PR follow-ups**: add the `mergeEnsurer.label` to the PR, or reopen by hand with `aven edit <ref> --status todo` plus `aven note <ref> "<which comments to apply>"`. The task's `pr-url` makes the run check out the PR branch and see its unresolved review threads. A merged or closed PR parks the task in `backlog`; remove `pr-url` (`aven edit <ref> --remove-metadata pr-url`) to start over on a new branch.
-- **Stopping**: TUI `x`, or a signal to the `vteam run` process. SIGTERM/SIGINT stops it and removes the worktree; SIGUSR1 keeps the worktree (`vteam clean` removes it later), unless it was still being created. Claude is killed, the task returns to `todo` with a `<agent>: stopped` note, retries unchanged, and the on-finish hook and memory curation are skipped. Once Claude has answered, the commit/push/PR/task-update steps finish even if a stop arrives. A stopped run exits 143; the scheduler logs it as stopped. The merge ensurer stops between PRs.
-- **Hard kill**: if the vteam process is killed, the task may remain `active`. The next `vteam ensure-merge` (or `vteam clean`) returns it to `todo` when `claimed-host` is this machine and `claimed-pid` is dead. `ensure-merge` counts it as a retry (`retry-count` + 1) and adds a `<agent>: killed` note; `vteam clean` leaves the retries unchanged. `ensure-merge` also removes the run's worktree and local branch, but only without uncommitted changes or commits missing on the remote; otherwise it logs why it stays. Reset a task claimed on another machine with `aven edit <ref> --status todo`.
+The merge ensurer (`vteam ensure-merge`, usually on a cron) moves tasks in review on:
 
-## Optional agent files
+- PR merged → `done`; PR closed → `canceled`.
+- PR has the `vteam:changes-requested` label, or conflicts with its base → `todo`. The next coder run works on the same PR: it sees the open review threads, resolves conflicts, pushes, and replies.
+- Comments alone never reopen a task.
+- It also recovers runs that were killed, and abandoned interactive sessions.
 
-### MEMORY.md — persistent memory across runs
+To send a PR back by hand: `aven note <ref> "<what to change>"`, then `aven edit <ref> --status todo`.
 
-Place alongside AGENT.md; its content is the curation agent's system prompt and its existence enables memory. The curation agent's `model` / `allowedTools` / `disallowedTools` and the log budget `maxLines` (default 40) go in the `memory` section of `agent.json`. The orchestrator:
+See [task lifecycle](https://vteam.leodnlv.com/concepts/task-lifecycle/), [routing](https://vteam.leodnlv.com/guides/routing/), [PR follow-ups](https://vteam.leodnlv.com/guides/review-follow-ups/), and [ensure-merge](https://vteam.leodnlv.com/reference/commands/ensure-merge/).
 
-1. Injects the durable facts (`memory/<agent-name>/facts.md` in the project state directory) and the rolling log (`store.md`) into the agent's prompt before each run, as `### Durable Facts` and `### Recent Runs`
-2. Appends the agent's `memoryFacts` to `facts.md` (one `- ` line each, exact duplicates skipped). No LLM rewrites that file; humans prune it, and `vteam status` warns past 50 lines
-3. Appends the agent's `memoryUpdate` to `store.md` under a heading it builds itself (date, status, task, reviewed PR and author, PR URL, tasks created, focus), so the agent should leave those out
-4. When the log has more non-blank lines than `maxLines`, spawns a curation agent that compacts it per the MEMORY.md rules (it never sees the facts) and returns `{ log }` through `--json-schema`. The old log is kept in `store.md.prev`; an empty compaction or one with under a quarter of the earlier log's non-blank lines is rejected and the appended log stays
+## Review agents
 
-MEMORY.md only governs the log:
+An `input: "review"` agent takes the oldest open PR that `reviewFilter` accepts and that it has not reviewed at its current head. Drafts are skipped by default, forks always. vteam posts the findings as inline comments, without a summary, and never requests changes.
 
-```markdown
-Keep a running list of areas scanned.
-When compacting, drop the oldest entries first.
-```
+With `approve: true` it may approve, and it withdraws the approval when a later review does not approve. Nobody can approve their own PR, so the reviewer needs another identity than the agent that opened it. See [reviewer](https://vteam.leodnlv.com/agents/reviewer/).
 
-What counts as a fact belongs in AGENT.md, e.g. a `## Memory` section: "Put rejected findings and false positives (with why) in `memoryFacts`; put the areas you scanned in `memoryUpdate`." 
+## Memory and hooks
 
-```json
-{ "memory": { "model": "haiku", "maxLines": 40 } }
-```
+- **Memory** (`MEMORY.md` present): `memoryFacts` are added to `facts.md` and never rewritten; prune them by hand. `memoryUpdate` goes to a rolling log, which a small Claude call compacts by the rules in `MEMORY.md` once it passes `maxLines` lines. Say in `AGENT.md` what counts as a fact. See [memory](https://vteam.leodnlv.com/configuration/memory/).
+- **On-finish hook** (`ON_FINISH.md` present): a second Claude call after each run, successful or failed, with the outcome as its prompt. Use it for Slack messages and the like. Its failure does not fail the run. See [on-finish hooks](https://vteam.leodnlv.com/configuration/on-finish-hooks/).
 
-### ON_FINISH.md — post-run hooks
+## Crons
 
-Place alongside AGENT.md; its content is the hook's system prompt and its existence enables the hook. The hook's `model` / `allowedTools` / `disallowedTools` go in the `onFinish` section of `agent.json`. After the agent finishes (success or failure), the orchestrator spawns a second `claude -p` call with the run outcome. Use for notifications, logging, or follow-up actions.
-
-```markdown
-Post the run result to the #eng-prs Slack channel.
-```
-
-```json
-{ "onFinish": { "model": "haiku", "allowedTools": ["Bash(curl *)", "mcp__slack__send_message"] } }
-```
-
-The hook receives: agent name, status, timestamps, task details, branch, PR URL, content output, and error (if any). It runs in the main project directory. Hook failure does not affect the agent run's exit status.
-
-## Worktrees
-
-Agents with `worktree: true` get an isolated git worktree, branched from a freshly fetched `origin/<baseBranch>`. Claude edits files there but does NOT commit — it returns a commit message in its JSON output. The orchestrator runs `git add -A` + `git commit`, pushes the branch, and optionally creates a PR. Worktrees are cleaned up after each run. Pushes use `--force-with-lease` against the remote sha at worktree creation (new branch: must not exist; PR branch: the checked-out sha), so a human's concurrent pushes are never overwritten. Network errors are retried twice.
+The `cron` in `agent.json` is only a default. A cron runs once it is enabled, in the TUI (`c` on an agent) or with `vteam cron enable <agent>`, and only while the scheduler runs. The TUI starts the scheduler in the background; `vteam cron start` runs it in the foreground. One scheduler serves all projects, and it exits when no cron is enabled. See [scheduling](https://vteam.leodnlv.com/guides/scheduling/).
 
 ## Interactive runs
 
-`vteam run <agent> --interactive` (or the TUI run dialog's interactive toggle) is per run only; there is no config for it, and cron runs are always headless. It needs `workmux` and tmux. vteam claims the task with `claimed-session=<runId>` (no pid, so `vteam clean` leaves it alone), creates the branch itself (`vteam/<slug>-<runId>`, or `vteam-session/<runId>` pushing to the PR branch for follow-ups), runs `workmux add <branch> --headless --json`, does any base-branch merge, then `workmux open <handle> --prompt-file … --config <workmux.yaml with the claude command>`, which inside tmux opens the window in the user's session and switches to it (outside tmux it adds `--parent-session vteam-<tasks.project>`). State lives in `sessions/<runId>/` in the project state directory (`session.json`, `system-prompt.md`, `prompt.md`, `workmux.yaml`). The prompt ends with an "Interactive Session" section instead of "Output Format": Claude pipes its `AgentOutput` to `vteam submit --project <dir> --session <runId>` when the user says done (`/vteam-submit` skill). Task agents may return `"content": {"type": "tasks", "body": [...]}` (one aven task each); headless runs never accept `"tasks"`. Submit validates, applies the output like a headless run (commits uncommitted changes with `commitMessage`, and publishes when HEAD moved past the hand-off commit even without one), and on failure keeps the session open with the task claimed. `session.json` records what a submit pushes (`pushingSha` before, `remoteSha` after), so a resubmit with more commits is leased on the session's own last push and still rejected when someone else pushed in between. Each task created from a finding is saved in `session.json` (`createdTasks`) right away, and a resubmit skips findings whose title matches one. Review threads already replied to are saved too (`repliedThreads`), and a resubmit does not reply to them again. A detached `vteam session finalize` then runs the on-finish hook and memory curation and runs `workmux remove --force` (worktree, branch, window) when the window is in the user's own tmux session; a window in the dedicated `vteam-<tasks.project>` session is left open and only the worktree and branch are removed with git. If that finalize dies, the session stays `submitting` and the next `vteam ensure-merge` starts it again, skipping the steps that finished (an on-finish hook cut off halfway runs again). A session whose window was closed without a submit is abandoned by `vteam ensure-merge`: task back to `todo` (retries unchanged) with a note, worktree kept for the user. A session whose submit is still running is skipped until the next sweep. `c` on the TUI's Overview tab cleans up abandoned sessions after a confirmation: `workmux remove --force` (git fallback), prompt files deleted, session marked `removed`; sessions with uncommitted changes or commits past the hand-off are kept unless the user picks "discarding unsaved work".
-
-## Locking
-
-Advisory file locking via atomic `mkdir`. Each lock contains PID + timestamp, plus the run ID for an agent run. A lock is stale only when its holding process is dead (or it has no info file and is older than 30 minutes); a live run keeps its lock however long it takes. Same-agent runs are serialized; different agents can run concurrently. Task picking is serialized across all agents by the `task-claim` lock. `vteam clean` breaks only stale locks.
-
-## Scheduling
-
-Crons are opt-in per agent. The `cron` in `agent.json` (and `mergeEnsurer.cron` for the job `merge-ensurer`) is only a default pattern. A cron runs once it is enabled, either in the TUI (Agents tab: `space` → "Run on cron…", or `c`) or with `vteam cron enable <agent> [expr]`. Enabled crons are local state in `schedules.json` in the project state directory. One scheduler per user runs the crons of every registered project: `vteam cron start` (foreground, Ctrl+C to stop, works from any directory) runs each job in its project's repository and names it `<project>/<agent>`. It rereads the enabled crons every 2s, so enable/disable/change take effect live, and it exits by itself once no cron is enabled and nothing it started is running. The TUI starts the scheduler in the background (output in `~/.local/state/vteam/scheduler/scheduler.log`) when you enable a cron and none is running. Enabled crons with no scheduler show as paused; `S` in the TUI or `vteam cron start` resumes them. Cron expressions have 5 fields with ranges, steps, lists, and month/weekday names; `L` and `#` are rejected, and when both day-of-month and day-of-week are set either one matching fires. If an agent is still running when its next tick fires, the tick is skipped. The scheduler writes its pid to `~/.local/state/vteam/scheduler/cron.pid`, refuses to start twice, and `vteam status` reads that file to report whether it is running.
-
-Every `vteam run <agent>`, whether started by hand or by the scheduler, writes its full output to `~/.local/state/vteam/projects/<project>/logs/<agent>/<ISO-timestamp>.log` (printed in the run's banner) and still prints to the terminal. Check there first when troubleshooting a run. The output is split into sections (Setup, Agent, Result, hooks, Cleanup) with an elapsed-time gutter. Glyphs: `•` step, `❯` Claude text, `⚙` tool call, `✗` failed tool or error, `!` warning. The file has no colors and keeps full tool inputs.
-
-Old logs and run states are deleted automatically at the end of each run (that agent's own), after each `vteam ensure-merge` (its own logs), and by `vteam clean` (every agent's): anything older than 30 days, and all but the newest 500 logs per agent. The newest 20 per agent always stay, and so do the files of a live run and the log of an interactive session that is not submitted or removed. The limits are not configurable.
-
-## The `--focus` option
-
-All `vteam run` invocations accept `--focus <text>` to inject priority context. The text appears as the first section of the user prompt.
-
-```bash
-vteam run improver --focus "only look at the auth module"
-vteam run coder --focus "the issue about XYZ"
-```
+`--interactive` opens the agent's prompt in a Claude Code session in its own worktree. `/vteam-submit` in that session hands the result to vteam, which commits, pushes, and settles the task as usual. Closing the window without submitting abandons the session: the next `vteam ensure-merge` returns its task to `todo`, and `c` on the TUI's Overview removes its worktree. See [interactive mode](https://vteam.leodnlv.com/guides/interactive-mode/).
 
 ## Default agents
 
-| Agent                | Purpose                           | Key traits                                      |
-| -------------------- | --------------------------------- | ----------------------------------------------- |
-| **improver**         | Scans codebase for issues         | Read-only, `output: task`, no worktree, `cron: "0 * * * *"` |
-| **security-analyst** | Scans for one security finding per run (dependencies, injection, data leaks, missing mechanisms) | Any language; read-only plus dependency audits (`npm/pnpm/yarn audit`, `govulncheck`, `pip-audit`, `cargo audit`, `bundle-audit`, `osv-scanner`; fix modes disallowed), `output: task`, no worktree, `cron: "15 */4 * * *"` |
-| **coder**            | Picks a task and implements a fix | `input: task`, `worktree: true`, `autoPR: true`, `taskFilter: { "found-by": ["improver", "security-analyst", "test-writer", null] }`, `cron: "*/5 * * * *"` |
-| **test-writer**      | Adds tests for untested code; each PR is recorded as a task in review | `worktree: true`, `autoPR: true`, `cron: "30 */2 * * *"` |
-| **reviewer**         | Reviews teammates' open PRs and posts a comment-only review, once per head commit | `input: review`, `worktree: true`, `readOnly: true`, `model: opus`, phased review (ticket, full files, CI config read without running scripts, 🔴/🟡/🔵 findings, verdict + checks table), read/git/`Agent` tools and no script runners (they would execute PR code), `reviewFilter.authors` to fill in, `skipLabels: ["no-bot-review"]`, `cron: "*/30 * * * *"` |
+| Agent | Purpose |
+| --- | --- |
+| `improver` | Finds one code problem per run, as a task |
+| `security-analyst` | Finds one security problem per run, as a task |
+| `coder` | Implements one task per run and opens a PR |
+| `test-writer` | Adds tests for untested code and opens a PR |
+| `reviewer` | Reviews one PR per run; set `reviewFilter.authors` first |
 
-## Creating a custom agent
-
-1. Create `vteam/agents/<name>/AGENT.md` with the system prompt (no frontmatter)
-2. Add `vteam/agents/<name>/agent.json` with `"$schema": "../../agent.schema.json"` and any config fields (omit for all defaults)
-3. Optionally add `MEMORY.md` and/or `ON_FINISH.md` alongside it, configured via the `memory` / `onFinish` sections of `agent.json`
-4. Run with `vteam run <name>`
-
-No config changes needed — the orchestrator discovers agents by scanning the `vteam/agents/` directory.
-
-## Tool permission patterns
-
-`allowedTools` does two things: it pre-approves the listed tools (`--allowedTools`) and, when set, removes every other built-in tool (`--tools`, built from the names: `Bash(npm *)` → `Bash`). MCP tools (`mcp__*`) are not built-in, so they only need listing to be pre-approved; MCP servers from the user's Claude Code config stay available. A hook with `["mcp__slack__send_message"]` gets no built-in tools at all.
-
-Agent runs also get `--json-schema` with the `AgentOutput` schema for that agent, so the final answer is validated by Claude Code and read from `structured_output`. Memory curation gets one too (`{ log }`).
-
-Common `allowedTools` presets:
-
-- **Read-only**: `["Read", "Glob", "Grep"]`
-- **Read-write**: `["Read", "Edit", "Write", "Glob", "Grep", "Bash(npm *)", "Bash(npx *)", "Bash(cat *)", "Bash(ls *)"]`
-- **Read-write + git platform**: above plus `"Bash(gh *)"` and/or `"Bash(glab *)"`
-
-## Key design principles
-
-1. **Orchestrator owns state, Claude owns intelligence** — strict separation. Claude never creates tasks, commits, or pushes. The orchestrator never reasons about code.
-2. **Stateless agents** — every `claude -p` call starts fresh. All context is injected via the prompt (task content, memory, existing task titles).
-3. **Atomic state transitions** — if Claude crashes, no state is corrupted. The orchestrator applies changes only after Claude finishes.
-4. **Local-only workflow state** — tasks live in local aven; locks, logs, run state, and memory live in the per-user state directory, outside the repository. The shared artifacts are PRs and branches.
-5. **Title-based deduplication** — the orchestrator injects all existing task titles into every agent's prompt so Claude avoids reporting duplicates.
-6. **Minimal dependencies** — Slug generation and utilities are internal modules with no external dependencies.
+See [default agents](https://vteam.leodnlv.com/agents/).
 
 ## Troubleshooting
 
-- **Stuck lock**: If the holding process is dead, the next run or `vteam clean` breaks it. If it is alive, the run is still going — kill it first.
-- **Orphaned worktree**: `vteam status` lists worktrees no running agent uses. Run `vteam clean` to remove them, with whatever is in them; it keeps worktrees a running agent or an unsubmitted interactive session is using. Leftover PR checkouts (follow-ups and reviews) are included.
-- **Leftover local branches**: A run deletes its local branch with its worktree unless it has commits the run did not push. `vteam clean` deletes the rest (only vteam's own name format, unused, all commits on the remote) and lists the ones with missing commits, e.g. of squash-merged PRs, with the `git branch -D` command.
-- **Agent produced no changes**: Check the task's `retry-count` metadata (`aven show <ref>`). After `maxRetries` failures, the task is skipped.
-- **PR creation failed**: Verify `gh` or `glab` is installed and authenticated. The branch is still pushed and the task is in `backlog` with a note naming it; `vteam status` lists it under Waiting on you. Create the PR manually, then run `aven edit <ref> --status active --metadata pr-url=<url>` so the merge ensurer tracks it. Moving the task to `todo` without a `pr-url` starts over on a new branch.
-- **No eligible tasks**: Run the improver first, then move its findings from `inbox` to `todo` (`aven edit <ref> --status todo`), or add the `vteam` label to existing aven tasks in the project. Tasks blocked by dependencies or deferred are not ready.
-- **Task stuck in `active`**: The vteam process was killed mid-run. The next `vteam ensure-merge` on the machine that claimed it returns it to `todo`; so does `vteam clean`. Or reset with `aven edit <ref> --status todo`.
-- **Agent keeps failing**: `vteam status` lists agents whose last 3 runs all failed under Waiting on you, with the last error (including Claude's own message, e.g. `Not logged in · Please run /login`). The next run that succeeds or finds no work clears it; stopped runs, and runs that gave up waiting for another run of the same agent, do not count either way.
-- **`... starts with YAML frontmatter, which is no longer supported`**: Old-format agent. Move the frontmatter fields into `agent.json` (memory/hook fields into `memory` / `onFinish`) and leave only the prompt in the `.md` file.
-- **`aven CLI not found on PATH`**: Install aven and make sure `aven` is on PATH.
+Start with `vteam status`: its **Waiting on you** section lists what needs attention. Then read the run's log in `logs/<agent>/` in the state directory, or in the TUI. In a log, `✗` marks errors and `!` warnings.
+
+- **Nothing to pick**: findings are still in `inbox`, no `taskFilter` matches the task (`vteam status` says so), it is blocked or deferred in aven, or it reached `maxRetries`. After fixing the cause, reset the retries with `aven edit <ref> --remove-metadata retry-count`.
+- **No changes**: the task's notes (`aven show <ref>`) say what the agent did and why it stopped.
+- **Agent keeps failing**: `vteam status` shows the last error after 3 failed runs in a row, e.g. `Not logged in · Please run /login`.
+- **PR could not be created**: the branch is pushed and the task is in `backlog`. Check that `gh` or `glab` is logged in, open the PR by hand, then `aven edit <ref> --status active --metadata pr-url=<url>`. Moving it to `todo` starts over on a new branch.
+- **PR merged or closed, but the task should continue**: `aven edit <ref> --remove-metadata pr-url`, then move it to `todo` to start on a new branch.
+- **Push rejected**: someone else pushed to the branch during the run. vteam never overwrites their commits; the task goes back to `todo`.
+- **Task stuck in `active`**: its run was killed. `vteam ensure-merge` or `vteam clean` on the same machine releases it; for a task claimed on another machine, `aven edit <ref> --status todo`.
+- **Cron does not run**: it is not enabled, or no scheduler is running (shown as paused). Press `S` in the TUI or run `vteam cron start`.
+- **Run waits for a lock**: another run of the same agent is working. If its process is dead, the next run breaks the lock by itself.
+- **Leftover worktrees**: `vteam clean` removes those nothing uses, **with any uncommitted work in them**.
+- **Leftover local branches**: `vteam clean` deletes the unused ones vteam created whose commits are all on the remote. It lists the others, e.g. of squash-merged PRs, with the `git branch -D` command. See [clean](https://vteam.leodnlv.com/reference/commands/clean/#local-branches).
+- **Stop a run**: `x` in the TUI, or SIGTERM to the `vteam run` process (SIGUSR1 keeps the worktree). The task returns to `todo`. See [stopping a run](https://vteam.leodnlv.com/guides/stopping-a-run/).
+- **`starts with YAML frontmatter`**: an agent in the old format. Move the fields into `agent.json` and leave only the prompt in the markdown file.
+- **`invalid config in <name>/agent.json`**: each line below it names the field and the problem.
+
+Known limits (no budget caps, locks on one machine only, and more): [limitations](https://vteam.leodnlv.com/reference/limitations/).
