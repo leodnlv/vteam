@@ -218,6 +218,32 @@ func TestToolCallSplitsTerminalAndFileLines(t *testing.T) {
 	}
 }
 
+func TestTextFromClaudeShowsEscapeCharacters(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	saved := TerminalWidth
+	t.Cleanup(func() { TerminalWidth = saved })
+	const text, shown = "a \x1b[2J\x1b[31mred", "a ^[[2J^[[31mred"
+	for _, width := range []int{0, 80} {
+		TerminalWidth = func() int { return width }
+		for name, print := range map[string]func(*Logger){
+			"ClaudeText": func(l *Logger) { l.ClaudeText(text) },
+			"ToolCall":   func(l *Logger) { l.ToolCall("Bash", text) },
+			"ToolError":  func(l *Logger) { l.ToolError(text) },
+			"Field":      func(l *Logger) { l.Field("summary", text) },
+		} {
+			l, out, _, _ := newTestLogger(t)
+			var file bytes.Buffer
+			l.SetFile(&file)
+			print(l)
+			for where, got := range map[string]string{"terminal": out.String(), "file": file.String()} {
+				if strings.Contains(got, "\x1b") || !strings.Contains(got, shown) {
+					t.Errorf("%s at width %d, %s = %q", name, width, where, got)
+				}
+			}
+		}
+	}
+}
+
 func TestToolErrorShowsTheFirstLine(t *testing.T) {
 	l, out, _, _ := newTestLogger(t)
 	l.ToolError("\n  Exit code 1\nmore")

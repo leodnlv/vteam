@@ -159,15 +159,16 @@ func (l *Logger) Fail(text string) { l.Eprintln(l.render(ansi.Fail("✗"), text,
 
 func (l *Logger) Field(label, value string) {
 	head := l.gutterIndent() + ansi.Muted(PadEnd(label, labelWidth))
-	l.Println(head + l.continueLines(value, visibleLen(head), nil))
+	l.Println(head + l.continueLines(ansi.ShowEscapes(value), visibleLen(head), nil))
 }
 
 func (l *Logger) ClaudeText(text string) {
-	l.Println(l.render(ansi.Claude("❯"), strings.TrimSpace(text), nil))
+	l.Println(l.render(ansi.Claude("❯"), strings.TrimSpace(ansi.ShowEscapes(text)), nil))
 }
 
 // ToolCall prints a tool line. In a terminal the detail is cut to one line; the run log gets it in full.
 func (l *Logger) ToolCall(name, detail string) {
+	detail = ansi.ShowEscapes(detail)
 	head := l.prefix(ansi.Tool("⚙")) + ansi.Bold(ansi.Tool(PadEnd(name, 6))) + " "
 	if detail == "" {
 		l.Println(strings.TrimRight(head, " "))
@@ -188,7 +189,7 @@ func (l *Logger) ToolCall(name, detail string) {
 }
 
 func (l *Logger) ToolError(message string) {
-	first, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
+	first, _, _ := strings.Cut(strings.TrimSpace(ansi.ShowEscapes(message)), "\n")
 	l.Println(l.gutterIndent() + ansi.Fail("✗ "+Truncate(first, 200)))
 }
 

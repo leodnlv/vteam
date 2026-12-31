@@ -53,6 +53,22 @@ stdout '^add greeting$'
 exec vteam run reviewer
 stdout 'no pull requests to review \(2 open, 1 match the filter, all reviewed at their head\)'
 
+# gh refuses to print a diff with escape characters until it is told to. They reach neither the prompt nor the output raw.
+cp ../files/pr-list-colors.json $FAKE_DIR/gh-pr-list.json
+exec printf '%b' 'diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1 +1,3 @@\n \033[31mpackage app\033[0m\n+// \033[2J\n+func Greet() string { return "hi" }\n'
+cp stdout $FAKE_DIR/gh-pr-diff
+cp ../files/review-colors.json $FAKE_DIR/claude/2.json
+exec vteam run reviewer
+stdout '✓ posted review on PR #7 \(1 inline comments\)'
+stdout 'summary   Saw \^\[\[2J\.'
+! stdout '\x1b'
+! stderr '\x1b'
+grep '^pr diff 7 --color never$' $FAKE_DIR/gh.log
+grep '^pr diff 7 --color never --allow-escape-sequences$' $FAKE_DIR/gh.log
+grep '^ \^\[\[31mpackage app\^\[\[0m$' $FAKE_DIR/claude/prompts.log
+! grep '\x1b' $FAKE_DIR/claude/prompts.log
+grep '"path":"app.go","line":3,"side":"RIGHT"' $FAKE_DIR/gh-review-post.json
+
 -- files/app.go --
 package app
 -- files/app-greeting.go --
@@ -78,6 +94,8 @@ You review pull requests.
    "headRefName":"other","headRefOid":"2222222222222222222222222222222222222222","baseRefName":"main","isDraft":false,
    "labels":[],"isCrossRepository":false,"createdAt":"2026-10-01T00:00:00Z"}
 ]
+-- files/pr-list-colors.json --
+[{"number": 7, "title": "Add greeting", "url": "https://github.com/org/repo/pull/7", "author": {"login": "amy"}, "body": "Says hi.", "headRefName": "greeting", "headRefOid": "3333333333333333333333333333333333333333", "baseRefName": "main", "isDraft": false, "labels": [], "isCrossRepository": false, "createdAt": "2026-11-01T00:00:00Z"}]
 -- files/pr.diff --
 diff --git a/app.go b/app.go
 --- a/app.go
@@ -88,3 +106,5 @@ diff --git a/app.go b/app.go
 +func Greet() string { return "hi" }
 -- files/review.json --
 {"status":"completed","summary":"Reviewed the greeting.","content":{"type":"review","body":{"comments":[{"path":"app.go","line":3,"body":"Add a doc comment."},{"path":"app.go","line":40,"body":"Not in the diff."}]}}}
+-- files/review-colors.json --
+{"status":"completed","summary":"Saw \u001b[2J.","content":{"type":"review","body":{"comments":[{"path":"app.go","line":3,"body":"Add a doc comment."}]}}}
