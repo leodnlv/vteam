@@ -166,17 +166,6 @@ func TestAcquire(t *testing.T) {
 	})
 }
 
-func TestBreak(t *testing.T) {
-	resource := filepath.Join(t.TempDir(), "my-agent")
-	_ = os.Mkdir(Dir(resource), 0o755)
-	if !Break(resource) || exists(Dir(resource)) {
-		t.Error("existing lock not removed")
-	}
-	if Break(resource) {
-		t.Error("reported removing a missing lock")
-	}
-}
-
 func TestReadLive(t *testing.T) {
 	resource := filepath.Join(t.TempDir(), "x")
 	writeLock(t, resource, Info{PID: deadPID, Agent: "dead"})

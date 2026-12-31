@@ -41,10 +41,7 @@ func AgentLabel(cfg config.Tasks, agent string) string {
 	return ToAvenLabel(cfg.Label + "-" + agent)
 }
 
-func LabelsOnCreate(cfg config.Tasks, agent string) []string {
-	return []string{AgentLabel(cfg, agent)}
-}
-
-func LabelsOnDone(cfg config.Tasks, agent string) []string {
+// AgentLabels are the labels a task gets for the agent that created or finished it.
+func AgentLabels(cfg config.Tasks, agent string) []string {
 	return []string{AgentLabel(cfg, agent)}
 }

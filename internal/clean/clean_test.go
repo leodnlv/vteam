@@ -65,17 +65,16 @@ func TestRun(t *testing.T) {
 		Tasks: func() (tasks.Manager, error) { return fake, nil },
 	})
 
-	central, legacy := filepath.Join(state, "worktrees"), filepath.Join(cwd, ".wt")
-	wantCalls := []cleanupCall{{central, []string{"/wt/busy"}}, {legacy, []string{"/wt/busy"}}}
+	worktrees := filepath.Join(state, "worktrees")
+	wantCalls := []cleanupCall{{worktrees, []string{"/wt/busy"}}}
 	if diff := cmp.Diff(wantCalls, calls, cmp.AllowUnexported(cleanupCall{})); diff != "" {
 		t.Error(diff)
 	}
 	want := `=== vteam clean ===
 
 Kept 1 worktree(s) in use by a running agent.
-Removed 2 worktree(s):
-  ` + filepath.Join(central, "idle") + `
-  ` + filepath.Join(legacy, "idle") + `
+Removed 1 worktree(s):
+  ` + filepath.Join(worktrees, "idle") + `
 Broke stale lock: improver.lock
 Returned 1 orphaned task(s) to todo:
   A Dead claim

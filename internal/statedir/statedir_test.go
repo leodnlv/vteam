@@ -87,11 +87,11 @@ func TestOpenRegistersTheProject(t *testing.T) {
 	if diff := cmp.Diff(want, p); diff != "" || len(notices) != 0 {
 		t.Errorf("project %s notices %v", diff, notices)
 	}
-	if p.Dir() != filepath.Join(root, "projects", "app") || p.Worktrees() != filepath.Join(root, "projects", "app", "worktrees") {
-		t.Errorf("dirs = %s %s", p.Dir(), p.Worktrees())
+	if p.Dir() != filepath.Join(root, "projects", "app") || WorktreesDir(p.Dir()) != filepath.Join(root, "projects", "app", "worktrees") {
+		t.Errorf("dirs = %s %s", p.Dir(), WorktreesDir(p.Dir()))
 	}
-	if found, ok := Find(root, "app"); !ok || found != p {
-		t.Errorf("Find = %+v %v", found, ok)
+	if listed, err := List(root); err != nil || len(listed) != 1 || listed[0].Project != p {
+		t.Errorf("listed = %+v err %v", listed, err)
 	}
 	if _, notices = open(t, root, dir); len(notices) != 0 {
 		t.Errorf("reopening noticed %v", notices)
@@ -120,8 +120,8 @@ func TestCheckoutsOfOneRepositoryShareTheProject(t *testing.T) {
 	if second.Dir() != first.Dir() || second.Repo != canonical(wt) || len(notices) != 0 {
 		t.Errorf("worktree project %+v notices %v", second, notices)
 	}
-	if found, _ := Find(root, "app"); found.Repo != canonical(main) {
-		t.Errorf("registry repo = %s, want the first checkout", found.Repo)
+	if listed, _ := List(root); len(listed) != 1 || listed[0].Key != "app" || listed[0].Repo != canonical(main) {
+		t.Errorf("listed = %+v, want the first checkout", listed)
 	}
 }
 
@@ -162,8 +162,8 @@ func TestOpenMovesTheStateOfARenamedProject(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(renamed.Dir(), "kept")); err != nil {
 		t.Error("state not moved")
 	}
-	if _, ok := Find(root, "app"); ok {
-		t.Error("old key still registered")
+	if listed, err := List(root); err != nil || len(listed) != 1 || listed[0].Key != "shop" {
+		t.Errorf("listed = %+v err %v, want only the new key", listed, err)
 	}
 }
 
@@ -214,22 +214,6 @@ func TestPruneDeletesOnlyMissingProjects(t *testing.T) {
 		keys = append(keys, l.Key)
 	}
 	if diff := cmp.Diff([]string{"kept", "renamed"}, keys); diff != "" {
-		t.Error(diff)
-	}
-}
-
-func TestLegacyWorktreesDir(t *testing.T) {
-	dir := repo(t, "app", "app")
-	if got := LegacyWorktreesDir(dir); got != "" {
-		t.Errorf("without a legacy dir = %q", got)
-	}
-	_ = os.MkdirAll(filepath.Join(dir, ".vteam-worktrees"), 0o755)
-	if got := LegacyWorktreesDir(dir); got != filepath.Join(dir, ".vteam-worktrees") {
-		t.Errorf("default legacy dir = %q", got)
-	}
-	_ = os.WriteFile(config.ConfigPath(dir), []byte(`{"worktreeDir":".wt"}`), 0o644)
-	_ = os.MkdirAll(filepath.Join(dir, ".wt"), 0o755)
-	if diff := cmp.Diff([]string{"/s/worktrees", filepath.Join(dir, ".wt")}, WorktreeDirs("/s", dir)); diff != "" {
 		t.Error(diff)
 	}
 }
