@@ -29,3 +29,6 @@ docs:
 
 docs-build:
     cd docs && bun install && bun run build
+
+screenshots dir="docs/public/images":
+    ./scripts/screenshots.sh {{dir}}

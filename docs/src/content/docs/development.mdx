@@ -30,4 +30,13 @@ just docs           # bun run dev in docs/
 just docs-build     # bun run build in docs/ (output in docs/dist)
 ```
 
+## Screenshots
+
+```bash
+just screenshots           # retake the TUI screenshots in docs/public/images
+just screenshots <dir>     # save them somewhere else
+```
+
+`scripts/screenshots.sh` builds the `internal/tui` test binary and runs its `TestScreenshotTour` in a new [Ghostty](https://ghostty.org) window: two fixture projects with the default agents, tasks in every stage, a coder run log, and a running scheduler, at a fixed time. The tour shows one scene at a time (Agents, Overview, the run dialog, the task picker, Info), and the script saves each one with `screencapture` as `<dir>/<scene>.png`. The images use your own Ghostty font and theme. It is macOS only, and the terminal you run it from needs the Screen Recording permission (System Settings → Privacy & Security). `just test` renders the same scenes (`TestScreenshotScenes`), so a change that breaks the fixture fails there first.
+
 Pages are MDX files in `docs/src/content/docs/`; the sidebar, header links, and footer are configured in `docs/astro.config.ts`.
