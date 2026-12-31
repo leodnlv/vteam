@@ -2,12 +2,19 @@ package status
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/leodnlv/vteam/internal/ensuremerge"
 	"github.com/leodnlv/vteam/internal/model"
+	"github.com/leodnlv/vteam/internal/runstate"
+	"github.com/leodnlv/vteam/internal/session"
+	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
 )
 
@@ -80,6 +87,54 @@ func TestLoadOverviewBuildsTheBoard(t *testing.T) {
 	}
 	if len(o.Board.Projects) != 1 || o.Board.Projects[0].Name != "app" || o.Board.Projects[0].Row != o.Projects[1] {
 		t.Errorf("projects = %+v", o.Board.Projects)
+	}
+}
+
+func TestBoardShowsWhoWorksOnActiveTasks(t *testing.T) {
+	cwd := t.TempDir()
+	now := time.Now()
+	write(t, filepath.Join(runstate.LocksDir(stateDir(cwd)), "coder.lock", "info.json"),
+		fmt.Sprintf(`{"pid":%d,"timestamp":%d,"agent":"coder"}`, os.Getpid(), now.UnixMilli()))
+	if err := session.Save(stateDir(cwd), session.Session{RunID: "run-s", Agent: "pairer", Status: session.Open}); err != nil {
+		t.Fatal(err)
+	}
+	pid := strconv.Itoa(os.Getpid())
+	fake := taskstest.New(
+		task("APP-1", "Running", "active", "low", tasks.ClaimMetadata("run-1", os.Getpid(), "box")),
+		task("APP-2", "In a session", "active", "low", tasks.SessionClaimMetadata("run-s", "box")),
+		task("APP-3", "In an unknown session", "active", "low", tasks.SessionClaimMetadata("run-gone", "box")),
+		task("APP-4", "Elsewhere", "active", "low", map[string]string{"claimed-pid": pid, "claimed-host": "other"}),
+		task("APP-5", "Dead", "active", "low", map[string]string{"claimed-pid": "999999", "claimed-host": "box"}),
+		task("APP-6", "Unclaimed", "active", "low", nil),
+	)
+	d := deps(cwd, fake, now, nil)
+	d.IsAlive = func(int) bool { return false }
+
+	type row struct {
+		Ref         string
+		Stage       Stage
+		ClaimedBy   string
+		Interactive bool
+		DeadPID     int
+		Unclaimed   bool
+	}
+	var got []row
+	for _, bt := range LoadOverview(context.Background(), d.Project.Root, []Project{{Name: "app", Deps: d}}, now, 0).Board.Tasks {
+		if bt.Dead != (bt.DeadPID != 0) {
+			t.Errorf("%s: dead = %v with pid %d", bt.Ref, bt.Dead, bt.DeadPID)
+		}
+		got = append(got, row{bt.Ref, bt.Stage, bt.ClaimedBy, bt.Interactive, bt.DeadPID, bt.Unclaimed})
+	}
+	want := []row{
+		{"APP-1", StageWorking, "coder", false, 0, false},
+		{"APP-2", StageWorking, "pairer", true, 0, false},
+		{"APP-3", StageWorking, "", true, 0, false},
+		{"APP-4", StageWorking, "", false, 0, false},
+		{"APP-5", StageNeedsYou, "", false, 999999, false},
+		{"APP-6", StageNeedsYou, "", false, 0, true},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("tasks (-want +got):\n%s", diff)
 	}
 }
 
