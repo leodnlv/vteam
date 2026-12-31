@@ -41,6 +41,14 @@ var terminalProfile = sync.OnceValue(func() colorprofile.Profile {
 	return colorprofile.Detect(os.Stdout, os.Environ())
 })
 
+// DetectColors asks the terminal for its colors now. Otherwise the first painted text does, which reads files and may
+// run tmux, and that must not happen on a UI thread.
+func DetectColors() {
+	if Enabled() {
+		profile()
+	}
+}
+
 // profile is the color depth to paint with. Forced colors (no terminal) go by the environment alone.
 // Callers check Enabled first, so a profile without colors means colors were forced on.
 func profile() colorprofile.Profile {

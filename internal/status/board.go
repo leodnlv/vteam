@@ -10,7 +10,6 @@ import (
 	"github.com/leodnlv/vteam/internal/ensuremerge"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/schedule"
-	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/tasks"
 )
 
@@ -135,22 +134,8 @@ func (t BoardTask) Exhausted() bool { return t.RetryCount >= t.MaxRetries }
 // Pickable is a queued task an agent can pick now.
 func (t BoardTask) Pickable() bool { return t.Stage == StageQueued && t.Ready }
 
-type BoardProject struct {
-	Name string
-	// Row is the project's line in the Projects section.
-	Row string
-	// Bar is the in-flight bar inside Row, "" when the project failed to load.
-	Bar string
-	// Paint colors the project's tick and tag.
-	Paint func(string) string
-	// Sections are the sections after Projects (as in Overview.Sections, rows still tagged) for this project alone.
-	Sections []string
-}
-
-// Board is the snapshot the Overview's Projects list and pipeline are drawn from: every registered project's
-// agents and tasks as they are now.
+// Board is what the Overview's pipeline is drawn from: every registered project's agents and tasks as they are now.
 type Board struct {
-	Projects         []BoardProject
 	Agents           []BoardAgent
 	Tasks            []BoardTask
 	SchedulerRunning bool
@@ -172,17 +157,19 @@ func lastActivity(t model.Task) time.Time {
 	return last
 }
 
-func (ps projectStatus) boardAgents(name string, now time.Time) []BoardAgent {
+func (p LoadedProject) boardAgents(now time.Time) []BoardAgent {
 	crons := map[string]string{}
-	for _, j := range schedule.ProjectJobs(ps.d.Project) {
+	for _, j := range p.Jobs {
 		crons[j.Name] = j.Cron
 	}
-	sessions := map[string][]session.Session{}
-	for _, s := range session.ListOpen(ps.d.Project.Dir()) {
-		sessions[s.Agent] = append(sessions[s.Agent], s)
+	sessions := map[string][]Session{}
+	for _, s := range p.Sessions {
+		if s.IsOpen() {
+			sessions[s.Agent] = append(sessions[s.Agent], s)
+		}
 	}
 	agent := func(agentName string, role Role) BoardAgent {
-		a := BoardAgent{Project: name, Name: agentName, Role: role}
+		a := BoardAgent{Project: p.Name, Name: agentName, Role: role}
 		if expr, ok := crons[agentName]; ok {
 			a.State, a.Next = AgentCron, schedule.NextRun(expr, now)
 		}
@@ -195,18 +182,18 @@ func (ps projectStatus) boardAgents(name string, now time.Time) []BoardAgent {
 				}
 			}
 		}
-		for _, job := range ps.running {
+		for _, job := range p.Running {
 			if job.Name == agentName {
 				a.State, a.Since, a.Target = AgentRunning, job.Lock.Time(), ""
-				if job.task != nil {
-					a.Target = job.task.Ref
+				if job.Task != nil {
+					a.Target = job.Task.Ref
 				}
 			}
 		}
 		return a
 	}
 	var agents []BoardAgent
-	for _, a := range ps.loaded.agents {
+	for _, a := range p.Agents {
 		agents = append(agents, agent(a.Name, roleOf(a)))
 	}
 	return append(agents, agent(ensuremerge.Name, RoleEnsurer))
@@ -214,38 +201,39 @@ func (ps projectStatus) boardAgents(name string, now time.Time) []BoardAgent {
 
 // boardTasks places the project's tasks on the board, leaving out backlog tasks and, with a non-zero window, tasks
 // closed before it.
-func (ps projectStatus) boardTasks(name string, now time.Time, window time.Duration) []BoardTask {
-	d := ps.d
-	maxRetries := d.Config.Tasks.MaxRetries
+func (p LoadedProject) boardTasks(d Deps, now time.Time, window time.Duration) []BoardTask {
+	maxRetries := p.MaxRetries
 	ready := map[string]bool{}
-	for _, t := range ps.ready {
+	for _, t := range p.Ready {
 		ready[t.Ref] = true
 	}
 	var filters []config.TaskFilter
 	nextPicks := map[string][]string{}
-	for _, a := range ps.loaded.agents {
+	for _, a := range p.Agents {
 		if a.Input != config.InputTask {
 			continue
 		}
 		filters = append(filters, a.TaskFilter)
-		if t, ok := tasks.PickNext(ps.ready, a.TaskFilter, maxRetries); ok {
+		if t, ok := tasks.PickNext(p.Ready, a.TaskFilter, maxRetries); ok {
 			nextPicks[t.Ref] = append(nextPicks[t.Ref], a.Name)
 		}
 	}
 	runners := map[string]string{}
-	for _, job := range ps.running {
-		if job.task != nil {
-			runners[job.task.Ref] = job.Name
+	for _, job := range p.Running {
+		if job.Task != nil {
+			runners[job.Task.Ref] = job.Name
 		}
 	}
 	sessionAgents := map[string]string{}
-	for _, s := range session.ListOpen(d.Project.Dir()) {
-		sessionAgents[s.RunID] = s.Agent
+	for _, s := range p.Sessions {
+		if s.IsOpen() {
+			sessionAgents[s.RunID] = s.Agent
+		}
 	}
 
 	var out []BoardTask
-	for _, t := range ps.idx.All {
-		bt := BoardTask{Project: name, Task: t, MaxRetries: maxRetries}
+	for _, t := range p.Tasks.All {
+		bt := BoardTask{Project: p.Name, Task: t, MaxRetries: maxRetries}
 		bt.Created, _ = parseTime(t.CreatedAt)
 		switch stage := stageOf(t); stage {
 		case stageBacklog:
@@ -297,9 +285,9 @@ var barStages = []int{stageInbox, stageTodo, stageActive, stagePROpen}
 const projectBarWidth = 24
 
 // projectBar draws how the project's in-flight tasks split across inbox, todo, active, and PR open.
-func (ps projectStatus) projectBar() string {
+func (p LoadedProject) projectBar() string {
 	counts := make([]int, len(stages))
-	for _, t := range ps.idx.All {
+	for _, t := range p.Tasks.All {
 		if s := stageOf(t); slices.Contains(barStages, s) {
 			counts[s]++
 		}

@@ -30,17 +30,17 @@ const allProjects = "All projects"
 // gate is the stage a human moves tasks into: triage queues an inbox task.
 const gate = status.StageQueued
 
-func (m Model) hasBoard() bool { return len(m.overview.board.Projects) > 0 }
+func (m Model) hasBoard() bool { return len(m.overview.snapshot.Projects) > 0 }
 
 // multiProject is true when rows need a project tick: every project is shown and there is more than one.
 func (m Model) multiProject() bool {
-	return m.overview.scope == "" && len(m.overview.board.Projects) > 1
+	return m.overview.scope == "" && len(m.overview.snapshot.Projects) > 1
 }
 
 func (m Model) projectPaint(name string) func(string) string {
-	for _, p := range m.overview.board.Projects {
+	for i, p := range m.overview.snapshot.Projects {
 		if p.Name == name {
-			return p.Paint
+			return status.ProjectPaint(i)
 		}
 	}
 	return func(s string) string { return styleMuted.Render(s) }
@@ -57,19 +57,17 @@ func (m Model) inScope(project string) bool {
 	return m.overview.scope == "" || m.overview.scope == project
 }
 
-// scopedSections are the sections after Projects, over every project or only the scoped one.
-func (m Model) scopedSections() []string {
-	for _, p := range m.overview.board.Projects {
-		if m.overview.scope != "" && p.Name == m.overview.scope {
-			return p.Sections
-		}
-	}
-	return m.overview.sections
+// renderSnapshot renders the project rows and the sections of the current scope from the snapshot, for View to reuse
+// until either changes.
+func (m Model) renderSnapshot() Model {
+	m.overview.rows = m.overview.snapshot.ProjectRows()
+	m.overview.sections = splitLines(m.overview.snapshot.Sections(m.overview.scope))
+	return m
 }
 
 func (m Model) scopedAgents() []status.BoardAgent {
 	var out []status.BoardAgent
-	for _, a := range m.overview.board.Agents {
+	for _, a := range m.overview.snapshot.Board.Agents {
 		if m.inScope(a.Project) {
 			out = append(out, a)
 		}
@@ -79,7 +77,7 @@ func (m Model) scopedAgents() []status.BoardAgent {
 
 func (m Model) stageTasks(s status.Stage) []status.BoardTask {
 	var out []status.BoardTask
-	for _, t := range m.overview.board.Tasks {
+	for _, t := range m.overview.snapshot.Board.Tasks {
 		if t.Stage == s && m.inScope(t.Project) {
 			out = append(out, t)
 		}
@@ -97,37 +95,37 @@ func (m Model) overviewLines(width int) (lines []string, pipeTop, pipeEnd int) {
 	pipeTop = len(lines)
 	lines = append(lines, m.pipelineLines(width)...)
 	pipeEnd = len(lines)
-	return append(lines, stretchSections(m.scopedSections(), width)...), pipeTop, pipeEnd
+	return append(lines, stretchSections(m.overview.sections, width)...), pipeTop, pipeEnd
 }
 
 func (m Model) projectLines(width int) []string {
-	projects := m.overview.board.Projects
+	projects := m.overview.snapshot.Projects
 	lines := []string{section(fmt.Sprintf("Projects (%d)", len(projects)), width)}
 	all := log.FormatListItem(styleMuted.Render("◇"), styleBold.Render(allProjects))
 	if m.overview.scope == "" {
 		all = styleSelected.Render(fit(xansi.Strip(all), width))
 	}
 	lines = append(lines, all)
-	for _, p := range projects {
-		if p.Name == m.overview.scope {
-			lines = append(lines, selectedRow(p, width))
+	for i, row := range m.overview.rows {
+		if projects[i].Name == m.overview.scope {
+			lines = append(lines, selectedRow(row, width))
 		} else {
-			lines = append(lines, p.Row)
+			lines = append(lines, row.Line)
 		}
 	}
 	return lines
 }
 
 // selectedRow highlights a project row but keeps its bar's colors, which a highlight would wash out.
-func selectedRow(p status.BoardProject, width int) string {
+func selectedRow(row status.ProjectRow, width int) string {
 	highlight := func(s string) string { return styleSelected.Render(xansi.Strip(s)) }
-	head, tail, ok := strings.Cut(p.Row, p.Bar)
-	room := width - lipgloss.Width(head) - lipgloss.Width(p.Bar)
-	if p.Bar == "" || !ok || room < 0 {
-		return highlight(fit(p.Row, width))
+	head, tail, ok := strings.Cut(row.Line, row.Bar)
+	room := width - lipgloss.Width(head) - lipgloss.Width(row.Bar)
+	if row.Bar == "" || !ok || room < 0 {
+		return highlight(fit(row.Line, width))
 	}
 	tail = fit(tail, room)
-	return highlight(head) + p.Bar + highlight(tail)
+	return highlight(head) + row.Bar + highlight(tail)
 }
 
 func (m Model) stageWidth(width int) int {
@@ -218,7 +216,7 @@ func (m Model) nextFire(agents []status.BoardAgent, role status.Role, what, paus
 	switch {
 	case next.IsZero():
 		return ""
-	case !m.overview.board.SchedulerRunning:
+	case !m.overview.snapshot.Board.SchedulerRunning:
 		return styleWarn.Render("◷ " + paused)
 	}
 	return styleCron.Render("◷") + " " + styleMuted.Render(what+" in ") + log.FormatAge(next.Sub(m.deps.Now()))
@@ -339,7 +337,7 @@ func (m Model) moveStage(step int) Model {
 // cycleScope steps through all projects, then each project on its own.
 func (m Model) cycleScope(step int) Model {
 	scopes := []string{""}
-	for _, p := range m.overview.board.Projects {
+	for _, p := range m.overview.snapshot.Projects {
 		scopes = append(scopes, p.Name)
 	}
 	i := max(0, slices.Index(scopes, m.overview.scope))
@@ -348,7 +346,7 @@ func (m Model) cycleScope(step int) Model {
 	if label == "" {
 		label = "all projects"
 	}
-	return m.withToast("scope: " + label)
+	return m.renderSnapshot().withToast("scope: " + label)
 }
 
 func (m Model) handleOverviewKey(msg tea.KeyPressMsg) (Model, bool) {
@@ -510,7 +508,7 @@ func (m Model) taskEntry(t status.BoardTask) []string {
 
 func (m Model) projectWidth() int {
 	w := 0
-	for _, p := range m.overview.board.Projects {
+	for _, p := range m.overview.snapshot.Projects {
 		w = max(w, len([]rune(p.Name)))
 	}
 	return w

@@ -274,7 +274,7 @@ func TestRenderScheduler(t *testing.T) {
 			"  · not running",
 			"  · no crons enabled (enable one in the vteam TUI or with 'vteam cron enable <agent>')",
 		}
-		if diff := cmp.Diff(want, RenderScheduler(root, &p, now)); diff != "" {
+		if diff := cmp.Diff(want, RenderScheduler(ReadPID(root), ProjectJobs(p), Job.ShortID, now)); diff != "" {
 			t.Error(diff)
 		}
 	})
@@ -294,12 +294,12 @@ func TestRenderScheduler(t *testing.T) {
 			"  • coder     */5 * * * *  next 10:05 (in 3m)",
 			"  • improver  0 0 * * *    next Mar 8 00:00 (in 13h 58m)",
 		}
-		if diff := cmp.Diff(want, RenderScheduler(root, &p, now)); diff != "" {
+		if diff := cmp.Diff(want, RenderScheduler(ReadPID(root), ProjectJobs(p), Job.ShortID, now)); diff != "" {
 			t.Error(diff)
 		}
 		_ = os.MkdirAll(filepath.Dir(PIDPath(root)), 0o755)
 		_ = os.WriteFile(PIDPath(root), []byte(strconv.Itoa(os.Getpid())), 0o644)
-		if got := RenderScheduler(root, &p, now)[1]; got != "  ✓ running (pid "+strconv.Itoa(os.Getpid())+")" {
+		if got := RenderScheduler(ReadPID(root), ProjectJobs(p), Job.ShortID, now)[1]; got != "  ✓ running (pid "+strconv.Itoa(os.Getpid())+")" {
 			t.Errorf("state line = %q", got)
 		}
 	})
@@ -317,7 +317,7 @@ func TestRenderScheduler(t *testing.T) {
 			"  • app/coder      */5 * * * *  next 10:05 (in 3m)",
 			"  • blog/improver  0 0 * * *    next Mar 8 00:00 (in 13h 58m)",
 		}
-		if diff := cmp.Diff(want, RenderScheduler(root, nil, now)); diff != "" {
+		if diff := cmp.Diff(want, RenderScheduler(ReadPID(root), FindJobs(root), Job.ID, now)); diff != "" {
 			t.Error(diff)
 		}
 	})

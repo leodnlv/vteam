@@ -161,12 +161,11 @@ func TestRenderListsTasksWhosePRCouldNotBeCreated(t *testing.T) {
 	if !strings.Contains(got, want) || strings.Contains(got, "APP-2") || strings.Contains(got, "APP-3") {
 		t.Errorf("output:\n%s", got)
 	}
-	ps, err := load(context.Background(), d)
-	if err != nil {
-		t.Fatal(err)
+	loaded := load(context.Background(), Project{Name: "app", Deps: d}, now, 0)
+	if loaded.Err != nil {
+		t.Fatal(loaded.Err)
 	}
-	ps.issues = ps.problems(context.Background())
-	if _, summary := ps.summary(); !strings.Contains(summary, "1 problems") {
+	if _, summary := loaded.summary(); !strings.Contains(summary, "1 problems") {
 		t.Errorf("summary = %q", summary)
 	}
 
@@ -258,8 +257,11 @@ func TestRenderFailsWhenTasksCannotBeRead(t *testing.T) {
 
 func TestRenderSessions(t *testing.T) {
 	cwd := t.TempDir()
-	d := deps(cwd, taskstest.New(), time.Now(), nil)
-	if lines := (report{projects: []projectStatus{{d: d}}, now: time.Now()}).renderSessions(); lines != nil {
+	render := func(now time.Time) []string {
+		p := LoadedProject{Sessions: loadSessions(stateDir(cwd))}
+		return report{projects: []taggedProject{{LoadedProject: p}}, now: now}.renderSessions()
+	}
+	if lines := render(time.Now()); lines != nil {
 		t.Errorf("lines = %v", lines)
 	}
 	kept := t.TempDir()
@@ -276,7 +278,7 @@ func TestRenderSessions(t *testing.T) {
 	save("run-3", "cleaned", session.Abandoned, filepath.Join(cwd, "gone"))
 	save("run-4", "done", session.Submitted, "/w/done")
 
-	text := ansi.Strip(strings.Join((report{projects: []projectStatus{{d: d}}, now: now}).renderSessions(), "\n"))
+	text := ansi.Strip(strings.Join(render(now), "\n"))
 	for _, want := range []string{"Interactive sessions", "coder  open-one · 1h", "APP-1 [high] Fix it", "left · abandoned", "workmux remove left"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in:\n%s", want, text)
@@ -363,8 +365,8 @@ func TestLoadOverviewRendersEachProjectsOwnSections(t *testing.T) {
 
 	o := LoadOverview(context.Background(), appDeps.Project.Root, projects, now, 0)
 	sections := map[string]string{}
-	for _, p := range o.Board.Projects {
-		sections[p.Name] = ansi.Strip(strings.Join(p.Sections, "\n"))
+	for _, p := range o.Projects {
+		sections[p.Name] = ansi.Strip(strings.Join(o.Sections(p.Name), "\n"))
 	}
 	if s := sections["app"]; !strings.Contains(s, "Awaiting merge (1)") || !strings.Contains(s, "  • app     APP-2 In review") || !strings.Contains(s, "  • app     coder  nothing ready") {
 		t.Errorf("app's sections should be its own, rows tagged:\n%s", s)

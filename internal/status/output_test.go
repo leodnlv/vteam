@@ -54,12 +54,26 @@ func TestStatusOutput(t *testing.T) {
 	all("all-one-unreadable", projects[3:4], 0)
 	all("all-none", nil, week)
 
-	for _, p := range load(projects, week).Board.Projects {
-		check("scope-"+p.Name, strings.Join(p.Sections, "\n")+"\n")
+	overview := load(projects, week)
+	for _, p := range projects {
+		check("scope-"+p.Name, strings.Join(overview.Sections(p.Name), "\n")+"\n")
 	}
 
 	if err := os.Remove(schedule.PIDPath(statustest.Root)); err != nil {
 		t.Fatal(err)
 	}
 	all("all-paused", projects, 0)
+}
+
+func TestRenderingReadsOnlyTheSnapshot(t *testing.T) {
+	check := golden.Texts(t, "status")
+	statustest.ForceColors(t)
+	projects := statustest.New(t)
+	overview := status.LoadOverview(context.Background(), statustest.Root, projects, statustest.Now, week)
+	t.Chdir(t.TempDir())
+
+	check("all-7d", strings.Join(overview.Lines(), "\n")+"\n")
+	for _, p := range projects {
+		check("scope-"+p.Name, strings.Join(overview.Sections(p.Name), "\n")+"\n")
+	}
 }
