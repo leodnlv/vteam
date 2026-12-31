@@ -27,7 +27,6 @@
       "type": "string",
       "enum": [
         "task",
-        "pr",
         "review"
       ]
     },
@@ -90,9 +89,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "prTriggerLabel": {
-      "type": "string"
     },
     "autoPR": {
       "type": "boolean"

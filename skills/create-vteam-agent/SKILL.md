@@ -25,7 +25,6 @@ Use the `AskUserQuestion` tool to ask the following questions. Ask them all in a
 |--------|-------------|
 | No input (scan) | The agent scans the codebase on its own (e.g., improver, test writer) |
 | Task queue (`input: "task"`) | The agent picks a task from the aven todo queue and implements it (e.g., coder). With `worktree: true`, a task that already has `pr-url` metadata is a follow-up: the agent works on that PR's branch, sees its unresolved review threads, and returns `threadReplies` that vteam posts after the push. If the PR conflicts with its base, vteam merges the base into the worktree first and the agent must resolve the conflict markers. `vteam ensure-merge` reopens such tasks when a human adds the `vteam:changes-requested` label or the PR conflicts. A task whose push opens or updates a PR goes in review (`active` + `review` label) until the PR merges; an agent that never pushes (no worktree, or `readOnly`) marks its task `done` when it returns `status: "completed"`, and sends it back to `todo` with one more retry otherwise |
-| PR review (`input: "pr"`) | The agent responds to review comments on a pull request |
 | Code review (`input: "review"`) | The agent reviews other people's open pull requests and vteam posts its review as a comment-only review (never requests changes; approves only with `approve: true`, see 2a). Requires `worktree: true` + `readOnly: true`; output is always `content.type: "review"` (`{ comments: [{ path, line, body }] }`, no summary), so skip question 2. Each head commit is reviewed once (vteam finds its own earlier reviews by a hidden marker); a new push makes the PR reviewable again. Works on GitHub and GitLab. Reviews post through the user's `gh`/`glab` login |
 
 **2. Output mode** — What does the agent produce?
@@ -74,7 +73,7 @@ Map the user's answers to `agent.json` fields (annotated here; the written file 
   "cron": "<expr>",                        // only if scheduled
   "worktree": true,                        // if the agent edits files OR uses readOnly
   "readOnly": true,                        // if worktree but no commit/push (analysis only)
-  "input": "task",                         // or "pr" / "review" — task queue, responding to PR reviews, or reviewing others' PRs
+  "input": "task",                         // or "review" — task queue, or reviewing others' PRs
   "taskFilter": {                          // only with input: "task" — which tasks to pick
     "found-by": ["improver"]               //   value, [values] (OR), or null (key missing); keys AND
   },
@@ -86,7 +85,6 @@ Map the user's answers to `agent.json` fields (annotated here; the written file 
   "approve": true,                         // only with input: "review" — may approve PRs it finds ready to merge
   "output": "task",                        // only if creating findings as aven tasks
   "autoPR": true,                          // only if code changes should become PRs
-  "prTriggerLabel": "<label>",             // only if input: "pr"
   "prCreateLabels": ["vteam"],             // only if autoPR: true
   "resolveThreads": true,                  // only with input: "task" + worktree: true — resolve PR threads it replied to on follow-ups
   "allowedTools": ["..."],                 // always set — least privilege; also the agent's entire built-in toolset (--tools), so list every built-in tool it needs
@@ -101,7 +99,7 @@ Map the user's answers to `agent.json` fields (annotated here; the written file 
 ```
 
 **Validation rules** (the orchestrator enforces these — make sure the combination is valid):
-- `input: "pr"` requires `worktree: true`
+- For an agent that responds to review comments, use `input: "task"` with `worktree: true`: the merge ensurer's label (`mergeEnsurer.label`) sends a PR's task back to it. The former `input: "pr"` and `prTriggerLabel` are rejected
 - `input: "review"` requires `worktree: true` and `readOnly: true` (so it is also incompatible with `output: "task"` and `autoPR`)
 - `approve` requires `input: "review"`
 - `reviewFilter` requires `input: "review"`; only `authors`, `drafts`, `skipLabels`; author and label strings must be non-empty

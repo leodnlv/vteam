@@ -170,73 +170,6 @@
     }
   },
   {
-    "name": "pr review",
-    "agent": {
-      "name": "pr-fixer",
-      "input": "pr",
-      "worktree": true
-    },
-    "existingTasks": [],
-    "review": {
-      "pr": {
-        "number": 7,
-        "title": "Add feature",
-        "branch": "feature",
-        "url": "https://github.com/o/r/pull/7"
-      },
-      "repoSlug": "o/r",
-      "comments": [
-        {
-          "author": "alice",
-          "body": "Nit.",
-          "path": "src/x.ts",
-          "line": 3,
-          "createdAt": "2026-01-01T00:00:00Z"
-        },
-        {
-          "author": "bob",
-          "body": "No line.",
-          "path": "src/y.ts",
-          "createdAt": "2026-01-01T00:00:00Z"
-        },
-        {
-          "author": "carol",
-          "body": "Top level.",
-          "createdAt": "2026-01-01T00:00:00Z"
-        }
-      ]
-    },
-    "agentMd": "  You are the improver.\n\nFind one issue.\n\n",
-    "expected": {
-      "systemPrompt": "You are the improver.\n\nFind one issue.",
-      "userPrompt": "## Pull Request\n\nNumber: #7\nRepository: o/r\nTitle: Add feature\nURL: https://github.com/o/r/pull/7\nBranch: feature\n\n## Review Comments\n\nAddress each of the following review comments:\n\n### alice on `src/x.ts:3`\n\nNit.\n\n### bob on `src/y.ts`\n\nNo line.\n\n### carol\n\nTop level.\n\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\"."
-    }
-  },
-  {
-    "name": "pr review without comments",
-    "agent": {
-      "name": "pr-fixer",
-      "input": "pr",
-      "worktree": true
-    },
-    "existingTasks": [],
-    "review": {
-      "pr": {
-        "number": 7,
-        "title": "Add feature",
-        "branch": "feature",
-        "url": "https://github.com/o/r/pull/7"
-      },
-      "repoSlug": "o/r",
-      "comments": []
-    },
-    "agentMd": "  You are the improver.\n\nFind one issue.\n\n",
-    "expected": {
-      "systemPrompt": "You are the improver.\n\nFind one issue.",
-      "userPrompt": "## Pull Request\n\nNumber: #7\nRepository: o/r\nTitle: Add feature\nURL: https://github.com/o/r/pull/7\nBranch: feature\n\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\"."
-    }
-  },
-  {
     "name": "follow-up with threads",
     "agent": {
       "name": "coder",
@@ -277,13 +210,11 @@
           "comments": [
             {
               "author": "alice",
-              "body": "Rename this.",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "Rename this."
             },
             {
               "author": "bob",
-              "body": "Agreed.",
-              "createdAt": "2026-01-01T00:01:00Z"
+              "body": "Agreed."
             }
           ]
         },
@@ -293,8 +224,7 @@
           "comments": [
             {
               "author": "alice",
-              "body": "Why?",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "Why?"
             }
           ]
         },
@@ -303,8 +233,7 @@
           "comments": [
             {
               "author": "carol",
-              "body": "General remark.",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "General remark."
             }
           ]
         }
@@ -395,13 +324,11 @@
           "comments": [
             {
               "author": "alice",
-              "body": "Rename this.",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "Rename this."
             },
             {
               "author": "bob",
-              "body": "Agreed.",
-              "createdAt": "2026-01-01T00:01:00Z"
+              "body": "Agreed."
             }
           ]
         },
@@ -411,8 +338,7 @@
           "comments": [
             {
               "author": "alice",
-              "body": "Why?",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "Why?"
             }
           ]
         },
@@ -421,8 +347,7 @@
           "comments": [
             {
               "author": "carol",
-              "body": "General remark.",
-              "createdAt": "2026-01-01T00:00:00Z"
+              "body": "General remark."
             }
           ]
         }

@@ -165,17 +165,32 @@ func TestAgentConfigSchema(t *testing.T) {
 	})
 	t.Run("accepts full config", func(t *testing.T) {
 		agent := validAgent(t, obj{"model": "sonnet", "cron": "0 */6 * * *", "worktree": true, "input": "task",
-			"autoPR": true, "prCreateLabels": []any{"vteam"}, "prTriggerLabel": "fix-me",
+			"autoPR": true, "prCreateLabels": []any{"vteam"},
 			"allowedTools": []any{"Read", "Bash(git *)"}, "disallowedTools": []any{"WebFetch"}})
 		want := &Agent{Model: "sonnet", Cron: "0 */6 * * *", Worktree: true, Input: "task", AutoPR: true,
-			PRCreateLabels: []string{"vteam"}, PRTriggerLabel: "fix-me",
-			AllowedTools: []string{"Read", "Bash(git *)"}, DisallowedTools: []string{"WebFetch"}}
+			PRCreateLabels: []string{"vteam"},
+			AllowedTools:   []string{"Read", "Bash(git *)"}, DisallowedTools: []string{"WebFetch"}}
 		if diff := cmp.Diff(want, agent); diff != "" {
 			t.Error(diff)
 		}
 	})
 	t.Run("rejects invalid input value", func(t *testing.T) {
-		invalidAgent(t, obj{"input": "issue"}, `Invalid option: expected one of "task"|"pr"`)
+		invalidAgent(t, obj{"input": "issue"}, `Invalid option: expected one of "task"|"review"`)
+	})
+	t.Run("points configs of the removed input: pr mode at the merge ensurer's label", func(t *testing.T) {
+		for _, doc := range []obj{
+			{"input": "pr"},
+			{"input": "pr", "worktree": true},
+			{"prTriggerLabel": "fix-me"},
+			{"input": "task", "prTriggerLabel": nil},
+		} {
+			invalidAgent(t, doc, "no longer supported")
+			invalidAgent(t, doc, "mergeEnsurer.label")
+			invalidAgent(t, doc, `input: "task" agent`)
+		}
+	})
+	t.Run("names prTriggerLabel as removed only at the top level", func(t *testing.T) {
+		invalidAgent(t, obj{"memory": obj{"prTriggerLabel": "fix-me"}}, `Unrecognized key: "prTriggerLabel"`)
 	})
 	t.Run("rejects invalid output value", func(t *testing.T) {
 		invalidAgent(t, obj{"output": "generic"}, `Invalid input: expected "task"`)
@@ -363,9 +378,17 @@ func TestResolveAgent(t *testing.T) {
 
 	t.Run("rejects cross-field rule violations", func(t *testing.T) {
 		cwd, dir := setupAgent(t)
-		writeAgentJSON(t, dir, obj{"input": "pr"})
+		writeAgentJSON(t, dir, obj{"input": "review"})
 		_, err := ResolveAgent("bot", cwd)
-		requireErrorContaining(t, err, `input: "pr" requires worktree: true`)
+		requireErrorContaining(t, err, `input: "review" requires worktree: true and readOnly: true`)
+	})
+
+	t.Run("names the removed fields and what replaces them", func(t *testing.T) {
+		cwd, dir := setupAgent(t)
+		writeAgentJSON(t, dir, obj{"input": "pr", "worktree": true, "prTriggerLabel": "fix-me"})
+		_, err := ResolveAgent("bot", cwd)
+		requireErrorContaining(t, err, "\n  - input: \"pr\" is no longer supported")
+		requireErrorContaining(t, err, "\n  - prTriggerLabel: no longer supported")
 	})
 
 	for _, file := range []string{"AGENT.md", "MEMORY.md", "ON_FINISH.md"} {

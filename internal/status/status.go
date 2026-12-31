@@ -381,12 +381,6 @@ func (r report) renderUpNext() []string {
 }
 
 func describeNextPick(a *config.Agent, ready []model.Task, cfg *config.Config) string {
-	if a.Input == config.InputPR {
-		if a.PRTriggerLabel != "" {
-			return fmt.Sprintf("open PRs labelled %q", a.PRTriggerLabel)
-		}
-		return "any open PR with review feedback"
-	}
 	if a.Input == config.InputReview {
 		if a.ReviewFilter != nil && len(a.ReviewFilter.Authors) > 0 {
 			return "open PRs by " + strings.Join(a.ReviewFilter.Authors, ", ") + ", once per head commit"

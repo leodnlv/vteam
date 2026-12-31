@@ -118,7 +118,7 @@ All fields are optional.
   "cron": "0 */6 * * *",                     // default cron pattern (5 fields, no L or #); does not schedule until enabled
   "worktree": true,                          // run in an isolated git worktree
   "readOnly": true,                          // worktree but no commit/push/PR (requires worktree: true)
-  "input": "task",                           // "task" (pick from the aven todo queue), "pr" (respond to PR reviews), or "review" (review others' PRs)
+  "input": "task",                           // "task" (pick from the aven todo queue), or "review" (review others' PRs)
   "output": "task",                          // "task" to produce findings as aven tasks
   "taskFilter": {                            // requires input: "task" — aven metadata key → value | [values] | null (missing); keys AND, list values OR
     "found-by": ["improver", "security-analyst"]
@@ -128,7 +128,6 @@ All fields are optional.
   },
   "approve": true,                           // requires input: "review" — may approve PRs it finds ready to merge
   "autoPR": true,                            // create a PR after pushing
-  "prTriggerLabel": "vteam:changes-requested", // label to discover PRs needing work
   "prCreateLabels": ["vteam"],               // labels applied to created PRs
   "resolveThreads": true,                    // PR follow-ups: resolve threads the agent replied to (requires input: "task" + worktree)
   "allowedTools": ["Read", "Grep"],          // Claude Code tools the agent may use; when set, also its whole built-in toolset (--tools)
@@ -149,7 +148,7 @@ This lists every field, not a valid combination. The comments are illustrative �
 - YAML frontmatter is rejected: an `AGENT.md`, `MEMORY.md` or `ON_FINISH.md` starting with `---` is a load error telling the user to move its fields into `agent.json`. There is no migration command — old-format agents are converted by hand.
 - The cross-field rules below are checked only by vteam at load time, not by `agent.schema.json`:
 
-- `input: "pr"` requires `worktree: true`
+- `input: "pr"` and `prTriggerLabel` were removed and fail to load: to send a PR back for changes, add the merge ensurer's label (`mergeEnsurer.label`), which returns its task to the `input: "task"` agent
 - `input: "review"` requires `worktree: true` and `readOnly: true`
 - `reviewFilter` requires `input: "review"`
 - `approve` requires `input: "review"`
@@ -167,7 +166,6 @@ This lists every field, not a valid combination. The comments are illustrative �
 | ------------------------ | -------- | ------ | ------ | ------ | ------------------------------------------------------------- |
 | Scanner / improver       | —        | —      | `task` | —      | Scans codebase, returns findings as tasks                     |
 | Implementer / coder      | `true`   | `task` | —      | `true` | Picks a task, fixes it, creates a PR                          |
-| PR responder             | `true`   | `pr`   | —      | —      | Responds to review comments on PRs                            |
 | Code reviewer            | `true`   | `review` | —    | —      | Reviews teammates' open PRs, vteam posts the review (`readOnly: true`) |
 | Read-only analyzer       | `true`   | —      | —      | —      | Reads code in a worktree, returns text (set `readOnly: true`) |
 | Generic reporter         | —        | —      | —      | —      | Returns freeform text output                                  |
@@ -181,7 +179,7 @@ Each agent is invoked as a `claude -p` subprocess. The orchestrator assembles a 
 3. **Agent memory** — accumulated memory from previous runs (if MEMORY.md exists)
 4. **Existing tasks** — every non-deleted labelled task in the aven project, all statuses, as `- [status] severity | title` (for deduplication); left out for `input: "review"` agents
 5. **Task content** — if `input: "task"`, the specific task to implement, followed by a `## Task Notes` section with the task's aven notes (oldest first) when it has any
-6. **PR review comments** — if `input: "pr"`, the unresolved review threads; if `input: "review"`, `## Pull Request Under Review` (title, author, description, open threads, the diff, and on a re-review the head reviewed last time)
+6. **Pull request** — on a PR follow-up (`input: "task"`, the task has `pr-url`), the PR's unresolved review threads; if `input: "review"`, `## Pull Request Under Review` (title, author, description, open threads, the diff, and on a re-review the head reviewed last time)
 7. **Output format instructions** — JSON schema the agent must return
 
 Claude returns structured JSON matching the unified `AgentOutput` schema:

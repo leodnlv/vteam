@@ -265,8 +265,6 @@ type fakePlatform struct {
 	mu        sync.Mutex
 	order     *[]string
 	pr        *model.PullRequestInfo
-	reviewPR  *model.ReviewablePR
-	comments  []model.ReviewComment
 	threads   []model.ReviewThread
 	prURL     string
 	createErr error
@@ -277,7 +275,6 @@ type fakePlatform struct {
 	replies   []replyCall
 	resolved  []string
 	posted    []string
-	unlabeled []string
 
 	openPRs     []model.OpenPR
 	openPRsErr  error
@@ -358,13 +355,6 @@ func (f *fakePlatform) WithdrawApproval(_ context.Context, number int, _ string,
 	return nil
 }
 
-func (f *fakePlatform) FindReviewablePR(context.Context, []string) (*model.ReviewablePR, error) {
-	return f.reviewPR, nil
-}
-func (f *fakePlatform) ReviewComments(context.Context, int) ([]model.ReviewComment, error) {
-	return f.comments, nil
-}
-func (f *fakePlatform) RepoSlug(context.Context) (string, error) { return "org/repo", nil }
 func (f *fakePlatform) PullRequest(_ context.Context, url string) (model.PullRequestInfo, error) {
 	f.prLookups = append(f.prLookups, url)
 	if f.pr == nil {
@@ -393,10 +383,7 @@ func (f *fakePlatform) PostComment(_ context.Context, _ int, body string) error 
 	f.posted = append(f.posted, body)
 	return nil
 }
-func (f *fakePlatform) RemoveLabel(_ context.Context, _ int, label string) error {
-	f.unlabeled = append(f.unlabeled, label)
-	return nil
-}
+func (f *fakePlatform) RemoveLabel(context.Context, int, string) error { return nil }
 func (f *fakePlatform) CreatePR(_ context.Context, req platform.PRRequest) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

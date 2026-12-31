@@ -103,30 +103,6 @@ func (a *auto) resolve(ctx context.Context) (Platform, error) {
 	return a.platform, a.err
 }
 
-func (a *auto) FindReviewablePR(ctx context.Context, labels []string) (*model.ReviewablePR, error) {
-	p, err := a.resolve(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return p.FindReviewablePR(ctx, labels)
-}
-
-func (a *auto) ReviewComments(ctx context.Context, number int) ([]model.ReviewComment, error) {
-	p, err := a.resolve(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return p.ReviewComments(ctx, number)
-}
-
-func (a *auto) RepoSlug(ctx context.Context) (string, error) {
-	p, err := a.resolve(ctx)
-	if err != nil {
-		return "", err
-	}
-	return p.RepoSlug(ctx)
-}
-
 func (a *auto) PullRequest(ctx context.Context, url string) (model.PullRequestInfo, error) {
 	p, err := a.resolve(ctx)
 	if err != nil {

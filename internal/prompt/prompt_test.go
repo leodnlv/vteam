@@ -37,7 +37,7 @@ func TestBuildGolden(t *testing.T) {
 		AgentMd       string
 		ExistingTasks []model.Task
 		Task          *model.Task
-		Review        json.RawMessage
+		Review        *model.PRFollowUpContext
 		Focus         string
 		MemoryContent string
 		MemoryFacts   string
@@ -51,18 +51,7 @@ func TestBuildGolden(t *testing.T) {
 			if c.Agent.Memory {
 				agent.Memory = &config.Subagent{MDPath: "MEMORY.md"}
 			}
-			in := Input{Agent: agent, Existing: c.ExistingTasks, Task: c.Task, Focus: c.Focus, MemoryFacts: c.MemoryFacts, MemoryLog: c.MemoryContent}
-			if len(c.Review) > 0 {
-				var probe map[string]json.RawMessage
-				_ = json.Unmarshal(c.Review, &probe)
-				if _, isFollowUp := probe["threads"]; isFollowUp {
-					in.FollowUp = &model.PRFollowUpContext{}
-					_ = json.Unmarshal(c.Review, in.FollowUp)
-				} else {
-					in.Review = &model.PRReviewContext{}
-					_ = json.Unmarshal(c.Review, in.Review)
-				}
-			}
+			in := Input{Agent: agent, Existing: c.ExistingTasks, Task: c.Task, FollowUp: c.Review, Focus: c.Focus, MemoryFacts: c.MemoryFacts, MemoryLog: c.MemoryContent}
 			got, err := Build(in)
 			if err != nil {
 				t.Fatal(err)

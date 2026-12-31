@@ -25,8 +25,6 @@ import (
 func (r *runner) prepareSession() error {
 	var branch, pushBranch, from string
 	switch {
-	case r.review != nil:
-		pushBranch = r.review.PR.Branch
 	case r.followUp != nil:
 		pushBranch = r.followUp.PR.Branch
 	case r.codeReview != nil:
@@ -75,7 +73,7 @@ func (r *runner) submitCommand() string {
 func (r *runner) session(status session.Status) session.Session {
 	s := session.Session{
 		RunID: r.runID, Agent: r.agent.Name, Status: status, StartedAt: r.startedAt, Handle: r.handle,
-		Task: r.task, Review: r.review, FollowUp: r.followUp, CodeReview: r.codeReview, Focus: r.focus, LogPath: r.logPath,
+		Task: r.task, FollowUp: r.followUp, CodeReview: r.codeReview, Focus: r.focus, LogPath: r.logPath,
 		StartSHA: r.startSHA, Scratch: r.scratch, Branch: r.localBranch,
 	}
 	if r.worktree != nil {
@@ -93,7 +91,7 @@ func (r *runner) handOff() error {
 	}
 	facts, recent := r.readMemory()
 	parts, err := prompt.Build(prompt.Input{
-		Agent: r.agent, Existing: idx.All, Task: r.task, Review: r.review, FollowUp: r.followUp, CodeReview: r.codeReview,
+		Agent: r.agent, Existing: idx.All, Task: r.task, FollowUp: r.followUp, CodeReview: r.codeReview,
 		Focus: r.focus, MemoryFacts: facts, MemoryLog: recent, SubmitCommand: r.submitCommand(),
 	})
 	if err != nil {
@@ -147,7 +145,7 @@ func fromSession(ctx context.Context, d Deps, agent *config.Agent, s session.Ses
 	r := &runner{
 		Deps: d, ctx: context.WithoutCancel(ctx), stopCtx: ctx, agent: agent, focus: s.Focus, logPath: s.LogPath,
 		interactive: true, handle: s.Handle, localBranch: s.Branch, startSHA: s.StartSHA, scratch: s.Scratch,
-		runID: s.RunID, startedAt: s.StartedAt, task: s.Task, review: s.Review, followUp: s.FollowUp, codeReview: s.CodeReview,
+		runID: s.RunID, startedAt: s.StartedAt, task: s.Task, followUp: s.FollowUp, codeReview: s.CodeReview,
 		worktree: &git.Session{Path: s.WorktreePath, Branch: s.PushBranch, RemoteSHA: s.RemoteSHA},
 	}
 	r.state = model.RunState{

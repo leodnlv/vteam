@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,44 +26,6 @@ func (g *GitLab) mrPath(number int, rest string) string {
 	return fmt.Sprintf("projects/:id/merge_requests/%d%s", number, rest)
 }
 
-func (g *GitLab) FindReviewablePR(ctx context.Context, labels []string) (*model.ReviewablePR, error) {
-	path := "projects/:id/merge_requests?state=opened"
-	if len(labels) > 0 {
-		escaped := make([]string, len(labels))
-		for i, l := range labels {
-			escaped[i] = url.QueryEscape(l)
-		}
-		path += "&labels=" + strings.Join(escaped, ",")
-	}
-	out, err := g.glab(ctx, "api", path)
-	if err != nil {
-		return nil, err
-	}
-	var mrs []struct {
-		IID          int    `json:"iid"`
-		Title        string `json:"title"`
-		SourceBranch string `json:"source_branch"`
-		WebURL       string `json:"web_url"`
-	}
-	if err := decode(out, "glab merge requests", &mrs); err != nil || len(mrs) == 0 {
-		return nil, err
-	}
-	mr := mrs[0]
-	return &model.ReviewablePR{Number: mr.IID, Title: mr.Title, Branch: mr.SourceBranch, URL: mr.WebURL}, nil
-}
-
-func (g *GitLab) RepoSlug(ctx context.Context) (string, error) {
-	out, err := g.glab(ctx, "api", "projects/:id")
-	if err != nil {
-		return "", err
-	}
-	var project struct {
-		PathWithNamespace string `json:"path_with_namespace"`
-	}
-	err = decode(out, "glab project", &project)
-	return project.PathWithNamespace, err
-}
-
 type glNote struct {
 	Author struct {
 		Username string `json:"username"`
@@ -77,7 +38,6 @@ type glNote struct {
 		NewPath string `json:"new_path"`
 		NewLine *int   `json:"new_line"`
 	} `json:"position"`
-	CreatedAt string `json:"created_at"`
 }
 
 type glDiscussion struct {
@@ -91,27 +51,6 @@ func (g *GitLab) discussions(ctx context.Context, number int) ([]glDiscussion, e
 		return nil, err
 	}
 	return decodeList[glDiscussion](out, "glab discussions")
-}
-
-func (g *GitLab) ReviewComments(ctx context.Context, number int) ([]model.ReviewComment, error) {
-	discussions, err := g.discussions(ctx, number)
-	if err != nil {
-		return nil, err
-	}
-	var comments []model.ReviewComment
-	for _, d := range discussions {
-		for _, n := range d.Notes {
-			if n.System {
-				continue
-			}
-			c := model.ReviewComment{Author: n.Author.Username, Body: n.Body, CreatedAt: n.CreatedAt}
-			if n.Position != nil {
-				c.Path, c.Line = n.Position.NewPath, firstLine(n.Position.NewLine)
-			}
-			comments = append(comments, c)
-		}
-	}
-	return sortByCreated(comments), nil
 }
 
 var mrNumber = regexp.MustCompile(`/merge_requests/(\d+)`)
@@ -214,7 +153,7 @@ func (g *GitLab) OpenReviewThreads(ctx context.Context, number int) ([]model.Rev
 		}
 		for _, n := range d.Notes {
 			if !n.System {
-				thread.Comments = append(thread.Comments, model.ReviewComment{Author: n.Author.Username, Body: n.Body, CreatedAt: n.CreatedAt})
+				thread.Comments = append(thread.Comments, model.ReviewComment{Author: n.Author.Username, Body: n.Body})
 			}
 		}
 		threads = append(threads, thread)

@@ -21,33 +21,7 @@ func (g *GitHub) gh(ctx context.Context, args ...string) (string, error) {
 	return run(ctx, g.Exec, g.Dir, "gh", args...)
 }
 
-func (g *GitHub) FindReviewablePR(ctx context.Context, labels []string) (*model.ReviewablePR, error) {
-	search := "is:open"
-	if len(labels) > 0 {
-		parts := make([]string, len(labels))
-		for i, l := range labels {
-			parts[i] = `label:"` + l + `"`
-		}
-		search = strings.Join(parts, " ")
-	}
-	out, err := g.gh(ctx, "pr", "list", "--search", search, "--json", "number,title,headRefName,url", "--limit", "10")
-	if err != nil {
-		return nil, err
-	}
-	var items []struct {
-		Number      int    `json:"number"`
-		Title       string `json:"title"`
-		HeadRefName string `json:"headRefName"`
-		URL         string `json:"url"`
-	}
-	if err := decode(out, "gh pr list", &items); err != nil || len(items) == 0 {
-		return nil, err
-	}
-	pr := items[0]
-	return &model.ReviewablePR{Number: pr.Number, Title: pr.Title, Branch: pr.HeadRefName, URL: pr.URL}, nil
-}
-
-func (g *GitHub) RepoSlug(ctx context.Context) (string, error) {
+func (g *GitHub) repoSlug(ctx context.Context) (string, error) {
 	out, err := g.gh(ctx, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
 	return strings.TrimSpace(out), err
 }
@@ -62,64 +36,6 @@ func (a ghAuthor) name() string {
 		return slug + "[bot]"
 	}
 	return a.Login
-}
-
-func (g *GitHub) ReviewComments(ctx context.Context, number int) ([]model.ReviewComment, error) {
-	out, err := g.gh(ctx, "pr", "view", strconv.Itoa(number), "--json", "reviews,comments")
-	if err != nil {
-		return nil, err
-	}
-	var pr struct {
-		Reviews []struct {
-			Author      ghAuthor `json:"author"`
-			Body        string   `json:"body"`
-			SubmittedAt string   `json:"submittedAt"`
-		} `json:"reviews"`
-		Comments []struct {
-			Author    ghAuthor `json:"author"`
-			Body      string   `json:"body"`
-			CreatedAt string   `json:"createdAt"`
-		} `json:"comments"`
-	}
-	if err := decode(out, "gh pr view", &pr); err != nil {
-		return nil, err
-	}
-	slug, err := g.RepoSlug(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out, err = g.gh(ctx, "api", "--paginate", "--slurp", fmt.Sprintf("repos/%s/pulls/%d/comments?per_page=100", slug, number))
-	if err != nil {
-		return nil, err
-	}
-	type inlineComment struct {
-		User         ghAuthor `json:"user"`
-		Body         string   `json:"body"`
-		Path         string   `json:"path"`
-		Line         *int     `json:"line"`
-		OriginalLine *int     `json:"original_line"`
-		CreatedAt    string   `json:"created_at"`
-	}
-	var pages [][]inlineComment
-	if err := decode(out, "gh api pull comments", &pages); err != nil {
-		return nil, err
-	}
-	inline := slices.Concat(pages...)
-
-	var comments []model.ReviewComment
-	for _, r := range pr.Reviews {
-		if strings.TrimSpace(r.Body) != "" {
-			comments = append(comments, model.ReviewComment{Author: r.Author.name(), Body: r.Body, CreatedAt: r.SubmittedAt})
-		}
-	}
-	for _, c := range inline {
-		comments = append(comments, model.ReviewComment{Author: c.User.Login, Body: c.Body, Path: c.Path,
-			Line: firstLine(c.Line, c.OriginalLine), CreatedAt: c.CreatedAt})
-	}
-	for _, c := range pr.Comments {
-		comments = append(comments, model.ReviewComment{Author: c.Author.name(), Body: c.Body, CreatedAt: c.CreatedAt})
-	}
-	return sortByCreated(comments), nil
 }
 
 func firstLine(lines ...*int) int {
@@ -198,7 +114,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
           line
           originalLine
           comments(first: 100) {
-            nodes { author { login } body createdAt }
+            nodes { author { login } body }
           }
         }
       }
@@ -225,7 +141,7 @@ func (g *GitHub) graphQL(ctx context.Context, query string, vars ...gqlVar) (str
 }
 
 func (g *GitHub) OpenReviewThreads(ctx context.Context, number int) ([]model.ReviewThread, error) {
-	slug, err := g.RepoSlug(ctx)
+	slug, err := g.repoSlug(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -238,9 +154,8 @@ func (g *GitHub) OpenReviewThreads(ctx context.Context, number int) ([]model.Rev
 		OriginalLine *int   `json:"originalLine"`
 		Comments     struct {
 			Nodes []struct {
-				Author    *ghAuthor `json:"author"`
-				Body      string    `json:"body"`
-				CreatedAt string    `json:"createdAt"`
+				Author *ghAuthor `json:"author"`
+				Body   string    `json:"body"`
 			} `json:"nodes"`
 		} `json:"comments"`
 	}
@@ -291,7 +206,7 @@ func (g *GitHub) OpenReviewThreads(ctx context.Context, number int) ([]model.Rev
 			if c.Author != nil {
 				author = c.Author.Login
 			}
-			thread.Comments = append(thread.Comments, model.ReviewComment{Author: author, Body: c.Body, CreatedAt: c.CreatedAt})
+			thread.Comments = append(thread.Comments, model.ReviewComment{Author: author, Body: c.Body})
 		}
 		threads = append(threads, thread)
 	}

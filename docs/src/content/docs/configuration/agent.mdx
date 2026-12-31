@@ -34,11 +34,10 @@ YAML frontmatter is rejected: an `AGENT.md`, `MEMORY.md` or `ON_FINISH.md` that 
 | `worktree`        | `false`    | Run in an isolated git worktree; push branch on commit |
 | `readOnly`        | `false`    | Run in a worktree but skip commit/push/PR (requires `worktree: true`, incompatible with `autoPR`). The agent runs freely; `readOnly` only prevents the orchestrator from committing/pushing afterward. |
 | `output`          | none       | `"task"` to produce findings that the orchestrator creates as aven tasks (incompatible with `autoPR` and `readOnly`). When omitted, the agent uses generic content output. All agents share a unified output schema; `output` controls only the `content` field type. |
-| `input`           | none       | `"task"` to pick from the aven `todo` queue; `"pr"` to respond to PR review comments (requires `worktree: true`); `"review"` to review other people's open PRs and post the review (requires `worktree: true` and `readOnly: true`, see [Reviewer](/agents/reviewer/)) |
+| `input`           | none       | `"task"` to pick from the aven `todo` queue; `"review"` to review other people's open PRs and post the review (requires `worktree: true` and `readOnly: true`, see [Reviewer](/agents/reviewer/)) |
 | `taskFilter`      | none       | Requires `input: "task"`. Map of aven metadata key → value, list of values, or `null` (key missing). Picks only matching tasks. See [Triage and routing](/guides/routing/). |
 | `reviewFilter`    | none       | Requires `input: "review"`. Which PRs to review: `authors` (logins or usernames, a GitHub App's bot as `<app-name>[bot]`; empty or missing = anyone), `drafts` (default `false`), `skipLabels` (PRs with any of these labels are skipped). |
 | `approve`         | `false`    | Requires `input: "review"`. Lets the agent approve the PRs it finds ready to merge, and withdraw its approval when a re-review does not approve. See [Approving PRs](/agents/reviewer/#approving-prs). |
-| `prTriggerLabel`  | none       | Label signalling "this PR needs work" (e.g. `vteam:changes-requested`); the orchestrator discovers PRs by this label and removes it after the agent pushes |
 | `autoPR`          | `false`    | Create a pull request after pushing |
 | `prCreateLabels`  | none       | Labels applied to created PRs (auto-created if they don't exist) |
 | `resolveThreads`  | `false`    | Requires `input: "task"` and `worktree: true`. On a [PR follow-up](/guides/review-follow-ups/), resolve each review thread the agent replied to |
