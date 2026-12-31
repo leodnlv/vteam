@@ -26,20 +26,20 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 | [ ] | [B5](#b5-the-overview-mixes-data-with-rendered-text) The Overview mixes data with rendered text | Data flow | |
 | [ ] | [B6](#b6-loading-tasks-costs-one-process-per-task) Loading tasks costs one process per task | Data flow | |
 | [ ] | [B7](#b7-platform-detection-is-repetitive) Platform detection is repetitive | Data flow | C1 |
-| [ ] | [C1](#c1-retire-input-pr) Retire `input: "pr"` | Unused | A1 to A6 |
-| [ ] | [C2](#c2-delete-code-only-tests-use) Delete code only tests use | Unused | |
-| [ ] | [D1](#d1-drop-support-for-in-repo-state) Drop support for in-repo state | Legacy | |
-| [ ] | [D2](#d2-share-one-atomic-write-helper) Share one atomic-write helper | Legacy | |
+| [x] | [C1](#c1-retire-input-pr) Retire `input: "pr"` | Unused | A1 to A6 |
+| [x] | [C2](#c2-delete-code-only-tests-use) Delete code only tests use | Unused | |
+| [x] | [D1](#d1-drop-support-for-in-repo-state) Drop support for in-repo state | Legacy | |
+| [x] | [D2](#d2-share-one-atomic-write-helper) Share one atomic-write helper | Legacy | |
 | [ ] | [D3](#d3-shrink-the-hand-synced-documentation-copies) Shrink the hand-synced documentation copies | Legacy | |
 | [x] | [E1](#e1-repeated-failures-are-silent) Repeated failures are silent | Operations | |
-| [ ] | [E2](#e2-nothing-prunes-run-states-and-logs) Nothing prunes run states and logs | Operations | |
+| [x] | [E2](#e2-nothing-prunes-run-states-and-logs) Nothing prunes run states and logs | Operations | |
 | [x] | [E3](#e3-no-ci-runs-the-tests) No CI runs the tests | Operations | |
 
 ## Suggested order
 
 1. **Safety net:** E3, A1 to A6, E1.
 2. **Shrink the code:** C1, C2, D1, D2, E2.
-3. **Restructure:** B1 to B7, D3. B3 touches most of `internal/run`, so do not run it alongside other work there.
+3. **Restructure:** B2, B4, B6, and B7 in parallel, B1 and B5 on top of B2, then B3 and D3. B3 touches most of `internal/run` and D3 most of `CLAUDE.md`, so do not run them alongside other work there.
 
 ## A. Bugs from convoluted flows
 
@@ -142,13 +142,13 @@ Findings from an architecture review of vteam (at `adb98db`), looking for unused
 
 - **Where:** `list` in `internal/tasks/aven.go`; `load` in `internal/status/status.go`.
 - **Problem:** `aven list --json` leaves out descriptions, metadata, and notes, so vteam runs `aven show` for every task. One `vteam status --all` over two projects made 87 `aven` calls, 83 of them `show`. The TUI repeats that every 30 seconds, and the count grows with every closed task.
-- **Fix:** cache task details by ref and `updated_at`, which `aven list --json` returns. First check that notes, metadata, and label edits all change `updated_at`. A bulk `show` in aven would be simpler still.
-- **Done when:** a second Overview refresh with no changes runs no `aven show`.
+- **Fix:** keep task details in memory in the TUI for a few minutes, and let `ctrl+r` read everything again. `updated_at` alone is not a safe cache key: in aven 0.1.51 it does not change when a note is added or a label is edited. `aven export` is not an alternative, because it writes the whole database to a file. A bulk `show` in aven would be simpler still.
+- **Done when:** a second Overview refresh with no changes runs no `aven show` for tasks that have been quiet for a while.
 
 ### B7. Platform detection is repetitive
 
 - **Where:** `internal/platform/detect.go`.
-- **Problem:** `auto` forwards all 16 `Platform` methods by hand, so each new method needs another copy. `Detect` and `ReadOrigin` both read and parse the origin remote.
+- **Problem:** `auto` forwards every `Platform` method by hand (13 since C1), so each new method needs another copy. `Detect` and `ReadOrigin` both read and parse the origin remote.
 - **Fix:** resolve the client in one place, still only when it is first needed, and build `Detect` on `ReadOrigin`.
 - **Done when:** a new `Platform` method needs no forwarding code, and commands that never call the platform still work without a detectable origin.
 
