@@ -397,12 +397,15 @@ const (
 )
 
 type RunState struct {
-	RunID         string         `json:"runId"`
-	Agent         string         `json:"agent"`
-	Status        RunStatus      `json:"status"`
-	StartedAt     string         `json:"startedAt"`
-	CompletedAt   string         `json:"completedAt,omitempty"`
-	WorktreePath  string         `json:"worktreePath,omitempty"`
+	RunID        string    `json:"runId"`
+	Agent        string    `json:"agent"`
+	Status       RunStatus `json:"status"`
+	StartedAt    string    `json:"startedAt"`
+	CompletedAt  string    `json:"completedAt,omitempty"`
+	WorktreePath string    `json:"worktreePath,omitempty"`
+	// WorktreeKept means a stop asked to keep the worktree. Such a run may still end as completed or failed, when the stop
+	// came after Claude had answered.
+	WorktreeKept  bool           `json:"worktreeKept,omitempty"`
 	BranchName    string         `json:"branchName,omitempty"`
 	TaskRef       string         `json:"taskRef,omitempty"`
 	Error         string         `json:"error,omitempty"`

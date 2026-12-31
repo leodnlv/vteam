@@ -1,15 +1,17 @@
-package session
+package reconcile
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/leodnlv/vteam/internal/session"
 )
 
-// Leftover is an abandoned session still to clean up, and what removing its worktree would throw away.
-type Leftover struct {
-	Session
+// SessionLeftover is an abandoned session still to clean up, and what removing its worktree would throw away.
+type SessionLeftover struct {
+	session.Session
 	// Gone means the worktree no longer exists, so cleaning up only marks the session removed.
 	Gone        bool
 	Uncommitted bool
@@ -17,7 +19,7 @@ type Leftover struct {
 	Commits bool
 }
 
-func (l Leftover) Unsaved() bool { return l.Uncommitted || l.Commits }
+func (l SessionLeftover) Unsaved() bool { return l.Uncommitted || l.Commits }
 
 type CleanupGit interface {
 	CommitSHA(ctx context.Context, dir string) (string, error)
@@ -30,8 +32,8 @@ type CleanupWorkmux interface {
 	Remove(ctx context.Context, repoRoot, handle string) error
 }
 
-// Cleaner removes the worktrees and local branches of abandoned sessions.
-type Cleaner struct {
+// SessionCleaner removes the worktrees and local branches of abandoned sessions.
+type SessionCleaner struct {
 	Cwd string
 	// State is the project state directory the sessions live in.
 	State   string
@@ -39,31 +41,31 @@ type Cleaner struct {
 	Workmux CleanupWorkmux
 }
 
-type CleanupFailure struct {
-	Leftover
+type SessionCleanupFailure struct {
+	SessionLeftover
 	Err error
 }
 
-type CleanupResult struct {
-	Removed []Leftover
+type SessionCleanup struct {
+	Removed []SessionLeftover
 	// Kept are sessions with unsaved work, left alone because the cleanup did not discard it.
-	Kept   []Leftover
-	Failed []CleanupFailure
+	Kept   []SessionLeftover
+	Failed []SessionCleanupFailure
 }
 
 // Leftovers lists the abandoned sessions, oldest first.
-func (c Cleaner) Leftovers(ctx context.Context) []Leftover {
-	var leftovers []Leftover
-	for _, s := range List(c.State) {
-		if s.Status == Abandoned {
+func (c SessionCleaner) Leftovers(ctx context.Context) []SessionLeftover {
+	var leftovers []SessionLeftover
+	for _, s := range session.List(c.State) {
+		if s.Status == session.Abandoned {
 			leftovers = append(leftovers, c.inspect(ctx, s))
 		}
 	}
 	return leftovers
 }
 
-func (c Cleaner) inspect(ctx context.Context, s Session) Leftover {
-	l := Leftover{Session: s}
+func (c SessionCleaner) inspect(ctx context.Context, s session.Session) SessionLeftover {
+	l := SessionLeftover{Session: s}
 	if _, err := os.Stat(s.WorktreePath); err != nil {
 		l.Gone = true
 		return l
@@ -76,15 +78,15 @@ func (c Cleaner) inspect(ctx context.Context, s Session) Leftover {
 
 // Clean removes every abandoned session's worktree and local branch, deletes its prompt files, and marks it removed;
 // session.json stays for the Overview's pipeline stats. Sessions with unsaved work are kept unless discardUnsaved.
-func (c Cleaner) Clean(ctx context.Context, discardUnsaved bool) CleanupResult {
-	var res CleanupResult
+func (c SessionCleaner) Clean(ctx context.Context, discardUnsaved bool) SessionCleanup {
+	var res SessionCleanup
 	for _, l := range c.Leftovers(ctx) {
 		if l.Unsaved() && !discardUnsaved {
 			res.Kept = append(res.Kept, l)
 			continue
 		}
 		if err := c.remove(ctx, l); err != nil {
-			res.Failed = append(res.Failed, CleanupFailure{Leftover: l, Err: err})
+			res.Failed = append(res.Failed, SessionCleanupFailure{SessionLeftover: l, Err: err})
 			continue
 		}
 		res.Removed = append(res.Removed, l)
@@ -92,7 +94,7 @@ func (c Cleaner) Clean(ctx context.Context, discardUnsaved bool) CleanupResult {
 	return res
 }
 
-func (c Cleaner) remove(ctx context.Context, l Leftover) error {
+func (c SessionCleaner) remove(ctx context.Context, l SessionLeftover) error {
 	if !l.Gone {
 		if err := c.Workmux.Remove(ctx, c.Cwd, l.Handle); err != nil {
 			c.Git.RemoveWorktree(ctx, c.Cwd, l.WorktreePath)
@@ -104,12 +106,12 @@ func (c Cleaner) remove(ctx context.Context, l Leftover) error {
 			return fmt.Errorf("worktree %s could not be removed", l.WorktreePath)
 		}
 	}
-	for _, p := range []string{SystemPromptPath(c.State, l.RunID), PromptPath(c.State, l.RunID), WorkmuxConfigPath(c.State, l.RunID)} {
+	for _, p := range []string{session.SystemPromptPath(c.State, l.RunID), session.PromptPath(c.State, l.RunID), session.WorkmuxConfigPath(c.State, l.RunID)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
 	s := l.Session
-	s.Status = Removed
-	return Save(c.State, s)
+	s.Status = session.Removed
+	return session.Save(c.State, s)
 }

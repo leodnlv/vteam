@@ -24,6 +24,7 @@ import (
 	"github.com/leodnlv/vteam/internal/lock"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/platform"
+	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/retention"
 	"github.com/leodnlv/vteam/internal/run"
 	"github.com/leodnlv/vteam/internal/runlog"
@@ -355,17 +356,17 @@ func runTUI(cmd *cobra.Command, _ []string) error {
 		DisableCron:    func(name string) error { return schedule.Disable(p, name) },
 		SaveCron:       func(name, expr string) error { return schedule.SaveDefaultCron(dir, name, expr) },
 		StartScheduler: func() (int, error) { return schedule.StartDetached(p.Root) },
-		AbandonedSessions: func(ctx context.Context) []session.Leftover {
+		AbandonedSessions: func(ctx context.Context) []reconcile.SessionLeftover {
 			return sessionCleaner(dir, p).Leftovers(ctx)
 		},
-		CleanSessions: func(ctx context.Context, discardUnsaved bool) session.CleanupResult {
+		CleanSessions: func(ctx context.Context, discardUnsaved bool) reconcile.SessionCleanup {
 			return sessionCleaner(dir, p).Clean(ctx, discardUnsaved)
 		},
 	})
 }
 
-func sessionCleaner(dir string, p statedir.Project) session.Cleaner {
-	return session.Cleaner{Cwd: dir, State: p.Dir(), Git: git.New(log.Discard()), Workmux: workmux.New()}
+func sessionCleaner(dir string, p statedir.Project) reconcile.SessionCleaner {
+	return reconcile.SessionCleaner{Cwd: dir, State: p.Dir(), Git: git.New(log.Discard()), Workmux: workmux.New()}
 }
 
 func loadProject(ctx context.Context, dir string, p statedir.Project) tui.Project {
@@ -453,7 +454,7 @@ func cleanCmd() *cobra.Command {
 func ensureMergeCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:    "ensure-merge",
-		Short:  "Record merged PRs, cancel tasks with closed PRs, and reopen tasks whose PRs need changes or conflict",
+		Short:  "Record merged PRs, cancel tasks with closed PRs, reopen tasks whose PRs need changes or conflict, and recover unfinished runs",
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -497,6 +498,7 @@ func ensureMerge(ctx context.Context, dir string) error {
 		defer func() { retention.PruneAndLog(p.Dir(), ensuremerge.Name, time.Now(), logger) }()
 		logger.Step("lock acquired")
 		res, err := ensuremerge.Sweep(ctx, ensuremerge.Deps{Cwd: dir, State: p.Dir(), Config: cfg, Log: logger, Tasks: tasks.NewAven(cfg.Tasks), Platform: platform.New(cfg.Platform, dir), Workmux: workmux.New(),
+			Git: git.New(logger), IsAlive: lock.IsProcessAlive, Host: tasks.Hostname(),
 			Finalize: func(s session.Session) error {
 				logPath := s.LogPath
 				if logPath == "" {

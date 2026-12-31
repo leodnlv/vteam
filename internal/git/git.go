@@ -259,8 +259,7 @@ func (g *Git) FindOrphaned(ctx context.Context, repoRoot, worktreeDir string, in
 }
 
 // CleanupOrphaned removes the worktrees FindOrphaned lists, with the parent directories that leaves empty, and returns
-// the worktrees. It calls inUse again before each removal,
-// because a run may start on the path of a leftover (PR branches reuse theirs) while earlier ones are removed.
+// the worktrees. It calls inUse again before each removal, because a run may start while earlier ones are removed.
 func (g *Git) CleanupOrphaned(ctx context.Context, repoRoot, worktreeDir string, inUse func() []string) ([]string, error) {
 	candidates, err := g.FindOrphaned(ctx, repoRoot, worktreeDir, nil)
 	if err != nil {
@@ -286,6 +285,48 @@ func removeEmptyParents(path, root string) {
 			return
 		}
 	}
+}
+
+// RemoveSavedWorktree removes the worktree at path with the parent directories that leaves empty. Unlike RemoveWorktree
+// it does not force, so git refuses when the worktree is locked or has modified or untracked files.
+func (g *Git) RemoveSavedWorktree(ctx context.Context, repoRoot, worktreeDir, path string) error {
+	real := canonicalPath(path)
+	if _, err := g.run(ctx, repoRoot, "worktree", "remove", path); err != nil {
+		return err
+	}
+	removeEmptyParents(real, canonicalPath(worktreeDir))
+	return nil
+}
+
+// UncommittedChanges is HasUncommittedChanges for callers that must know when git could not tell. It counts untracked
+// files even when the user's git config hides them.
+func (g *Git) UncommittedChanges(ctx context.Context, dir string) (bool, error) {
+	out, err := g.run(ctx, dir, "status", "--porcelain", "--untracked-files=normal")
+	return strings.TrimSpace(out) != "", err
+}
+
+// HasUnpushedCommits reports whether HEAD has commits no branch on origin contains. It fetches, and asks origin for its
+// branches because remote-tracking refs outlive branches deleted there.
+func (g *Git) HasUnpushedCommits(ctx context.Context, worktree string) (bool, error) {
+	head, err := g.CommitSHA(ctx, worktree)
+	if err != nil {
+		return false, err
+	}
+	if _, err := g.run(ctx, worktree, "fetch", "--no-tags", "origin"); err != nil {
+		return false, err
+	}
+	branches, err := g.run(ctx, worktree, "ls-remote", "--heads", "origin")
+	if err != nil {
+		return false, err
+	}
+	revisions := head + "\n"
+	for line := range strings.Lines(branches) {
+		sha, _, _ := strings.Cut(line, "\t")
+		revisions += "^" + sha + "\n"
+	}
+	out, err := g.Exec.Run(ctx, execx.Cmd{Name: "git", Dir: worktree, Stdin: revisions,
+		Args: []string{"rev-list", "--max-count=1", "--ignore-missing", "--stdin"}})
+	return strings.TrimSpace(out) != "", err
 }
 
 var transientPushError = regexp.MustCompile(`(?i)connection reset|broken pipe|remote end hung up|unexpected disconnect|early EOF|RPC failed|timed out|could not resolve host|connection closed by|kex_exchange_identification`)

@@ -20,6 +20,8 @@ import (
 	"github.com/leodnlv/vteam/internal/claude"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/execx"
+	"github.com/leodnlv/vteam/internal/git"
+	"github.com/leodnlv/vteam/internal/git/gittest"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
@@ -897,6 +899,49 @@ var threads = []model.ReviewThread{{
 	Comments: []model.ReviewComment{{Author: "alice", Body: "Missing null check here."}},
 }}
 
+func TestFollowUpLeavesTheWorktreeOfAnEarlierOneAlone(t *testing.T) {
+	h := setup(t, project{agent: obj{"input": "task", "worktree": true}})
+	origin := gittest.Init(t)
+	gittest.Run(t, origin, "branch", prBranch)
+	gittest.Run(t, h.cwd, "init", "-q", "-b", "main")
+	gittest.Run(t, h.cwd, "config", "user.email", "test@example.com")
+	gittest.Run(t, h.cwd, "config", "user.name", "test")
+	gittest.Run(t, h.cwd, "remote", "add", "origin", origin)
+	h.realGit = &pushHook{Git: git.New(log.Discard())}
+	seedDoneTaskReopened(h)
+	mockPR(h, "open", "mergeable")
+	agent, err := config.ResolveAgent("test-agent", h.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	var earlier string
+	h.claude.then(func(opts claude.Options) claude.Result {
+		earlier = opts.Dir
+		writeFile(t, filepath.Join(earlier, "wip.txt"), "unsaved")
+		cancel(ErrStopKeepWorktree)
+		return claude.Result{}
+	})
+	if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
+		t.Fatalf("err = %v", err)
+	}
+
+	agentEditing(h, nil, true)
+	d := h.deps()
+	later := d.Now().Add(time.Hour)
+	d.Now = func() time.Time { return later }
+	if err := Run(context.Background(), d, agent, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !gittest.Exists(filepath.Join(earlier, "wip.txt")) {
+		t.Error("the unsaved work of the earlier follow-up is gone")
+	}
+	if left, _ := os.ReadDir(statedir.WorktreesDir(h.state)); len(left) != 1 {
+		t.Errorf("worktrees directory = %v, want only the earlier follow-up's", left)
+	}
+}
+
 func TestFollowUpOnExistingPR(t *testing.T) {
 	worktreeTask := obj{"input": "task", "worktree": true, "autoPR": true}
 
@@ -911,7 +956,8 @@ func TestFollowUpOnExistingPR(t *testing.T) {
 		if diff := cmp.Diff([]string{prURL}, h.platform.prLookups); diff != "" {
 			t.Error(diff)
 		}
-		if diff := cmp.Diff([]string{h.cwd + "|" + prBranch + "|" + statedir.WorktreesDir(h.state)}, h.git.checked); diff != "" || len(h.git.created) != 0 {
+		ownDir := filepath.Join(statedir.WorktreesDir(h.state), "followup-"+h.runState().RunID)
+		if diff := cmp.Diff([]string{h.cwd + "|" + prBranch + "|" + ownDir}, h.git.checked); diff != "" || len(h.git.created) != 0 {
 			t.Errorf("checked %v created %v", h.git.checked, h.git.created)
 		}
 		requireContains(t, h.prompt(0).UserPrompt, "## Existing Pull Request", "**alice:** Missing null check here.", "Apply the null-check thread, skip the rename.")
@@ -1363,6 +1409,78 @@ func TestRunMarksItsWorktreeInUseBeforeCreatingIt(t *testing.T) {
 	})
 }
 
+// removeHook runs a hook while the worktree is being removed.
+type removeHook struct {
+	Worktrees
+	onRemove func()
+}
+
+func (r removeHook) RemoveWorktree(ctx context.Context, repoRoot, path string) {
+	r.onRemove()
+	r.Worktrees.RemoveWorktree(ctx, repoRoot, path)
+}
+
+func TestRunKeepsItsWorktreeInUseUntilItIsRemoved(t *testing.T) {
+	h := setup(t, project{agent: obj{"input": "task", "worktree": true}, onFinish: true, memory: true, memoryMaxLines: 1})
+	seedTask(h, model.Task{})
+	inUse := map[string][]string{}
+	check := func(phase string) {
+		later, err := config.ResolveAgent("test-agent", h.cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		later.OnFinish, later.Memory = nil, nil
+		d := h.deps()
+		now := d.Now().Add(2 * time.Second)
+		d.Now, d.LockTimeout = func() time.Time { return now }, 10*time.Millisecond
+		if err := Run(context.Background(), d, later, Options{}); !errors.Is(err, ErrFailed) {
+			t.Errorf("later run during %s: %v, want a lock timeout", phase, err)
+		}
+		inUse[phase] = runstate.LiveWorktreePaths(runstate.FindLive(h.state))
+	}
+	agentEditing(h, obj{"memoryUpdate": "Fixed it.\nAll of it."}, true)
+	for _, phase := range []string{"hook", "curation"} {
+		h.claude.then(func(claude.Options) claude.Result {
+			check(phase)
+			return result(jsonText(obj{"log": "Fixed it."}), 0)
+		})
+	}
+	h.realGit = removeHook{h.git, func() { check("cleanup") }}
+	h.mustRun()
+
+	path := []string{h.runState().WorktreePath}
+	if diff := cmp.Diff(map[string][]string{"hook": path, "curation": path, "cleanup": path}, inUse); diff != "" {
+		t.Error(diff)
+	}
+	if h.runState().WorktreeKept {
+		t.Error("the state says the worktree was kept")
+	}
+}
+
+func TestRunRecordsAWorktreeKeptByALateStop(t *testing.T) {
+	for name, status := range map[string]model.RunStatus{"completed": model.RunCompleted, "failed": model.RunFailed} {
+		t.Run(name, func(t *testing.T) {
+			h := setup(t, project{agent: obj{"input": "task", "worktree": true}, onFinish: true})
+			seedTask(h, model.Task{})
+			ctx, cancel := context.WithCancelCause(context.Background())
+			t.Cleanup(func() { cancel(nil) })
+			if status == model.RunFailed {
+				h.git.pushErr = errors.New("remote rejected")
+			}
+			agentEditing(h, nil, true)
+			h.claude.then(func(claude.Options) claude.Result {
+				cancel(ErrStopKeepWorktree)
+				return claude.Result{}
+			})
+			agent, _ := config.ResolveAgent("test-agent", h.cwd)
+			_ = Run(ctx, h.deps(), agent, Options{})
+			if state := h.runState(); state.Status != status || !state.WorktreeKept || len(h.git.removed) != 0 {
+				t.Errorf("state = %+v, removed = %v", state, h.git.removed)
+			}
+		})
+	}
+}
+
 func (h *harness) runState() model.RunState {
 	h.t.Helper()
 	states := runstate.List(h.state)
@@ -1554,31 +1672,42 @@ func TestStop(t *testing.T) {
 		}
 	})
 
-	for name, cause := range map[string]error{"stopped": context.Canceled, "stopped with ErrStopKeepWorktree": ErrStopKeepWorktree} {
-		t.Run("leaves no review directory when "+name+" while the worktree is created", func(t *testing.T) {
-			h := setupReview(t, nil)
-			ctx, cancel := context.WithCancelCause(context.Background())
-			t.Cleanup(func() { cancel(nil) })
-			var reviewDir string
-			h.git.onAdd = func(path string) error {
-				reviewDir = filepath.Dir(path)
-				if err := os.MkdirAll(reviewDir, 0o755); err != nil {
-					t.Fatal(err)
+	setupFollowUp := func(t *testing.T) *harness {
+		h := setup(t, project{agent: worktreeTask})
+		seedDoneTaskReopened(h)
+		mockPR(h, "open", "mergeable")
+		return h
+	}
+	setupReviewRun := func(t *testing.T) *harness { return setupReview(t, nil) }
+	for kind, setupRun := range map[string]func(*testing.T) *harness{"review": setupReviewRun, "followup": setupFollowUp} {
+		for name, cause := range map[string]error{"stopped": context.Canceled, "stopped with ErrStopKeepWorktree": ErrStopKeepWorktree, "failing": nil} {
+			t.Run("leaves no "+kind+" directory when "+name+" while the worktree is created", func(t *testing.T) {
+				h := setupRun(t)
+				ctx, cancel := context.WithCancelCause(context.Background())
+				t.Cleanup(func() { cancel(nil) })
+				want := log.ErrStopped
+				if cause == nil {
+					want = ErrFailed
 				}
-				cancel(cause)
-				return ctx.Err()
-			}
-			agent, _ := config.ResolveAgent("test-agent", h.cwd)
-			if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, log.ErrStopped) {
-				t.Fatalf("err = %v", err)
-			}
-			if _, err := os.Stat(reviewDir); !os.IsNotExist(err) {
-				t.Errorf("%s left behind (%v)", reviewDir, err)
-			}
-			if _, err := os.Stat(statedir.WorktreesDir(h.state)); err != nil {
-				t.Errorf("worktrees directory: %v", err)
-			}
-		})
+				h.git.onAdd = func(path string) error {
+					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if cause == nil {
+						return errors.New("disk full")
+					}
+					cancel(cause)
+					return ctx.Err()
+				}
+				agent, _ := config.ResolveAgent("test-agent", h.cwd)
+				if err := Run(ctx, h.deps(), agent, Options{}); !errors.Is(err, want) {
+					t.Fatalf("err = %v", err)
+				}
+				if left, err := os.ReadDir(statedir.WorktreesDir(h.state)); err != nil || len(left) != 0 {
+					t.Errorf("left behind %v (%v)", left, err)
+				}
+			})
+		}
 	}
 
 	t.Run("writes a stopped run state", func(t *testing.T) {

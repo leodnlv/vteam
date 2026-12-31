@@ -15,8 +15,8 @@ import (
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/cron"
 	"github.com/leodnlv/vteam/internal/log"
+	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/schedule"
-	"github.com/leodnlv/vteam/internal/session"
 )
 
 const (
@@ -78,7 +78,7 @@ type dialog struct {
 	// interactive opens the run in an interactive Claude session (vteam run --interactive).
 	interactive bool
 	picker      taskPicker
-	leftovers   []session.Leftover
+	leftovers   []reconcile.SessionLeftover
 }
 
 type toast struct {

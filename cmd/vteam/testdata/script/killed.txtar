@@ -1,0 +1,92 @@
+# A hard-killed run cleans up nothing itself; the next merge ensurer sweep returns its task and removes its worktree,
+# unless the worktree has unsaved work.
+[!aven] skip 'aven is not installed'
+mkdir $FAKE_DIR/claude
+
+exec git init -q --bare origin.git
+mkdir app
+cd app
+exec git init -q -b main
+cp ../files/README.md README.md
+exec git add -A
+exec git commit -q -m init
+exec git remote add origin $WORK/origin.git
+exec git push -q origin main
+
+mkdir vteam/agents/improver vteam/agents/coder
+cp ../files/vteam.config.json vteam/vteam.config.json
+cp ../files/improver.json vteam/agents/improver/agent.json
+cp ../files/prompt.md vteam/agents/improver/AGENT.md
+cp ../files/coder.json vteam/agents/coder/agent.json
+cp ../files/prompt.md vteam/agents/coder/AGENT.md
+
+cp ../files/finding.json $FAKE_DIR/claude/1.json
+exec vteam run improver
+triage e2e
+
+exec vteam ensure-merge
+! stdout 'Unfinished runs'
+
+# Killed before Claude changed anything: task and worktree are recovered.
+cp ../files/kill.sh $FAKE_DIR/claude/2.sh
+cp ../files/fix.json $FAKE_DIR/claude/2.json
+! exec vteam run coder
+exec git worktree list
+stdout 'projects/e2e/worktrees/vteam/'
+exec aven list --project e2e --status active --json
+stdout 'Missing null check'
+exec vteam ensure-merge
+stdout 'Unfinished runs'
+stdout 'action    worktree removed'
+stdout 'action    task moved to todo'
+stdout 'retries   1/2'
+stdout 'recovered 1 task\(s\) and 1 worktree\(s\) of unfinished runs'
+exec git worktree list
+! stdout 'projects/e2e/worktrees'
+exec vteam status
+stdout 'coder  \S+ \[high\] Missing null check'
+exec vteam ensure-merge
+! stdout 'Unfinished runs'
+
+# Killed with uncommitted changes: the task is returned, the worktree stays until vteam clean. That was the last retry.
+cp ../files/kill-dirty.sh $FAKE_DIR/claude/3.sh
+cp ../files/fix.json $FAKE_DIR/claude/3.json
+! exec vteam run coder
+exec vteam ensure-merge
+stdout 'reason    it has uncommitted changes'
+stdout 'action    task moved to todo'
+exec git worktree list
+stdout 'projects/e2e/worktrees/vteam/'
+grep '(?s)coder: killed.*Its worktree was removed.*This counts as a retry \(1/2\)' $FAKE_DIR/claude/prompts.log
+exec vteam status
+stdout 'hit max retries \(2/2\) and will not be picked'
+exec vteam run coder
+stdout 'no eligible tasks, nothing to do'
+exec vteam clean
+stdout 'Removed 1 worktree'
+exec git worktree list
+! stdout 'projects/e2e/worktrees'
+
+-- files/README.md --
+# app
+-- files/prompt.md --
+You are an agent.
+-- files/vteam.config.json --
+{
+  "baseBranch": "main",
+  "platform": "github",
+  "tasks": { "maxRetries": 2, "project": "e2e" }
+}
+-- files/improver.json --
+{ "output": "task" }
+-- files/coder.json --
+{ "worktree": true, "input": "task", "autoPR": true }
+-- files/finding.json --
+{"status":"completed","summary":"Found one.","content":{"type":"task","body":{"title":"Missing null check","severity":"high","description":"Crashes on null.","files":["README.md:1"]}}}
+-- files/kill.sh --
+kill -KILL $(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' $STATE/projects/e2e/locks/coder.lock/info.json)
+-- files/kill-dirty.sh --
+echo "half done" >> README.md
+kill -KILL $(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' $STATE/projects/e2e/locks/coder.lock/info.json)
+-- files/fix.json --
+{"status":"completed","summary":"Added the check.","filesChanged":["README.md"],"commitMessage":{"subject":"vteam: add null check","body":"Guards the null case."}}

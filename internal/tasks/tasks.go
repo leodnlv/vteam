@@ -34,12 +34,14 @@ type Update struct {
 
 type Manager interface {
 	ListReady(ctx context.Context) ([]model.Task, error)
-	// ListInReview returns the tasks whose pull request is waiting for review and merge (see InReview).
-	ListInReview(ctx context.Context) ([]model.Task, error)
+	// ListActive returns the active tasks: those being worked on and those in review (see HolderOf).
+	ListActive(ctx context.Context) ([]model.Task, error)
 	GetIndex(ctx context.Context) (Index, error)
 	// Create returns the ref together with the error when the task was added but could not be kept in inbox.
 	Create(ctx context.Context, body model.TaskContentBody, foundBy string, labels []string) (string, error)
 	Update(ctx context.Context, ref string, u Update) error
+	// Get reads one task as it is right now.
+	Get(ctx context.Context, ref string) (model.Task, error)
 	AddNote(ctx context.Context, ref, text string) error
 }
 

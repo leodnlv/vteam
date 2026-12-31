@@ -8,7 +8,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/leodnlv/vteam/internal/log"
-	"github.com/leodnlv/vteam/internal/session"
+	"github.com/leodnlv/vteam/internal/reconcile"
 )
 
 const (
@@ -19,7 +19,7 @@ const (
 )
 
 type sessionsCleanedMsg struct {
-	res     session.CleanupResult
+	res     reconcile.SessionCleanup
 	discard bool
 }
 
@@ -32,7 +32,7 @@ func (m Model) openCleanSessions() Model {
 	return m
 }
 
-func unsavedCount(leftovers []session.Leftover) int {
+func unsavedCount(leftovers []reconcile.SessionLeftover) int {
 	n := 0
 	for _, l := range leftovers {
 		if l.Unsaved() {
@@ -126,7 +126,7 @@ func (m Model) cleanSessionsBox() string {
 	return styleBox.Width(width).Render(strings.Join(lines, "\n"))
 }
 
-func leftoverRow(l session.Leftover, now time.Time, width int) string {
+func leftoverRow(l reconcile.SessionLeftover, now time.Time, width int) string {
 	age := ""
 	if started, err := time.Parse(time.RFC3339Nano, l.StartedAt); err == nil {
 		age = " · " + log.FormatAge(now.Sub(started))

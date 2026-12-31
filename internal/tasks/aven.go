@@ -102,12 +102,8 @@ func (a *Aven) ListReady(ctx context.Context) ([]model.Task, error) {
 	return a.list(ctx, "--status", "todo", "--ready")
 }
 
-func (a *Aven) ListInReview(ctx context.Context) ([]model.Task, error) {
-	active, err := a.list(ctx, "--status", "active")
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(active, func(t model.Task) bool { return !InReview(t) }), nil
+func (a *Aven) ListActive(ctx context.Context) ([]model.Task, error) {
+	return a.list(ctx, "--status", "active")
 }
 
 func (a *Aven) GetIndex(ctx context.Context) (Index, error) {
@@ -184,6 +180,18 @@ func (a *Aven) Update(ctx context.Context, ref string, u Update) error {
 	}
 	_, err := a.aven(ctx, "", args...)
 	return err
+}
+
+func (a *Aven) Get(ctx context.Context, ref string) (model.Task, error) {
+	out, err := a.aven(ctx, "", "show", ref, "--full", "--json")
+	if err != nil {
+		return model.Task{}, err
+	}
+	var d avenDetail
+	if err := json.Unmarshal([]byte(out), &d); err != nil {
+		return model.Task{}, fmt.Errorf("parse aven show %s: %w", ref, err)
+	}
+	return d.toTask(), nil
 }
 
 func (a *Aven) AddNote(ctx context.Context, ref, text string) error {

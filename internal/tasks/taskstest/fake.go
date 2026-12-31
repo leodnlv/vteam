@@ -91,8 +91,18 @@ func (f *Fake) ListReady(context.Context) ([]model.Task, error) {
 	return ready, nil
 }
 
-func (f *Fake) ListInReview(context.Context) ([]model.Task, error) {
-	return f.filter(tasks.InReview), nil
+func (f *Fake) ListActive(context.Context) ([]model.Task, error) {
+	return f.filter(func(t model.Task) bool { return t.Status == model.StatusActive }), nil
+}
+
+func (f *Fake) Get(ctx context.Context, ref string) (model.Task, error) {
+	if err := ctx.Err(); err != nil {
+		return model.Task{}, err
+	}
+	if found := f.filter(func(t model.Task) bool { return t.Ref == ref }); len(found) > 0 {
+		return found[0], nil
+	}
+	return model.Task{}, fmt.Errorf("unknown task %s", ref)
 }
 
 func (f *Fake) GetIndex(context.Context) (tasks.Index, error) {

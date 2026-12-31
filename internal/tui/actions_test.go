@@ -12,6 +12,7 @@ import (
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/lock"
+	"github.com/leodnlv/vteam/internal/reconcile"
 	"github.com/leodnlv/vteam/internal/schedule"
 	"github.com/leodnlv/vteam/internal/session"
 )
@@ -457,16 +458,16 @@ func assertFitsSidebar(t *testing.T, rows []string) {
 }
 
 type fakeSessions struct {
-	leftovers []session.Leftover
+	leftovers []reconcile.SessionLeftover
 	cleaned   []bool
-	res       session.CleanupResult
+	res       reconcile.SessionCleanup
 }
 
 func cleanSessionsModel(t *testing.T, f *fakeSessions) Model {
 	t.Helper()
 	m := overviewModel(t, func(context.Context) ([]string, error) { return statusLines(3), nil })
-	m.deps.AbandonedSessions = func(context.Context) []session.Leftover { return f.leftovers }
-	m.deps.CleanSessions = func(_ context.Context, discard bool) session.CleanupResult {
+	m.deps.AbandonedSessions = func(context.Context) []reconcile.SessionLeftover { return f.leftovers }
+	m.deps.CleanSessions = func(_ context.Context, discard bool) reconcile.SessionCleanup {
 		f.cleaned = append(f.cleaned, discard)
 		return f.res
 	}
@@ -484,8 +485,8 @@ func pressRunning(t *testing.T, m Model, k string) Model {
 	return update(t, m, cmd())
 }
 
-func leftover(runID string, unsaved bool) session.Leftover {
-	return session.Leftover{
+func leftover(runID string, unsaved bool) reconcile.SessionLeftover {
+	return reconcile.SessionLeftover{
 		Session:     session.Session{RunID: runID, Agent: "coder", Handle: "h-" + runID, StartedAt: "2026-11-24T10:00:00.000Z"},
 		Uncommitted: unsaved,
 	}
@@ -502,8 +503,8 @@ func TestCleaningUpAbandonedSessions(t *testing.T) {
 	})
 
 	t.Run("confirms before cleaning up", func(t *testing.T) {
-		f := &fakeSessions{leftovers: []session.Leftover{leftover("a", false), leftover("b", false)}}
-		f.res = session.CleanupResult{Removed: f.leftovers}
+		f := &fakeSessions{leftovers: []reconcile.SessionLeftover{leftover("a", false), leftover("b", false)}}
+		f.res = reconcile.SessionCleanup{Removed: f.leftovers}
 		m := press(t, cleanSessionsModel(t, f), "c")
 		assertScreen(t, m, "Clean up 2 abandoned session(s)?", "h-a", "h-b", "⏎ clean up")
 		if strings.Contains(screen(m), "discarding") {
@@ -517,10 +518,10 @@ func TestCleaningUpAbandonedSessions(t *testing.T) {
 	})
 
 	t.Run("keeps unsaved work unless chosen", func(t *testing.T) {
-		f := &fakeSessions{leftovers: []session.Leftover{leftover("a", false), leftover("b", true)}}
+		f := &fakeSessions{leftovers: []reconcile.SessionLeftover{leftover("a", false), leftover("b", true)}}
 		m := press(t, cleanSessionsModel(t, f), "c")
 		assertScreen(t, m, "! uncommitted changes", "› Clean ones only (keep 1 with unsaved work)", "All, discarding unsaved work")
-		f.res = session.CleanupResult{Removed: f.leftovers[:1], Kept: f.leftovers[1:]}
+		f.res = reconcile.SessionCleanup{Removed: f.leftovers[:1], Kept: f.leftovers[1:]}
 		m = pressRunning(t, m, "enter")
 		assertScreen(t, m, "✓ cleaned up 1 session(s) · kept 1 with unsaved work")
 
@@ -533,7 +534,7 @@ func TestCleaningUpAbandonedSessions(t *testing.T) {
 	})
 
 	t.Run("esc cancels", func(t *testing.T) {
-		f := &fakeSessions{leftovers: []session.Leftover{leftover("a", false)}}
+		f := &fakeSessions{leftovers: []reconcile.SessionLeftover{leftover("a", false)}}
 		m := press(t, cleanSessionsModel(t, f), "c", "esc")
 		if m.dialog.kind != dialogNone || len(f.cleaned) != 0 {
 			t.Errorf("dialog = %v, cleaned = %v", m.dialog.kind, f.cleaned)
@@ -541,8 +542,8 @@ func TestCleaningUpAbandonedSessions(t *testing.T) {
 	})
 
 	t.Run("shows failures", func(t *testing.T) {
-		f := &fakeSessions{leftovers: []session.Leftover{leftover("a", false)}}
-		f.res = session.CleanupResult{Failed: []session.CleanupFailure{{Leftover: f.leftovers[0], Err: errors.New("busy")}}}
+		f := &fakeSessions{leftovers: []reconcile.SessionLeftover{leftover("a", false)}}
+		f.res = reconcile.SessionCleanup{Failed: []reconcile.SessionCleanupFailure{{SessionLeftover: f.leftovers[0], Err: errors.New("busy")}}}
 		m := pressRunning(t, press(t, cleanSessionsModel(t, f), "c"), "enter")
 		assertScreen(t, m, "✗ 1 failed: h-a busy")
 	})
