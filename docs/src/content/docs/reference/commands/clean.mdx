@@ -17,7 +17,7 @@ The [merge ensurer](/reference/commands/ensure-merge/#recovering-unfinished-runs
 
 ## Local branches
 
-A run deletes its local branch together with its worktree, unless the branch has commits the run did not push. `vteam clean` deletes the ones that are left, for example from older versions or killed runs. It only considers branches in the format vteam gives them, `vteam/<title-slug>-<YYYYMMDD-HHMMSS>-<agent>` and `vteam-session/<YYYYMMDD-HHMMSS>-<agent>`. Any other branch is left alone, even if its name starts with `vteam/`. Branches on the remote are never touched.
+A run deletes its local branch together with its worktree, unless the branch has commits the run did not push. `vteam clean` deletes the ones that are left, for example from older versions or killed runs. It only considers branches in the format vteam gives them, `vteam/<title-slug>-<YYYYMMDD-HHMMSS>-<agent>` (without the slug when the title has no Latin letters or digits) and `vteam-session/<YYYYMMDD-HHMMSS>-<agent>`. Any other branch is left alone, even if its name starts with `vteam/`. Branches on the remote are never touched.
 
 A branch is kept when:
 

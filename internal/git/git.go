@@ -206,9 +206,9 @@ func (g *Git) DeleteBranchAt(ctx context.Context, repoRoot, branch string, commi
 	return true, g.DeleteBranch(ctx, repoRoot, branch)
 }
 
-// runBranch matches the branches vteam creates: vteam/<slug>-<runId>, with the run ID slugified too, and
-// vteam-session/<runId>.
-var runBranch = regexp.MustCompile(`^(vteam/[a-z0-9]+(-[a-z0-9]+)*-` + runStamp + `(-[a-z0-9]+)+|vteam-session/` + runStamp + `-[a-z0-9][a-z0-9._-]*)$`)
+// runBranch matches the branches vteam creates: vteam/<slug>-<runId>, with the run ID slugified too and
+// no slug for a title without Latin letters or digits, and vteam-session/<runId>.
+var runBranch = regexp.MustCompile(`^(vteam/([a-z0-9]+-)*` + runStamp + `(-[a-z0-9]+)+|vteam-session/` + runStamp + `-[a-z0-9][a-z0-9._-]*)$`)
 
 const runStamp = `20\d\d[01]\d[0-3]\d-[0-2]\d[0-5]\d[0-5]\d`
 

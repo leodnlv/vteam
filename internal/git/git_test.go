@@ -795,6 +795,7 @@ func TestLeftoverBranchesMatchesOnlyVteamsOwnFormat(t *testing.T) {
 	repo := gittest.Init(t)
 	want := []string{
 		"vteam-session/20260101-100000-my_agent.v2",
+		"vteam/20260101-100000-coder",
 		"vteam/fix-20260101-100000-coder",
 		"vteam/fix-the-2-things-20260101-235959-test-writer",
 	}

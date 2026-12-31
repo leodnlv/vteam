@@ -58,16 +58,18 @@ func TestDeleteLeftoverBranches(t *testing.T) {
 	settled := k.branch(t, "vteam-session/20260101-100000-coder", false)
 	checkedOut := k.branch(t, "vteam/f-checked-out-20260101-100000-coder", false)
 	gittest.Run(t, k.repo, "worktree", "add", "-q", filepath.Join(t.TempDir(), "elsewhere"), checkedOut)
+	noSlug := k.branch(t, "vteam/20260101-100000-coder", false)
+	noSlugUnpushed := k.branch(t, "vteam/20260101-110000-coder", true)
 	k.branch(t, "vteam/foo", false)
 	k.branch(t, "mine", false)
 	onRemote := gittest.Run(t, k.origin, "for-each-ref", "refs/heads/")
 
 	sweep := k.deleteBranches(t)
-	want := BranchSweep{Deleted: []string{settled, pushed, merged, empty}, Unpushed: []string{squashed, neverPushed}}
+	want := BranchSweep{Deleted: []string{settled, noSlug, pushed, merged, empty}, Unpushed: []string{noSlugUnpushed, squashed, neverPushed}}
 	if diff := cmp.Diff(want, sweep); diff != "" {
 		t.Error(diff)
 	}
-	left := strings.Join([]string{"main", "mine", squashed, neverPushed, checkedOut, k.run.BranchName, "vteam/foo"}, "\n")
+	left := strings.Join([]string{"main", "mine", noSlugUnpushed, squashed, neverPushed, checkedOut, k.run.BranchName, "vteam/foo"}, "\n")
 	if diff := cmp.Diff(left, k.localBranches(t)); diff != "" {
 		t.Error(diff)
 	}
@@ -94,8 +96,9 @@ func TestDeleteLeftoverBranchesWithoutTheRemote(t *testing.T) {
 func TestDeleteLeftoverBranchesKeepsThoseInUse(t *testing.T) {
 	t.Parallel()
 	k := newKilledRun(t)
-	// Neither has a worktree yet, as while git or workmux is creating it.
+	// None has a worktree yet, as while git or workmux is creating it.
 	k.branch(t, "vteam/fix-20260102-100000-my-agent", false)
+	k.branch(t, "vteam/20260102-100000-my-agent", false)
 	k.branch(t, "vteam-session/20260102-100000-my.agent", false)
 	k.save(t, model.RunState{RunID: "20260102-100000-my.agent", Agent: "my.agent", Status: model.RunStarted, StartedAt: "2026-01-02T10:00:00.000Z"})
 	k.holdLock(t, "my.agent", time.Now())

@@ -78,7 +78,8 @@ func branchInUse(state string) func(branch string) bool {
 	}
 	return func(branch string) bool {
 		return slices.Contains(branches, branch) || slices.ContainsFunc(runIDs, func(id string) bool {
-			return branch == "vteam-session/"+id || strings.HasSuffix(branch, "-"+slugify.Slugify(id))
+			slug := slugify.Slugify(id)
+			return branch == "vteam-session/"+id || branch == "vteam/"+slug || strings.HasSuffix(branch, "-"+slug)
 		})
 	}
 }
