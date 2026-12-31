@@ -2,12 +2,23 @@ package reconcile
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/tasks"
 )
 
+// ReleaseMode is what releasing a task does to its retry count.
+type ReleaseMode int
+
+const (
+	ReleaseUnchanged ReleaseMode = iota
+	// ReleaseAsRetry is for unattended callers: it ends the loop of a task whose run is killed every time.
+	ReleaseAsRetry
+)
+
 type OrphanSweep struct {
+	// Released are as they were read right before the update, with the new retry count.
 	Released    []model.Task
 	ForeignHost []model.Task
 	Unclaimed   []model.Task
@@ -24,7 +35,7 @@ type TaskFailure struct {
 
 // ReleaseOrphaned returns those of the active tasks that a dead process on this host claimed to todo. Tasks in review
 // hold no claim and are skipped. It returns ctx's error when stopped between two tasks.
-func ReleaseOrphaned(ctx context.Context, m tasks.Manager, active []model.Task, isAlive func(int) bool, host string) (OrphanSweep, error) {
+func ReleaseOrphaned(ctx context.Context, m tasks.Manager, active []model.Task, isAlive func(int) bool, host string, mode ReleaseMode) (OrphanSweep, error) {
 	var sweep OrphanSweep
 	for _, t := range active {
 		switch tasks.HolderOf(t, host, isAlive) {
@@ -38,11 +49,11 @@ func ReleaseOrphaned(ctx context.Context, m tasks.Manager, active []model.Task, 
 			if ctx.Err() != nil {
 				return sweep, ctx.Err()
 			}
-			released, err := releaseDead(context.WithoutCancel(ctx), m, t)
+			current, released, err := releaseDead(context.WithoutCancel(ctx), m, t, mode)
 			if err != nil {
 				sweep.Failed = append(sweep.Failed, TaskFailure{Task: t, Err: err})
 			} else if released {
-				sweep.Released = append(sweep.Released, t)
+				sweep.Released = append(sweep.Released, current)
 			}
 		}
 	}
@@ -51,15 +62,17 @@ func ReleaseOrphaned(ctx context.Context, m tasks.Manager, active []model.Task, 
 
 // releaseDead reads the task again first: t may date from before the run settled the task and exited, and only a claim
 // that is still there after its process died is orphaned.
-func releaseDead(ctx context.Context, m tasks.Manager, t model.Task) (bool, error) {
-	current, err := m.Get(ctx, t.Ref)
-	if err != nil {
-		return false, err
+func releaseDead(ctx context.Context, m tasks.Manager, t model.Task, mode ReleaseMode) (current model.Task, released bool, err error) {
+	current, err = m.Get(ctx, t.Ref)
+	if err != nil || current.Status != model.StatusActive || !sameClaim(t, current) {
+		return current, false, err
 	}
-	if current.Status != model.StatusActive || !sameClaim(t, current) {
-		return false, nil
+	u := tasks.Update{Status: model.StatusTodo, RemoveMetadata: tasks.ClaimKeys}
+	if mode == ReleaseAsRetry {
+		current.RetryCount++
+		u.Metadata = map[string]string{model.MetaRetryCount: strconv.Itoa(current.RetryCount)}
 	}
-	return true, m.Update(ctx, t.Ref, tasks.Update{Status: model.StatusTodo, RemoveMetadata: tasks.ClaimKeys})
+	return current, true, m.Update(ctx, t.Ref, u)
 }
 
 func sameClaim(a, b model.Task) bool {

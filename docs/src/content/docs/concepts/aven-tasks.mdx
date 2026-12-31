@@ -15,7 +15,7 @@ vteam stores every task in [aven](/start/installation/#prerequisites) and never 
 | priority               | From severity: `critical`→`urgent`, `high`→`high`, `medium`→`medium`, `low`→`low` (aven `none` reads back as `low`) |
 | description            | Markdown with `## Description`, `## Suggested Fix` (optional), `## Affected Files` |
 | metadata `found-by`    | Name of the agent that created the task (usable in `taskFilter`) |
-| metadata `retry-count` | Incremented each time the coder finishes with no changes |
+| metadata `retry-count` | Incremented each time the coder finishes with no changes, and when the merge ensurer returns the task of a killed run |
 | metadata `completed`, `branch`, `pr-url` | Added when a run finishes the task (`branch` only if it pushed, `pr-url` only if a PR was created). A `todo` task with `pr-url` is a [follow-up](/guides/review-follow-ups/) on that PR |
 | metadata `merged`      | `true` once the merge ensurer sees the task's PR merged and sets the task to `done` |
 | notes                  | One per run that returned output: `<agent>: <status>`, the agent's summary, blocker reason and PR URL if any. All notes, yours included, are shown to the agent that next picks the task |

@@ -9,9 +9,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/leodnlv/vteam/internal/ansi"
 	"github.com/leodnlv/vteam/internal/config"
@@ -19,6 +21,7 @@ import (
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/platform"
 	"github.com/leodnlv/vteam/internal/reconcile"
+	"github.com/leodnlv/vteam/internal/runstate"
 	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/statedir"
 	"github.com/leodnlv/vteam/internal/tasks"
@@ -68,7 +71,12 @@ func Sweep(ctx context.Context, d Deps) (Result, error) {
 		return res, nil
 	}
 	killedRuns := sync.OnceFunc(func() { d.Log.Section("Killed runs") })
-	res.RemovedWorktrees = recoverWorktrees(ctx, d, killedRuns)
+	worktrees := recoverWorktrees(ctx, d, killedRuns)
+	for _, w := range worktrees {
+		if w.Kept == "" {
+			res.RemovedWorktrees = append(res.RemovedWorktrees, w.Path)
+		}
+	}
 	if ctx.Err() != nil {
 		return res, nil
 	}
@@ -76,7 +84,7 @@ func Sweep(ctx context.Context, d Deps) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	res.Released, res.Failed = releaseTasks(ctx, d, active, killedRuns)
+	res.Released, res.Failed = releaseTasks(ctx, d, active, worktrees, killedRuns)
 	if ctx.Err() != nil {
 		return res, nil
 	}
@@ -260,12 +268,11 @@ func sweepSessions(ctx context.Context, d Deps) []session.Session {
 }
 
 // recoverWorktrees removes the worktrees of killed runs that hold nothing unsaved.
-func recoverWorktrees(ctx context.Context, d Deps, section func()) []string {
+func recoverWorktrees(ctx context.Context, d Deps, section func()) []reconcile.WorktreeCheck {
 	if d.Git == nil {
 		return nil
 	}
 	checks, err := reconcile.RecoverWorktrees(ctx, d.Cwd, d.State, d.Git)
-	var removed []string
 	for _, c := range checks {
 		section()
 		name := ansi.Bold(statedir.Short(c.Path))
@@ -276,7 +283,6 @@ func recoverWorktrees(ctx context.Context, d Deps, section func()) []string {
 			d.Log.Field("action", "worktree kept, 'vteam clean' removes it with everything in it")
 			continue
 		}
-		removed = append(removed, c.Path)
 		d.Log.OK(name)
 		d.Log.Field("run", c.RunID)
 		d.Log.Field("action", "worktree removed")
@@ -289,16 +295,22 @@ func recoverWorktrees(ctx context.Context, d Deps, section func()) []string {
 			d.Log.Warn("skipped the worktrees of killed runs: " + err.Error())
 		}
 	}
-	return removed
+	return checks
 }
 
-func releaseTasks(ctx context.Context, d Deps, active []model.Task, section func()) (released, failed []model.Task) {
-	sweep, err := reconcile.ReleaseOrphaned(ctx, d.Tasks, active, d.IsAlive, d.Host)
+// releaseTasks returns the tasks of killed runs to todo. Each counts as a retry, or a task whose run is killed every time
+// would be picked on every tick forever.
+func releaseTasks(ctx context.Context, d Deps, active []model.Task, worktrees []reconcile.WorktreeCheck, section func()) (released, failed []model.Task) {
+	sweep, err := reconcile.ReleaseOrphaned(ctx, d.Tasks, active, d.IsAlive, d.Host, reconcile.ReleaseAsRetry)
 	for _, t := range sweep.Released {
 		section()
+		runID := t.Metadata[model.MetaClaimedBy]
+		retries := fmt.Sprintf("%d/%d", t.RetryCount, d.Config.Tasks.MaxRetries)
+		addNote(context.WithoutCancel(ctx), d, t, killedNote(runID, worktreeFate(d.State, runID, worktrees), retries))
 		d.Log.OK(ansi.Bold(t.Ref) + " " + t.Title)
-		d.Log.Field("run", t.Metadata[model.MetaClaimedBy])
+		d.Log.Field("run", runID)
 		d.Log.Field("action", "task moved to todo")
+		d.Log.Field("retries", retries)
 	}
 	for _, f := range sweep.Failed {
 		section()
@@ -311,6 +323,38 @@ func releaseTasks(ctx context.Context, d Deps, active []model.Task, section func
 		d.Log.Warn("stopped before returning the remaining tasks")
 	}
 	return sweep.Released, failed
+}
+
+func killedNote(runID, worktree, retries string) string {
+	agent, _, ok := runstate.ParseFilename(runID + ".json")
+	if !ok {
+		agent = Name
+	}
+	return tasks.NoteHeadline(agent, "killed") + "\n\nThe run was killed before it finished. " + worktree +
+		"\n\nThis counts as a retry (" + retries + ")."
+}
+
+// worktreeFate says what became of the run's worktree. One this sweep did not check may be gone already, or still there,
+// e.g. because the checks failed.
+func worktreeFate(state, runID string, checks []reconcile.WorktreeCheck) string {
+	for _, c := range checks {
+		switch {
+		case c.RunID != runID:
+		case c.Kept == "":
+			return "Its worktree was removed."
+		default:
+			return "Its worktree was kept at " + c.Path + ": " + c.Kept + "."
+		}
+	}
+	for _, run := range runstate.ListSince(state, time.Time{}) {
+		if run.RunID != runID || run.WorktreePath == "" {
+			continue
+		}
+		if _, err := os.Stat(run.WorktreePath); err == nil {
+			return "Its worktree was kept at " + run.WorktreePath + "."
+		}
+	}
+	return "It left no worktree behind."
 }
 
 func sessionName(s session.Session) string {

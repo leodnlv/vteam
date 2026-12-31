@@ -111,7 +111,7 @@ func sweepTasks(ctx context.Context, d Deps) (reconcile.OrphanSweep, error) {
 	if err != nil {
 		return reconcile.OrphanSweep{}, err
 	}
-	sweep, err := reconcile.ReleaseOrphaned(ctx, manager, active, d.IsAlive, d.Host)
+	sweep, err := reconcile.ReleaseOrphaned(ctx, manager, active, d.IsAlive, d.Host, reconcile.ReleaseUnchanged)
 	if err == nil && len(sweep.Failed) > 0 {
 		err = sweep.Failed[0].Err
 	}

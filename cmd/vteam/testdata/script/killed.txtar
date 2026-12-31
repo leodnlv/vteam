@@ -39,6 +39,7 @@ exec vteam ensure-merge
 stdout 'Killed runs'
 stdout 'action    worktree removed'
 stdout 'action    task moved to todo'
+stdout 'retries   1/2'
 stdout 'recovered 1 task\(s\) and 1 worktree\(s\) of killed runs'
 exec git worktree list
 ! stdout 'projects/e2e/worktrees'
@@ -47,7 +48,7 @@ stdout 'coder  \S+ \[high\] Missing null check'
 exec vteam ensure-merge
 ! stdout 'Killed runs'
 
-# Killed with uncommitted changes: the task is returned, the worktree stays until vteam clean.
+# Killed with uncommitted changes: the task is returned, the worktree stays until vteam clean. That was the last retry.
 cp ../files/kill-dirty.sh $FAKE_DIR/claude/3.sh
 cp ../files/fix.json $FAKE_DIR/claude/3.json
 ! exec vteam run coder
@@ -56,6 +57,11 @@ stdout 'reason    it has uncommitted changes'
 stdout 'action    task moved to todo'
 exec git worktree list
 stdout 'projects/e2e/worktrees/vteam/'
+grep '(?s)coder: killed.*Its worktree was removed.*This counts as a retry \(1/2\)' $FAKE_DIR/claude/prompts.log
+exec vteam status
+stdout 'hit max retries \(2/2\) and will not be picked'
+exec vteam run coder
+stdout 'no eligible tasks, nothing to do'
 exec vteam clean
 stdout 'Removed 1 worktree'
 exec git worktree list
@@ -69,7 +75,7 @@ You are an agent.
 {
   "baseBranch": "main",
   "platform": "github",
-  "tasks": { "maxRetries": 3, "project": "e2e" }
+  "tasks": { "maxRetries": 2, "project": "e2e" }
 }
 -- files/improver.json --
 { "output": "task" }

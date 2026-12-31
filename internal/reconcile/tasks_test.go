@@ -43,7 +43,7 @@ func TestReleaseOrphaned(t *testing.T) {
 
 	t.Run("returns tasks claimed by a dead process on this host to todo", func(t *testing.T) {
 		fake := taskstest.New(active("A", claim("200", "box")))
-		sweep, err := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box")
+		sweep, err := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box", ReleaseUnchanged)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +61,7 @@ func TestReleaseOrphaned(t *testing.T) {
 
 	t.Run("leaves tasks claimed by a live process", func(t *testing.T) {
 		fake := taskstest.New(active("A", claim("100", "box")))
-		sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box")
+		sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box", ReleaseUnchanged)
 		if len(sweep.Released)+len(sweep.ForeignHost)+len(sweep.Unclaimed) != 0 || len(fake.Updates()) != 0 {
 			t.Errorf("sweep = %+v", sweep)
 		}
@@ -69,7 +69,7 @@ func TestReleaseOrphaned(t *testing.T) {
 
 	t.Run("leaves tasks claimed on another host", func(t *testing.T) {
 		fake := taskstest.New(active("A", claim("200", "other")))
-		sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box")
+		sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box", ReleaseUnchanged)
 		if diff := cmp.Diff([]string{"A"}, refs(sweep.ForeignHost)); diff != "" || len(fake.Updates()) != 0 {
 			t.Errorf("sweep = %+v", sweep)
 		}
@@ -77,7 +77,7 @@ func TestReleaseOrphaned(t *testing.T) {
 
 	t.Run("leaves active tasks without a vteam claim", func(t *testing.T) {
 		fake := taskstest.New(active("A", nil), active("B", map[string]string{"claimed-pid": "garbage"}))
-		sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box")
+		sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box", ReleaseUnchanged)
 		if diff := cmp.Diff([]string{"A", "B"}, refs(sweep.Unclaimed)); diff != "" || len(fake.Updates()) != 0 {
 			t.Errorf("sweep = %+v", sweep)
 		}
@@ -87,7 +87,7 @@ func TestReleaseOrphaned(t *testing.T) {
 		review := active("A", map[string]string{"pr-url": "https://example.com/pr/1"})
 		review.Labels = []string{tasks.ReviewLabel}
 		fake := taskstest.New(review)
-		sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box")
+		sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box", ReleaseUnchanged)
 		if len(sweep.Released)+len(sweep.ForeignHost)+len(sweep.Unclaimed)+len(sweep.Sessions) != 0 || len(fake.Updates()) != 0 {
 			t.Errorf("sweep = %+v", sweep)
 		}
@@ -97,7 +97,7 @@ func TestReleaseOrphaned(t *testing.T) {
 		todo := active("A", claim("200", "box"))
 		todo.Status = model.StatusTodo
 		fake := taskstest.New(todo)
-		if sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box"); len(sweep.Released) != 0 {
+		if sweep, _ := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box", ReleaseUnchanged); len(sweep.Released) != 0 {
 			t.Errorf("sweep = %+v", sweep)
 		}
 	})
@@ -111,7 +111,7 @@ func TestReleaseOrphanedGoesOnAfterAFailure(t *testing.T) {
 		}
 		return nil
 	}
-	sweep, err := ReleaseOrphaned(context.Background(), fake, activeTasks(t, fake), alive, "box")
+	sweep, err := ReleaseOrphaned(context.Background(), fake, activeTasks(t, fake), alive, "box", ReleaseUnchanged)
 	if err != nil || len(sweep.Failed) != 1 || sweep.Failed[0].Task.Ref != "A" || !cmp.Equal([]string{"B"}, refs(sweep.Released)) {
 		t.Errorf("sweep = %+v, err = %v", sweep, err)
 	}
@@ -136,11 +136,24 @@ func TestReleaseOrphanedLeavesATaskItsRunSettledMeanwhile(t *testing.T) {
 				}
 				return false
 			}
-			sweep, err := ReleaseOrphaned(ctx, fake, listed, exits, "box")
+			sweep, err := ReleaseOrphaned(ctx, fake, listed, exits, "box", ReleaseUnchanged)
 			if err != nil || len(sweep.Released)+len(sweep.Failed) != 0 || len(fake.Updates()) != 1 {
 				t.Errorf("sweep = %+v, err = %v, updates = %+v", sweep, err, fake.Updates())
 			}
 		})
+	}
+}
+
+func TestReleaseAsRetryCountsFromTheTaskAsReadAgain(t *testing.T) {
+	stale, current := active("A", claim("200", "box")), active("A", claim("200", "box"))
+	current.RetryCount = 2
+	fake := taskstest.New(current)
+	sweep, err := ReleaseOrphaned(context.Background(), fake, []model.Task{stale}, alive, "box", ReleaseAsRetry)
+	if err != nil || len(sweep.Released) != 1 || sweep.Released[0].RetryCount != 3 {
+		t.Errorf("sweep = %+v, err = %v", sweep, err)
+	}
+	if got := fake.Task("A").Metadata["retry-count"]; got != "3" {
+		t.Errorf("retry-count = %q", got)
 	}
 }
 
@@ -149,7 +162,7 @@ func TestReleaseOrphanedStopsBetweenTasks(t *testing.T) {
 	defer cancel()
 	fake := taskstest.New(active("A", claim("200", "box")), active("B", claim("200", "box")))
 	fake.FailUpdate = func(string, tasks.Update) error { cancel(); return nil }
-	sweep, err := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box")
+	sweep, err := ReleaseOrphaned(ctx, fake, activeTasks(t, fake), alive, "box", ReleaseUnchanged)
 	if !errors.Is(err, context.Canceled) || !cmp.Equal([]string{"A"}, refs(sweep.Released)) {
 		t.Errorf("sweep = %+v, err = %v", sweep, err)
 	}

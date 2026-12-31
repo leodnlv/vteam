@@ -127,6 +127,60 @@ func TestSweepRecoversKilledRuns(t *testing.T) {
 	}
 }
 
+func TestSweepCountsAKillAsARetryAndNotesIt(t *testing.T) {
+	const runID = "20260101-100000-coder"
+	for name, tc := range map[string]struct {
+		git  fakeGit
+		prep func(t *testing.T, state, path string)
+		want string
+	}{
+		"worktree removed": {want: "Its worktree was removed."},
+		"worktree kept":    {git: fakeGit{dirty: true}, want: "Its worktree was kept at PATH: it has uncommitted changes."},
+		"worktrees could not be listed": {git: fakeGit{err: errors.New("not a repository")},
+			want: "Its worktree was kept at PATH."},
+		"worktree already gone": {prep: func(t *testing.T, _, path string) {
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "It left no worktree behind."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := t.TempDir()
+			path := killedWorktree(t, state)
+			if tc.prep != nil {
+				tc.prep(t, state, path)
+			}
+			tc.git.leftovers = []string{path}
+			task := claimedTask("A", deadPID(t))
+			task.RetryCount = 1
+			task.Metadata["claimed-by"] = runID
+			fake := taskstest.New(task)
+			_, _, out := sweepKilled(t, context.Background(), state, fake, &tc.git)
+
+			want := []taskstest.UpdateCall{{Ref: "A", Update: tasks.Update{Status: "todo", Metadata: map[string]string{"retry-count": "2"}, RemoveMetadata: tasks.ClaimKeys}}}
+			if diff := cmp.Diff(want, fake.Updates()); diff != "" {
+				t.Error(diff)
+			}
+			note := "coder: killed\n\nThe run was killed before it finished. " + strings.ReplaceAll(tc.want, "PATH", path) + "\n\nThis counts as a retry (2/3)."
+			if diff := cmp.Diff([]taskstest.Note{{Ref: "A", Text: note}}, fake.Notes()); diff != "" {
+				t.Error(diff)
+			}
+			if !strings.Contains(out, "retries   2/3") {
+				t.Errorf("output:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestSweepOnlyWarnsWhenTheKilledNoteFails(t *testing.T) {
+	fake := taskstest.New(claimedTask("A", deadPID(t)))
+	fake.FailNotes = true
+	res, _, out := sweepKilled(t, context.Background(), t.TempDir(), fake, &fakeGit{})
+	if len(res.Released) != 1 || len(res.Failed) != 0 || !strings.Contains(out, "! failed to add note to task A") {
+		t.Errorf("result = %+v, output:\n%s", res, out)
+	}
+}
+
 func TestSweepGoesOnWhenARecoveryRuleFails(t *testing.T) {
 	state := t.TempDir()
 	path := killedWorktree(t, state)
