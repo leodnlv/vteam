@@ -1,6 +1,6 @@
 ---
 title: vteam clean
-description: Remove unused worktrees, break stale locks, and release orphaned tasks.
+description: Remove unused worktrees, delete leftover local branches, break stale locks, and release orphaned tasks.
 ---
 
 ```bash
@@ -8,8 +8,30 @@ vteam clean
 ```
 
 - Removes the git worktrees in the project's [state directory](/concepts/state/) that no running agent is using. A worktree belongs to a running agent when that agent's lock is held by a live process and its current run state points at it. This includes leftover checkouts of PR branches from follow-ups and reviews. Worktrees of [interactive sessions](/guides/interactive-mode/) that were not submitted are kept.
+- Deletes the [local branches](#local-branches) earlier runs left behind when all their commits are on the remote.
 - Breaks stale locks (held by a dead process, or missing their info file and older than 30 minutes).
 - Returns orphaned tasks to `todo`, with their retries unchanged: tasks that are `active` with a claim from this machine whose process is no longer running. Tasks claimed on another machine and `active` tasks without a vteam claim are listed but left alone.
 - Deletes [old logs and run states](/guides/logs/#how-long-logs-are-kept) of every agent, including agents that no longer exist, and prints how many.
 
 The [merge ensurer](/reference/commands/ensure-merge/#recovering-unfinished-runs) already returns the tasks of killed runs and removes the worktrees runs left behind when nothing in them is unsaved. Run `vteam clean` for the rest, if you do not run the ensurer, or if a lock is stuck. It removes worktrees with whatever is in them. It is safe to run while agents work.
+
+## Local branches
+
+A run deletes its local branch together with its worktree, unless the branch has commits the run did not push. `vteam clean` deletes the ones that are left, for example from older versions or killed runs. It only considers branches in the format vteam gives them, `vteam/<title-slug>-<YYYYMMDD-HHMMSS>-<agent>` and `vteam-session/<YYYYMMDD-HHMMSS>-<agent>`. Any other branch is left alone, even if its name starts with `vteam/`. Branches on the remote are never touched.
+
+A branch is kept when:
+
+- a worktree has it checked out
+- a running agent or an interactive session that was not submitted uses it
+- it has commits that no branch on the remote contains
+
+To check the last one, `vteam clean` fetches from `origin`. If the remote cannot be reached, it deletes no branches and says so.
+
+Branches with commits missing on the remote are listed with the command that deletes them:
+
+```
+Kept 1 local branch(es) with commits that are missing on the remote. A squash-merged PR leaves such a branch. To delete by hand:
+  git branch -D vteam/missing-null-check-20260101-100000-coder
+```
+
+Squash-merging a PR puts its changes on the base branch as a new commit, so once the PR's branch is deleted, the original commits are only in your local branch. If the PR was merged, you can delete it.

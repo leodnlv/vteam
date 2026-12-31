@@ -421,7 +421,7 @@ func statusCmd() *cobra.Command {
 func cleanCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "clean",
-		Short: "Remove worktrees, break stale locks, return orphaned active tasks to todo, and delete old run states and logs",
+		Short: "Remove worktrees, delete local branches of earlier runs, break stale locks, return orphaned active tasks to todo, and delete old run states and logs",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dir, err := cwd()
@@ -435,8 +435,9 @@ func cleanCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			g := git.New(log.Discard())
 			clean.Run(cmd.Context(), clean.Deps{
-				Cwd: dir, State: p.Dir(), Out: cmd.OutOrStdout(), Cleanup: git.New(log.Discard()).CleanupOrphaned,
+				Cwd: dir, State: p.Dir(), Out: cmd.OutOrStdout(), Cleanup: g.CleanupOrphaned, Git: g,
 				Tasks: func() (tasks.Manager, error) {
 					cfg, err := config.Load(dir)
 					if err != nil {

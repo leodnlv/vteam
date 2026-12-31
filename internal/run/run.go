@@ -47,6 +47,7 @@ type Worktrees interface {
 	CommitAll(ctx context.Context, dir, subject, body string) error
 	CreateBranch(ctx context.Context, repoRoot, branch, remoteBranch string) (string, error)
 	DeleteBranch(ctx context.Context, repoRoot, branch string) error
+	DeleteBranchAt(ctx context.Context, repoRoot, branch string, commits ...string) (bool, error)
 }
 
 type Deps struct {
@@ -216,6 +217,7 @@ type runner struct {
 	// prDir holds the worktree of a follow-up or review, so removing the worktree leaves it empty to delete.
 	prDir      string
 	worktree   *git.Session
+	pushedSHA  string
 	extraNotes []string
 	prURL      string
 	memUpdate  string
@@ -770,6 +772,7 @@ func (r *runner) publish(out model.AgentOutput, commitMessage *model.CommitMessa
 	if err := r.push(sha); err != nil {
 		return err
 	}
+	r.pushedSHA = sha
 	r.Log.OK("pushed " + wt.Branch)
 
 	var prErr error
@@ -1150,6 +1153,7 @@ func (r *runner) finish(stopped bool) {
 			r.Git.RemoveWorktree(r.ctx, r.Cwd, r.worktree.Path)
 			removeEmptyParents(r.worktree.Path, r.prDir)
 			r.Log.Step("worktree removed")
+			r.deleteLocalBranch()
 		}
 	}
 	r.prune()
@@ -1163,6 +1167,24 @@ func (r *runner) finish(stopped bool) {
 			failure = r.outcome.Error
 		}
 		r.Log.Finished(r.agent.Name, failure)
+	}
+}
+
+// deleteLocalBranch deletes the branch created with the worktree, unless it holds commits this run did not push.
+// Follow-ups and reviews check out a detached HEAD, so a local branch named like the PR's is not theirs.
+func (r *runner) deleteLocalBranch() {
+	if r.prDir != "" {
+		return
+	}
+	deleted, err := r.Git.DeleteBranchAt(r.ctx, r.Cwd, r.worktree.Branch, r.worktree.StartSHA, r.pushedSHA)
+	switch {
+	case err != nil:
+		r.Log.Warn("failed to delete the local branch: " + err.Error())
+	case !deleted:
+		r.Log.Warn("local branch kept, it has commits that were not pushed")
+		r.Log.Field("branch", r.worktree.Branch)
+	default:
+		r.Log.Step("local branch deleted")
 	}
 }
 

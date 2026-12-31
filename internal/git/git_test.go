@@ -664,6 +664,9 @@ func TestCancelledCreationLeavesNoWorktree(t *testing.T) {
 			if list := must(g.ListWorktrees(ctx, local))(t); len(list) != 1 {
 				t.Errorf("worktrees = %+v, want only the main checkout", list)
 			}
+			if left := gittest.Run(t, local, "branch", "--list", "vteam/*"); left != "" {
+				t.Errorf("branch left behind: %s", left)
+			}
 		})
 	}
 }
@@ -769,5 +772,48 @@ func TestDeleteBranch(t *testing.T) {
 	}
 	if out := gittest.Run(t, local, "branch", "--list", "vteam/gone"); strings.TrimSpace(out) != "" {
 		t.Errorf("branch still there: %q", out)
+	}
+}
+
+func TestDeleteBranchAt(t *testing.T) {
+	g := newParallelGit(t)
+	local, _ := gittest.InitWithOrigin(t)
+	start := must(g.CreateBranch(ctx, local, "vteam/fix", "main"))(t)
+	if must(g.DeleteBranchAt(ctx, local, "vteam/fix", "", "0123456789"))(t) {
+		t.Error("deleted a branch that is at another commit")
+	}
+	if !must(g.DeleteBranchAt(ctx, local, "vteam/fix", start, ""))(t) {
+		t.Error("kept a branch that is at the commit")
+	}
+	if _, err := g.DeleteBranchAt(ctx, local, "vteam/fix", start); err == nil {
+		t.Error("expected an error for a missing branch")
+	}
+}
+
+func TestLeftoverBranchesMatchesOnlyVteamsOwnFormat(t *testing.T) {
+	g := newParallelGit(t)
+	repo := gittest.Init(t)
+	want := []string{
+		"vteam-session/20260101-100000-my_agent.v2",
+		"vteam/fix-20260101-100000-coder",
+		"vteam/fix-the-2-things-20260101-235959-test-writer",
+	}
+	for _, branch := range append([]string{
+		"fix-20260101-100000-coder",
+		"mine/vteam/fix-20260101-100000-coder",
+		"vteam-session/mine",
+		"vteam-session/fix-20260101-100000-coder",
+		"vteam/20260101-100000",
+		"vteam/Upper-20260101-100000-coder",
+		"vteam/fix-20260101-100000",
+		"vteam/fix-20260101-coder",
+		"vteam/fix-20269901-100000-coder",
+		"vteam/fix/20260101-100000-coder",
+		"vteam/foo",
+	}, want...) {
+		gittest.Run(t, repo, "branch", branch)
+	}
+	if diff := cmp.Diff(want, must(g.LeftoverBranches(ctx, repo))(t)); diff != "" {
+		t.Error(diff)
 	}
 }

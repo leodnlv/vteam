@@ -26,7 +26,7 @@ It also marks [interactive sessions](/guides/interactive-mode/) whose window was
 When a `vteam run` process is killed hard (`kill -9`, a reboot), it cannot clean up after itself. Each `vteam ensure-merge` does it instead:
 
 - **Task**: an `active` task whose claim names a dead process on this machine goes back to `todo` with a note that says what happened to the worktree. This counts as a retry (`retry-count` + 1), so a task whose run is killed every time stops being picked at `tasks.maxRetries` and shows up in `vteam status`.
-- **Worktree**: the worktree the run left behind is removed, also when the run was killed after its work was done (during its on-finish hook, memory curation, or cleanup). This happens only when it has no uncommitted changes and all its commits are on the remote. Otherwise, or when vteam cannot tell, it stays and the log says why. Files git ignores do not count as changes.
+- **Worktree**: the worktree the run left behind is removed, also when the run was killed after its work was done (during its on-finish hook, memory curation, or cleanup). This happens only when it has no uncommitted changes and all its commits are on the remote. Otherwise, or when vteam cannot tell, it stays and the log says why. Files git ignores do not count as changes. The run's local branch is deleted with the worktree.
 
 A worktree you kept when stopping a run, one that belongs to an interactive session, and one vteam has no record of a run for are never removed here. [`vteam clean`](/reference/commands/clean/) removes the worktrees left over, except those of interactive sessions, whatever is in them, so save what you need first.
 

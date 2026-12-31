@@ -1,4 +1,4 @@
-// Package clean removes worktrees no running agent uses, breaks stale locks, releases orphaned active tasks, and
+// Package clean removes worktrees no running agent uses, deletes the local branches of earlier runs, breaks stale locks, releases orphaned active tasks, and
 // deletes old run states and logs.
 package clean
 
@@ -20,6 +20,7 @@ type Deps struct {
 	State   string
 	Out     io.Writer
 	Cleanup reconcile.RemoveWorktrees
+	Git     reconcile.BranchGit
 	// Tasks returns the task manager, or an error when the config cannot be loaded.
 	Tasks   func() (tasks.Manager, error)
 	IsAlive func(pid int) bool
@@ -47,12 +48,43 @@ func Run(ctx context.Context, d Deps) {
 		} else {
 			p("No orphaned worktrees found.")
 		}
+		deleteLeftoverBranches(ctx, d, p)
 	}
 
 	breakStaleLocks(d.State, p)
 	releaseOrphanedTasks(ctx, d, p)
 	pruneOldFiles(d.State, p)
 	p("\nDone.")
+}
+
+func deleteLeftoverBranches(ctx context.Context, d Deps, p func(string, ...any)) {
+	sweep, err := reconcile.DeleteLeftoverBranches(ctx, d.Cwd, d.State, d.Git)
+	if err != nil {
+		p("Skipped branch cleanup: %s", err)
+		return
+	}
+	if sweep.CheckErr != nil {
+		p("Kept %d local branch(es) of earlier runs, cannot tell whether their commits are on the remote: %s", len(sweep.Unchecked), sweep.CheckErr)
+		return
+	}
+	if len(sweep.Deleted)+len(sweep.Unpushed)+len(sweep.Failed) == 0 {
+		p("No leftover local branches found.")
+	}
+	if len(sweep.Deleted) > 0 {
+		p("Deleted %d local branch(es) of earlier runs.", len(sweep.Deleted))
+	}
+	if len(sweep.Unpushed) > 0 {
+		p("Kept %d local branch(es) with commits that are missing on the remote. A squash-merged PR leaves such a branch. To delete by hand:", len(sweep.Unpushed))
+		for _, branch := range sweep.Unpushed {
+			p("  git branch -D %s", branch)
+		}
+	}
+	if len(sweep.Failed) > 0 {
+		p("Failed to delete %d local branch(es):", len(sweep.Failed))
+		for _, f := range sweep.Failed {
+			p("  %s: %s", f.Branch, f.Err)
+		}
+	}
 }
 
 func pruneOldFiles(state string, p func(string, ...any)) {

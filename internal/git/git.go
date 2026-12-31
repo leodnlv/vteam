@@ -23,6 +23,8 @@ type Session struct {
 	// RemoteSHA is the branch's commit on origin when the session started, "" for a new branch.
 	// Pushes use it as the --force-with-lease expectation.
 	RemoteSHA string
+	// StartSHA is the commit CreateWorktree started the branch at.
+	StartSHA string
 }
 
 type Worktree struct {
@@ -85,9 +87,16 @@ func (g *Git) CreateWorktree(ctx context.Context, repoRoot, taskSlug, baseBranch
 	}
 	if _, err := g.run(ctx, repoRoot, "worktree", "add", "--no-track", "-b", branch, path, "origin/"+baseBranch); err != nil {
 		g.RemoveWorktree(context.WithoutCancel(ctx), repoRoot, path)
+		_ = g.DeleteBranch(context.WithoutCancel(ctx), repoRoot, branch)
 		return Session{}, err
 	}
-	return Session{Path: path, Branch: branch}, nil
+	sha, err := g.CommitSHA(context.WithoutCancel(ctx), path)
+	if err != nil {
+		g.RemoveWorktree(context.WithoutCancel(ctx), repoRoot, path)
+		_ = g.DeleteBranch(context.WithoutCancel(ctx), repoRoot, branch)
+		return Session{}, err
+	}
+	return Session{Path: path, Branch: branch, StartSHA: sha}, nil
 }
 
 func (g *Git) CheckoutWorktree(ctx context.Context, repoRoot, remoteBranch, worktreeDir string) (Session, error) {
@@ -186,6 +195,42 @@ func (g *Git) ensureCleanPath(ctx context.Context, repoRoot, path string) error 
 func (g *Git) DeleteBranch(ctx context.Context, repoRoot, branch string) error {
 	_, err := g.run(ctx, repoRoot, "branch", "-D", branch)
 	return err
+}
+
+// DeleteBranchAt deletes a local branch if it is at one of the commits, and reports whether it was.
+func (g *Git) DeleteBranchAt(ctx context.Context, repoRoot, branch string, commits ...string) (bool, error) {
+	tip, err := g.run(ctx, repoRoot, "rev-parse", "--verify", "refs/heads/"+branch)
+	if err != nil || !slices.Contains(commits, strings.TrimSpace(tip)) {
+		return false, err
+	}
+	return true, g.DeleteBranch(ctx, repoRoot, branch)
+}
+
+// runBranch matches the branches vteam creates: vteam/<slug>-<runId>, with the run ID slugified too, and
+// vteam-session/<runId>.
+var runBranch = regexp.MustCompile(`^(vteam/[a-z0-9]+(-[a-z0-9]+)*-` + runStamp + `(-[a-z0-9]+)+|vteam-session/` + runStamp + `-[a-z0-9][a-z0-9._-]*)$`)
+
+const runStamp = `20\d\d[01]\d[0-3]\d-[0-2]\d[0-5]\d[0-5]\d`
+
+// LeftoverBranches lists the local branches in the format of a run's branch that no worktree has checked out.
+func (g *Git) LeftoverBranches(ctx context.Context, repoRoot string) ([]string, error) {
+	out, err := g.run(ctx, repoRoot, "for-each-ref", "--format=%(refname)", "refs/heads/vteam/", "refs/heads/vteam-session/")
+	if err != nil {
+		return nil, err
+	}
+	worktrees, err := g.ListWorktrees(ctx, repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	var branches []string
+	for _, ref := range strings.Fields(out) {
+		branch := strings.TrimPrefix(ref, "refs/heads/")
+		checkedOut := slices.ContainsFunc(worktrees, func(wt Worktree) bool { return wt.Branch == ref })
+		if runBranch.MatchString(branch) && !checkedOut {
+			branches = append(branches, branch)
+		}
+	}
+	return branches, nil
 }
 
 func (g *Git) RemoveWorktree(ctx context.Context, repoRoot, path string) {
@@ -312,19 +357,52 @@ func (g *Git) HasUnpushedCommits(ctx context.Context, worktree string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	if _, err := g.run(ctx, worktree, "fetch", "--no-tags", "origin"); err != nil {
-		return false, err
-	}
-	branches, err := g.run(ctx, worktree, "ls-remote", "--heads", "origin")
+	onRemote, err := g.excludeRemote(ctx, worktree)
 	if err != nil {
 		return false, err
 	}
-	revisions := head + "\n"
+	return g.hasCommits(ctx, worktree, head, onRemote)
+}
+
+// UnpushedBranches returns those of the local branches with commits no branch on origin contains. It asks origin once,
+// the way HasUnpushedCommits does.
+func (g *Git) UnpushedBranches(ctx context.Context, repoRoot string, branches []string) ([]string, error) {
+	onRemote, err := g.excludeRemote(ctx, repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	var unpushed []string
+	for _, branch := range branches {
+		missing, err := g.hasCommits(ctx, repoRoot, "refs/heads/"+branch, onRemote)
+		if err != nil {
+			return nil, err
+		}
+		if missing {
+			unpushed = append(unpushed, branch)
+		}
+	}
+	return unpushed, nil
+}
+
+// excludeRemote fetches and returns the rev-list input that leaves out every commit on a branch of origin.
+func (g *Git) excludeRemote(ctx context.Context, dir string) (string, error) {
+	if _, err := g.run(ctx, dir, "fetch", "--no-tags", "origin"); err != nil {
+		return "", err
+	}
+	branches, err := g.run(ctx, dir, "ls-remote", "--heads", "origin")
+	if err != nil {
+		return "", err
+	}
+	var exclude strings.Builder
 	for line := range strings.Lines(branches) {
 		sha, _, _ := strings.Cut(line, "\t")
-		revisions += "^" + sha + "\n"
+		exclude.WriteString("^" + sha + "\n")
 	}
-	out, err := g.Exec.Run(ctx, execx.Cmd{Name: "git", Dir: worktree, Stdin: revisions,
+	return exclude.String(), nil
+}
+
+func (g *Git) hasCommits(ctx context.Context, dir, revision, exclude string) (bool, error) {
+	out, err := g.Exec.Run(ctx, execx.Cmd{Name: "git", Dir: dir, Stdin: revision + "\n" + exclude,
 		Args: []string{"rev-list", "--max-count=1", "--ignore-missing", "--stdin"}})
 	return strings.TrimSpace(out) != "", err
 }

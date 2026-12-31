@@ -67,6 +67,12 @@ func (f *fakeGit) RemoveSavedWorktree(_ context.Context, _, _, path string) erro
 	return os.RemoveAll(path)
 }
 
+func (f *fakeGit) CommitSHA(context.Context, string) (string, error) { return "sha", nil }
+
+func (f *fakeGit) DeleteBranchAt(context.Context, string, string, ...string) (bool, error) {
+	return true, nil
+}
+
 func claimedTask(ref string, pid int) model.Task {
 	return model.Task{Ref: ref, Title: "Task " + ref, Status: "active", Metadata: tasks.ClaimMetadata("run-"+ref, pid, "box")}
 }

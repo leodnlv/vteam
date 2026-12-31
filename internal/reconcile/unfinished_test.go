@@ -85,6 +85,9 @@ func TestRecoverWorktreesRemovesWhatIsOnTheRemote(t *testing.T) {
 			if gittest.Exists(k.run.WorktreePath) || gittest.Exists(filepath.Dir(k.run.WorktreePath)) {
 				t.Error("the worktree or its empty parent is still there")
 			}
+			if left := gittest.Run(t, k.repo, "branch", "--list", k.run.BranchName); left != "" {
+				t.Errorf("the local branch is still there: %s", left)
+			}
 			if again := k.recover(t); again != nil {
 				t.Errorf("second sweep = %+v", again)
 			}
@@ -142,6 +145,22 @@ func TestRecoverWorktreesKeepsAndReports(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecoverWorktreesLeavesALocalBranchOfThePRAlone(t *testing.T) {
+	k := newKilledRun(t)
+	gittest.Run(t, k.repo, "worktree", "remove", k.run.WorktreePath)
+	gittest.Run(t, k.repo, "branch", "--no-track", "feature-branch", "origin/feature-branch")
+	wt, err := k.git.CheckoutWorktree(context.Background(), k.repo, "feature-branch", filepath.Join(statedir.WorktreesDir(k.state), "followup-"+k.run.RunID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.run.WorktreePath, k.run.BranchName = wt.Path, wt.Branch
+	k.save(t, k.run)
+	if checks := k.recover(t); len(checks) != 1 || checks[0].Kept != "" {
+		t.Fatalf("checks = %+v", checks)
+	}
+	gittest.Run(t, k.repo, "rev-parse", "--verify", "refs/heads/feature-branch")
 }
 
 func TestRecoverWorktreesIgnoresWorktreesNoUnfinishedRunLeft(t *testing.T) {
