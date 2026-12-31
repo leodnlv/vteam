@@ -39,8 +39,8 @@ type LiveRun struct {
 	State *model.RunState
 }
 
-// FindLive turns live agent locks into running jobs, each with its newest run state started before the lock. The state
-// is nil while that is still an earlier run's, because the lock's own run has not written one yet.
+// FindLive turns live agent locks into running jobs, each with the state of the run that holds the lock. The state is
+// nil while that run has not written one yet.
 func FindLive(dir string) []LiveRun {
 	entries, err := os.ReadDir(LocksDir(dir))
 	if err != nil {
@@ -56,13 +56,25 @@ func FindLive(dir string) []LiveRun {
 		if !ok {
 			continue
 		}
-		state := FindLatest(dir, name, info.Time())
-		if state != nil && endedBefore(*state, info.Time()) {
-			state = nil
-		}
-		runs = append(runs, LiveRun{Name: name, Lock: info, State: state})
+		runs = append(runs, LiveRun{Name: name, Lock: info, State: holderState(dir, name, info)})
 	}
 	return runs
+}
+
+// holderState guesses for a lock without a run ID, written by an older version: it takes the newest run started before
+// the lock, unless that one ended before it.
+func holderState(dir, agent string, info lock.Info) *model.RunState {
+	if info.RunID != "" {
+		if state, ok := read(filepath.Join(RunsDir(dir), info.RunID+".json")); ok {
+			return &state
+		}
+		return nil
+	}
+	state := FindLatest(dir, agent, info.Time())
+	if state != nil && endedBefore(*state, info.Time()) {
+		return nil
+	}
+	return state
 }
 
 func endedBefore(state model.RunState, t time.Time) bool {
