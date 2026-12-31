@@ -408,5 +408,513 @@
       "systemPrompt": "You are the improver.\n\nFind one issue.",
       "userPrompt": "## Your Task\n\nTitle: Fix the thing\nSeverity: medium\n\n## Description\n\nIt is broken.\n\n## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Merge Conflicts\n\nThe pull request conflicted with `main`. The orchestrator merged `origin/main` into this branch without conflicts, and will push the merge even if you change nothing else.\n\n## Open Review Threads\n\nThe pull request has no unresolved review threads. Work from the task notes.\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\"."
     }
+  },
+  {
+    "name": "headless generic output with memory and thread replies",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this run to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
+    }
+  },
+  {
+    "name": "headless task output with thread replies",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "output": "task"
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nReturn your finding as a JSON object. Do NOT create or modify tasks yourself (no aven commands) — the orchestrator creates them from your output. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"task\",\n    \"body\": {\n      \"title\": \"short descriptive title\",\n      \"severity\": \"critical|high|medium|low\",\n      \"description\": \"detailed description of the issue and its impact\",\n      \"suggestedFix\": \"how to fix it\",\n      \"files\": [\"file:line\"]\n    }\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
+    }
+  },
+  {
+    "name": "headless task output with memory and thread replies",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "output": "task",
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nReturn your finding as a JSON object. Do NOT create or modify tasks yourself (no aven commands) — the orchestrator creates them from your output. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"task\",\n    \"body\": {\n      \"title\": \"short descriptive title\",\n      \"severity\": \"critical|high|medium|low\",\n      \"description\": \"detailed description of the issue and its impact\",\n      \"suggestedFix\": \"how to fix it\",\n      \"files\": [\"file:line\"]\n    }\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this run to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
+    }
+  },
+  {
+    "name": "interactive generic output",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\"."
+    }
+  },
+  {
+    "name": "interactive generic output with thread replies",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        }
+      ]
+    },
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+    }
+  },
+  {
+    "name": "interactive generic output with memory",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\"."
+    }
+  },
+  {
+    "name": "interactive generic output with memory and thread replies",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        }
+      ]
+    },
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+    }
+  },
+  {
+    "name": "interactive task output",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "output": "task"
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"tasks\",\n    \"body\": [\n      {\n        \"title\": \"short descriptive title\",\n        \"severity\": \"critical|high|medium|low\",\n        \"description\": \"detailed description of the issue and its impact\",\n        \"suggestedFix\": \"how to fix it\",\n        \"files\": [\"file:line\"]\n      }\n    ]\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one.\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\"."
+    }
+  },
+  {
+    "name": "interactive task output with thread replies",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "output": "task"
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        }
+      ]
+    },
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"tasks\",\n    \"body\": [\n      {\n        \"title\": \"short descriptive title\",\n        \"severity\": \"critical|high|medium|low\",\n        \"description\": \"detailed description of the issue and its impact\",\n        \"suggestedFix\": \"how to fix it\",\n        \"files\": [\"file:line\"]\n      }\n    ]\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one.\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+    }
+  },
+  {
+    "name": "interactive task output with memory",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "output": "task",
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"tasks\",\n    \"body\": [\n      {\n        \"title\": \"short descriptive title\",\n        \"severity\": \"critical|high|medium|low\",\n        \"description\": \"detailed description of the issue and its impact\",\n        \"suggestedFix\": \"how to fix it\",\n        \"files\": [\"file:line\"]\n      }\n    ]\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"]\n}\n\n- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one.\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\"."
+    }
+  },
+  {
+    "name": "interactive task output with memory and thread replies",
+    "agent": {
+      "name": "bot",
+      "input": "task",
+      "worktree": true,
+      "output": "task",
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        }
+      ]
+    },
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"tasks\",\n    \"body\": [\n      {\n        \"title\": \"short descriptive title\",\n        \"severity\": \"critical|high|medium|low\",\n        \"description\": \"detailed description of the issue and its impact\",\n        \"suggestedFix\": \"how to fix it\",\n        \"files\": [\"file:line\"]\n      }\n    ]\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one.\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+    }
+  },
+  {
+    "name": "headless review",
+    "agent": {
+      "name": "bot",
+      "input": "review",
+      "worktree": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Output Format\n\nReturn your review as a JSON object as the LAST thing you produce. Do NOT post it yourself — the orchestrator posts it to the pull request. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"one line on what you reviewed and what you found\",\n  \"content\": {\n    \"type\": \"review\",\n    \"body\": {\n      \"comments\": [\n        { \"path\": \"path/in/repo.go\", \"line\": 42, \"body\": \"the problem, why it matters, and the fix, in markdown\" }\n      ]\n    }\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- Put your review in \"content\" with status \"completed\". Every finding that concerns code is an entry in \"comments\", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in \"comments\" is lost. \"comments\" may be empty when there is nothing to flag.\n- Use \"blocked\" or \"failed\" (with \"blockerReason\") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.\n- The review is posted as a comment. It never approves or requests changes."
+    }
+  },
+  {
+    "name": "headless review with memory",
+    "agent": {
+      "name": "bot",
+      "input": "review",
+      "worktree": true,
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Output Format\n\nReturn your review as a JSON object as the LAST thing you produce. Do NOT post it yourself — the orchestrator posts it to the pull request. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"one line on what you reviewed and what you found\",\n  \"content\": {\n    \"type\": \"review\",\n    \"body\": {\n      \"comments\": [\n        { \"path\": \"path/in/repo.go\", \"line\": 42, \"body\": \"the problem, why it matters, and the fix, in markdown\" }\n      ]\n    }\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this review to remember for future runs\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"]\n}\n\n- Put your review in \"content\" with status \"completed\". Every finding that concerns code is an entry in \"comments\", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in \"comments\" is lost. \"comments\" may be empty when there is nothing to flag.\n- Use \"blocked\" or \"failed\" (with \"blockerReason\") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.\n- The review is posted as a comment. It never approves or requests changes.\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\"."
+    }
+  },
+  {
+    "name": "headless review with approve",
+    "agent": {
+      "name": "bot",
+      "input": "review",
+      "worktree": true,
+      "approve": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Output Format\n\nReturn your review as a JSON object as the LAST thing you produce. Do NOT post it yourself — the orchestrator posts it to the pull request. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"one line on what you reviewed and what you found\",\n  \"content\": {\n    \"type\": \"review\",\n    \"body\": {\n      \"comments\": [\n        { \"path\": \"path/in/repo.go\", \"line\": 42, \"body\": \"the problem, why it matters, and the fix, in markdown\" }\n      ],\n      \"approve\": true|false\n    }\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- Put your review in \"content\" with status \"completed\". Every finding that concerns code is an entry in \"comments\", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in \"comments\" is lost. \"comments\" may be empty when there is nothing to flag.\n- Use \"blocked\" or \"failed\" (with \"blockerReason\") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.\n- Set \"approve\" to true only when the pull request is ready to merge as it is: nothing in \"comments\" has to be fixed first. The review then approves the head commit; with status \"partial\" it never does. Otherwise set it to false and the review is posted as a comment. If you approved an earlier head, a review with \"approve\": false withdraws that approval. It never requests changes."
+    }
+  },
+  {
+    "name": "headless review with approve and memory",
+    "agent": {
+      "name": "bot",
+      "input": "review",
+      "worktree": true,
+      "approve": true,
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Output Format\n\nReturn your review as a JSON object as the LAST thing you produce. Do NOT post it yourself — the orchestrator posts it to the pull request. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"one line on what you reviewed and what you found\",\n  \"content\": {\n    \"type\": \"review\",\n    \"body\": {\n      \"comments\": [\n        { \"path\": \"path/in/repo.go\", \"line\": 42, \"body\": \"the problem, why it matters, and the fix, in markdown\" }\n      ],\n      \"approve\": true|false\n    }\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this review to remember for future runs\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"]\n}\n\n- Put your review in \"content\" with status \"completed\". Every finding that concerns code is an entry in \"comments\", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in \"comments\" is lost. \"comments\" may be empty when there is nothing to flag.\n- Use \"blocked\" or \"failed\" (with \"blockerReason\") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.\n- Set \"approve\" to true only when the pull request is ready to merge as it is: nothing in \"comments\" has to be fixed first. The review then approves the head commit; with status \"partial\" it never does. Otherwise set it to false and the review is posted as a comment. If you approved an earlier head, a review with \"approve\": false withdraws that approval. It never requests changes.\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\"."
+    }
+  },
+  {
+    "name": "interactive review",
+    "agent": {
+      "name": "bot",
+      "input": "review",
+      "worktree": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Interactive Session\n\nThis is an interactive session: the user is here with you. Review the pull request above together with them, and let them steer what goes into the review.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit the review by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam posts the review to the pull request and closes this session. Do NOT post comments yourself, and do not edit or commit files: nothing in this checkout is kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"one line on what you reviewed and what you found\",\n  \"content\": {\n    \"type\": \"review\",\n    \"body\": {\n      \"comments\": [\n        { \"path\": \"path/in/repo.go\", \"line\": 42, \"body\": \"the problem, why it matters, and the fix, in markdown\" }\n      ]\n    }\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- Put your review in \"content\" with status \"completed\". Every finding that concerns code is an entry in \"comments\", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in \"comments\" is lost. \"comments\" may be empty when there is nothing to flag.\n- Use \"blocked\" or \"failed\" (with \"blockerReason\") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.\n- The review is posted as a comment. It never approves or requests changes."
+    }
+  },
+  {
+    "name": "interactive review with memory",
+    "agent": {
+      "name": "bot",
+      "input": "review",
+      "worktree": true,
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Interactive Session\n\nThis is an interactive session: the user is here with you. Review the pull request above together with them, and let them steer what goes into the review.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit the review by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam posts the review to the pull request and closes this session. Do NOT post comments yourself, and do not edit or commit files: nothing in this checkout is kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"one line on what you reviewed and what you found\",\n  \"content\": {\n    \"type\": \"review\",\n    \"body\": {\n      \"comments\": [\n        { \"path\": \"path/in/repo.go\", \"line\": 42, \"body\": \"the problem, why it matters, and the fix, in markdown\" }\n      ]\n    }\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this review to remember for future runs\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"]\n}\n\n- Put your review in \"content\" with status \"completed\". Every finding that concerns code is an entry in \"comments\", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in \"comments\" is lost. \"comments\" may be empty when there is nothing to flag.\n- Use \"blocked\" or \"failed\" (with \"blockerReason\") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.\n- The review is posted as a comment. It never approves or requests changes.\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\"."
+    }
+  },
+  {
+    "name": "interactive review with approve",
+    "agent": {
+      "name": "bot",
+      "input": "review",
+      "worktree": true,
+      "approve": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Interactive Session\n\nThis is an interactive session: the user is here with you. Review the pull request above together with them, and let them steer what goes into the review.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit the review by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam posts the review to the pull request and closes this session. Do NOT post comments yourself, and do not edit or commit files: nothing in this checkout is kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"one line on what you reviewed and what you found\",\n  \"content\": {\n    \"type\": \"review\",\n    \"body\": {\n      \"comments\": [\n        { \"path\": \"path/in/repo.go\", \"line\": 42, \"body\": \"the problem, why it matters, and the fix, in markdown\" }\n      ],\n      \"approve\": true|false\n    }\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- Put your review in \"content\" with status \"completed\". Every finding that concerns code is an entry in \"comments\", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in \"comments\" is lost. \"comments\" may be empty when there is nothing to flag.\n- Use \"blocked\" or \"failed\" (with \"blockerReason\") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.\n- Set \"approve\" to true only when the pull request is ready to merge as it is: nothing in \"comments\" has to be fixed first. The review then approves the head commit; with status \"partial\" it never does. Otherwise set it to false and the review is posted as a comment. If you approved an earlier head, a review with \"approve\": false withdraws that approval. It never requests changes."
+    }
+  },
+  {
+    "name": "interactive review with approve and memory",
+    "agent": {
+      "name": "bot",
+      "input": "review",
+      "worktree": true,
+      "approve": true,
+      "memory": true
+    },
+    "existingTasks": [],
+    "agentMd": "You are a bot.",
+    "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
+    "expected": {
+      "systemPrompt": "You are a bot.",
+      "userPrompt": "## Interactive Session\n\nThis is an interactive session: the user is here with you. Review the pull request above together with them, and let them steer what goes into the review.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit the review by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam posts the review to the pull request and closes this session. Do NOT post comments yourself, and do not edit or commit files: nothing in this checkout is kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"one line on what you reviewed and what you found\",\n  \"content\": {\n    \"type\": \"review\",\n    \"body\": {\n      \"comments\": [\n        { \"path\": \"path/in/repo.go\", \"line\": 42, \"body\": \"the problem, why it matters, and the fix, in markdown\" }\n      ],\n      \"approve\": true|false\n    }\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this review to remember for future runs\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"]\n}\n\n- Put your review in \"content\" with status \"completed\". Every finding that concerns code is an entry in \"comments\", on a line from Commentable Lines; nothing else of the review is posted, so a finding that is not in \"comments\" is lost. \"comments\" may be empty when there is nothing to flag.\n- Use \"blocked\" or \"failed\" (with \"blockerReason\") only when you could not review the pull request. Nothing is posted then, and the pull request is picked again next run.\n- Set \"approve\" to true only when the pull request is ready to merge as it is: nothing in \"comments\" has to be fixed first. The review then approves the head commit; with status \"partial\" it never does. Otherwise set it to false and the review is posted as a comment. If you approved an earlier head, a review with \"approve\": false withdraws that approval. It never requests changes.\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\"."
+    }
   }
 ]

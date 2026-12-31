@@ -28,6 +28,7 @@ type goldenAgent struct {
 	Input    string
 	Worktree bool
 	Memory   bool
+	Approve  bool
 }
 
 func TestBuildGolden(t *testing.T) {
@@ -41,17 +42,18 @@ func TestBuildGolden(t *testing.T) {
 		Focus         string
 		MemoryContent string
 		MemoryFacts   string
+		SubmitCommand string
 		Expected      Parts
 	}
 	golden.Load(t, "prompt", &cases)
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
-			agent := &config.Agent{Name: c.Agent.Name, Output: c.Agent.Output, Input: c.Agent.Input, Worktree: c.Agent.Worktree,
+			agent := &config.Agent{Name: c.Agent.Name, Output: c.Agent.Output, Input: c.Agent.Input, Worktree: c.Agent.Worktree, Approve: c.Agent.Approve,
 				AgentMDPath: writeMD(t, "AGENT.md", c.AgentMd)}
 			if c.Agent.Memory {
 				agent.Memory = &config.Subagent{MDPath: "MEMORY.md"}
 			}
-			in := Input{Agent: agent, Existing: c.ExistingTasks, Task: c.Task, FollowUp: c.Review, Focus: c.Focus, MemoryFacts: c.MemoryFacts, MemoryLog: c.MemoryContent}
+			in := Input{Agent: agent, Existing: c.ExistingTasks, Task: c.Task, FollowUp: c.Review, Focus: c.Focus, MemoryFacts: c.MemoryFacts, MemoryLog: c.MemoryContent, SubmitCommand: c.SubmitCommand}
 			got, err := Build(in)
 			if err != nil {
 				t.Fatal(err)
