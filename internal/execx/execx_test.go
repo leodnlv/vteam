@@ -30,6 +30,13 @@ func TestOSRunReportsExitErrors(t *testing.T) {
 	}
 }
 
+func TestErrorShowsEscapeCharacters(t *testing.T) {
+	err := Failure(Cmd{Name: "gh", Args: []string{"--body", "\x1b[2Jx"}}, "bad \x1b[31mred")
+	if err.Error() != "gh --body ^[[2Jx failed: bad ^[[31mred" {
+		t.Errorf("message = %q", err.Error())
+	}
+}
+
 func TestOutputFallsBackToStdout(t *testing.T) {
 	err := &Error{Stdout: " only stdout \n"}
 	if err.Output() != "only stdout" {

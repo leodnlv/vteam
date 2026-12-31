@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -171,6 +173,10 @@ func fakeGH() {
 		os.Stdout.Write(data)
 	case "pr diff":
 		data, _ := os.ReadFile(filepath.Join(dir, "gh-pr-diff"))
+		if bytes.Contains(data, []byte("\x1b")) && !slices.Contains(os.Args, "--allow-escape-sequences") {
+			fmt.Fprintln(os.Stderr, "the diff contains terminal escape sequences; pass --allow-escape-sequences to output it anyway")
+			os.Exit(1)
+		}
 		os.Stdout.Write(data)
 	}
 	if os.Args[1] == "api" {

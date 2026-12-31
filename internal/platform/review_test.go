@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/leodnlv/vteam/internal/execx"
 	"github.com/leodnlv/vteam/internal/model"
 )
 
@@ -53,6 +54,48 @@ func TestGitHubPRDiff(t *testing.T) {
 	d, err := (&GitHub{Exec: r}).PRDiff(ctx, model.OpenPR{ReviewablePR: model.ReviewablePR{Number: 4}, HeadSHA: "abc"})
 	if err != nil || d.Patch != "diff --git a/x b/x\n" || d.Refs.Head != "abc" {
 		t.Errorf("diff %+v err %v", d, err)
+	}
+}
+
+func TestGitHubPRDiffWithEscapeSequences(t *testing.T) {
+	const refusal = "the diff contains terminal escape sequences; pass --allow-escape-sequences to output it anyway"
+	const plain, allowed = "gh pr diff 4 --color never", "gh pr diff 4 --color never --allow-escape-sequences"
+	patch := "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n \x1b[31mred\x1b[0m\n+\x1b[32mgreen\x1b[0m\n"
+	cases := []struct {
+		name      string
+		failures  map[string]string
+		wantCalls []string
+		wantErr   string
+	}{
+		{"asks again when gh refuses to print them", map[string]string{plain: refusal}, []string{plain, allowed}, ""},
+		{"asks once when gh prints the diff", nil, []string{plain}, ""},
+		{"keeps any other error", map[string]string{plain: "HTTP 406"}, []string{plain}, plain + " failed: HTTP 406"},
+		{"returns the second call's error", map[string]string{plain: refusal, allowed: "HTTP 502"}, []string{plain, allowed}, allowed + " failed: HTTP 502"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var calls []string
+			r := &execx.Fake{Handler: func(cmd execx.Cmd) (string, error) {
+				calls = append(calls, cmd.String())
+				if stderr, ok := c.failures[cmd.String()]; ok {
+					return "", execx.Failure(cmd, stderr)
+				}
+				return patch, nil
+			}}
+			d, err := (&GitHub{Exec: r}).PRDiff(ctx, model.OpenPR{ReviewablePR: model.ReviewablePR{Number: 4}, HeadSHA: "abc"})
+			if diff := cmp.Diff(c.wantCalls, calls); diff != "" {
+				t.Error(diff)
+			}
+			if c.wantErr != "" {
+				if err == nil || err.Error() != c.wantErr {
+					t.Errorf("err = %v, want %s", err, c.wantErr)
+				}
+				return
+			}
+			if err != nil || d.Patch != patch || d.Refs.Head != "abc" {
+				t.Errorf("diff %+v err %v", d, err)
+			}
+		})
 	}
 }
 

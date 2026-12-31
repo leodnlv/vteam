@@ -187,3 +187,15 @@ func TestRanges(t *testing.T) {
 		t.Error(diff)
 	}
 }
+
+func TestParseDiffWithEscapeSequences(t *testing.T) {
+	d := ParseDiff("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,4 @@\n \x1b[31mred\x1b[0m\n-\x1b[2Jold\n+\x1b[32mgreen\x1b[0m\n+\x1b]0;title\x07\n plain\n" +
+		"diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-x\n+y\n")
+	if diff := cmp.Diff([]FileRanges{{Path: "a.txt", Lines: "1-4"}, {Path: "b.txt", Lines: "1"}}, d.Ranges()); diff != "" {
+		t.Error(diff)
+	}
+	got, ok := d.Anchor(model.ReviewLineComment{Path: "a.txt", Line: 4, Body: "x"})
+	if want := (model.InlineComment{Path: "a.txt", OldPath: "a.txt", Line: 4, OldLine: 3, Body: "x"}); !ok || got != want {
+		t.Errorf("got %+v, %v", got, ok)
+	}
+}

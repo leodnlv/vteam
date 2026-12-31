@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/leodnlv/vteam/internal/ansi"
 )
 
 type Cmd struct {
@@ -38,7 +40,7 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("%s failed: %s", e.Cmd, e.Output())
+	return ansi.ShowEscapes(fmt.Sprintf("%s failed: %s", e.Cmd, e.Output()))
 }
 
 // Output is stderr, or stdout when stderr is empty, trimmed.

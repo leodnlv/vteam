@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -325,8 +326,16 @@ func (g *GitHub) CurrentLogin(ctx context.Context) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+const allowEscapes = "--allow-escape-sequences"
+
 func (g *GitHub) PRDiff(ctx context.Context, pr model.OpenPR) (model.PRDiff, error) {
-	out, err := g.gh(ctx, "pr", "diff", strconv.Itoa(pr.Number), "--color", "never")
+	args := []string{"pr", "diff", strconv.Itoa(pr.Number), "--color", "never"}
+	out, err := g.gh(ctx, args...)
+	// Only a gh that refuses to print escape sequences knows the flag, so it cannot be passed up front.
+	var refused *execx.Error
+	if errors.As(err, &refused) && strings.Contains(refused.Stderr, allowEscapes) {
+		out, err = g.gh(ctx, append(args, allowEscapes)...)
+	}
 	if err != nil {
 		return model.PRDiff{}, err
 	}

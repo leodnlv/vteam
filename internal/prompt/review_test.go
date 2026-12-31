@@ -77,3 +77,19 @@ func TestBuildCodeReviewLargeDiffAndReReview(t *testing.T) {
 		t.Error("large diff or memory fields included")
 	}
 }
+
+func TestBuildCodeReviewShowsEscapeCharacters(t *testing.T) {
+	parts, err := Build(Input{Agent: reviewAgent(t, false), CodeReview: codeReview(
+		"diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n \x1b[31mred\x1b[0m\n+\x1b[2Jcleared\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(parts.UserPrompt, "\x1b") {
+		t.Error("raw escape character in the prompt")
+	}
+	for _, want := range []string{"\n ^[[31mred^[[0m\n+^[[2Jcleared\n```", "- `a.go`: 1-2"} {
+		if !strings.Contains(parts.UserPrompt, want) {
+			t.Errorf("missing %q in:\n%s", want, parts.UserPrompt)
+		}
+	}
+}

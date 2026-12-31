@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/leodnlv/vteam/internal/ansi"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/review"
@@ -71,7 +72,7 @@ func codeReviewThreads(threads []model.ReviewThread) string {
 func codeReviewDiff(c model.CodeReviewContext) string {
 	anchor := "Inline comments can only sit on lines of the new version that appear in this diff (added lines and the unchanged lines around them), numbered as in the new file. They are listed under Commentable Lines below."
 	if len(c.Patch) <= MaxReviewPatch {
-		return "### Diff\n\n" + anchor + "\n\n```diff\n" + strings.TrimRight(c.Patch, "\n") + "\n```"
+		return "### Diff\n\n" + anchor + "\n\n```diff\n" + strings.TrimRight(ansi.ShowEscapes(c.Patch), "\n") + "\n```"
 	}
 	files := review.ParseDiff(c.Patch).Files()
 	lines := []string{"### Diff", "",

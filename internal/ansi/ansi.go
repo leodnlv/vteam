@@ -3,6 +3,7 @@ package ansi
 import (
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/charmbracelet/colorprofile"
@@ -111,6 +112,11 @@ func Badge(text string) string {
 		return Bold(text)
 	}
 	return "\x1b[1m" + bg + fg + text + "\x1b[39;49;22m"
+}
+
+// ShowEscapes writes each escape character as ^[, the way gh does, so text from outside cannot control the terminal.
+func ShowEscapes(text string) string {
+	return strings.ReplaceAll(text, "\x1b", "^[")
 }
 
 func Strip(text string) string {
