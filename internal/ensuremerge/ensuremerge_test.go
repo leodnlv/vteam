@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/leodnlv/vteam/internal/config"
+	"github.com/leodnlv/vteam/internal/followup"
 	"github.com/leodnlv/vteam/internal/log"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/platform"
+	"github.com/leodnlv/vteam/internal/runstate"
+	"github.com/leodnlv/vteam/internal/session"
 	"github.com/leodnlv/vteam/internal/tasks"
 	"github.com/leodnlv/vteam/internal/tasks/taskstest"
 )
@@ -30,11 +34,10 @@ var cfg = &config.Config{BaseBranch: "main", Platform: "github", Tasks: config.T
 
 type fakePlatform struct {
 	platform.Platform
-	calls     *[]string
-	pr        func(url string) (model.PullRequestInfo, error)
-	removeErr error
-	lookups   []string
-	removed   []string
+	calls   *[]string
+	pr      func(url string) (model.PullRequestInfo, error)
+	lookups []string
+	labels  []string
 }
 
 func (f *fakePlatform) PullRequest(_ context.Context, url string) (model.PullRequestInfo, error) {
@@ -42,12 +45,13 @@ func (f *fakePlatform) PullRequest(_ context.Context, url string) (model.PullReq
 	return f.pr(url)
 }
 
-func (f *fakePlatform) RemoveLabel(_ context.Context, _ int, label string) error {
+func (f *fakePlatform) AddLabel(_ context.Context, number int, label string) error {
+	f.labels = append(f.labels, fmt.Sprintf("#%d +%s", number, label))
+	return nil
+}
+
+func (f *fakePlatform) RemoveLabel(context.Context, int, string) error {
 	*f.calls = append(*f.calls, "removeLabel")
-	if f.removeErr != nil {
-		return f.removeErr
-	}
-	f.removed = append(f.removed, label)
 	return nil
 }
 
@@ -157,7 +161,7 @@ func TestSweep(t *testing.T) {
 	t.Run("leaves the task in review when the PR is open, unlabelled, and mergeable", func(t *testing.T) {
 		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Labels = []string{"vteam"} }), reviewTask("A", map[string]string{"pr-url": prURL}))
 		h.sweep(t)
-		if len(h.tasks.Updates())+len(h.tasks.Notes())+len(h.platform.removed) != 0 {
+		if len(h.calls)+len(h.tasks.Notes()) != 0 {
 			t.Error("changed something")
 		}
 	})
@@ -202,63 +206,31 @@ func TestSweep(t *testing.T) {
 		}
 	})
 
-	t.Run("removes the label before reopening a task whose PR has it", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) {
-			p.Labels = []string{"vteam:changes-requested"}
-			p.Review = "changes_requested"
-		}),
-			reviewTask("A", map[string]string{"pr-url": prURL, "retry-count": "2"}))
-		res := h.sweep(t)
-		if diff := cmp.Diff([]string{"removeLabel", "update"}, h.calls); diff != "" {
-			t.Error(diff)
-		}
-		want := tasks.Update{Status: "todo", RemoveMetadata: []string{"retry-count"}, RemoveLabels: []string{"review"}}
-		if diff := cmp.Diff(want, h.tasks.Updates()[0].Update); diff != "" || len(res.Reopened) != 1 {
-			t.Error(diff)
-		}
-		if note := h.tasks.Notes()[0].Text; note != "merge-ensurer: reopened\n\nPR "+prURL+` has the "vteam:changes-requested" label: apply its open review threads.` {
-			t.Errorf("note = %q", note)
-		}
-		if !strings.Contains(h.out.String(), `state     open · changes requested · has the "vteam:changes-requested" label`) {
-			t.Errorf("output:\n%s", h.out.String())
-		}
-	})
-
-	t.Run("keeps the task in review when the label cannot be removed", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Labels = []string{"vteam:changes-requested"} }), reviewTask("A", map[string]string{"pr-url": prURL}))
-		h.platform.removeErr = errors.New("gh: forbidden")
-		res := h.sweep(t)
-		if len(h.tasks.Updates()) != 0 || len(res.Failed) != 1 {
-			t.Errorf("updates %v failed %v", h.tasks.Updates(), res.Failed)
-		}
-		if !strings.Contains(h.out.String(), "error     ") || !strings.Contains(h.out.String(), "gh: forbidden") {
-			t.Errorf("output:\n%s", h.out.String())
-		}
-	})
-
-	t.Run("reopens a task whose PR conflicts with its base branch", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) { p.Mergeable = "conflicting" }), reviewTask("A", map[string]string{"pr-url": prURL}))
-		h.sweep(t)
-		if a := h.tasks.Task("A"); a.Status != "todo" || slices.Contains(a.Labels, "review") || len(h.platform.removed) != 0 {
-			t.Errorf("task %+v removed %v", h.tasks.Task("A"), h.platform.removed)
-		}
-		if note := h.tasks.Notes()[0].Text; !strings.Contains(note, "conflicts with main: merge main and resolve the conflicts.") {
-			t.Errorf("note = %q", note)
-		}
-	})
-
-	t.Run("notes both reasons when the PR is labelled and conflicting", func(t *testing.T) {
-		h := newHarness(pr(func(p *model.PullRequestInfo) {
-			p.Mergeable = "conflicting"
-			p.Labels = []string{"vteam:changes-requested"}
-		}),
-			reviewTask("A", map[string]string{"pr-url": prURL}))
-		h.sweep(t)
-		note := h.tasks.Notes()[0].Text
-		if !strings.Contains(note, "label: apply") || !strings.Contains(note, "conflicts with main") {
-			t.Errorf("note = %q", note)
-		}
-	})
+	for name, tt := range map[string]struct {
+		mod           func(*model.PullRequestInfo)
+		state, action string
+	}{
+		"labelled": {func(p *model.PullRequestInfo) {
+			p.Labels, p.Review = []string{"vteam:changes-requested"}, "changes_requested"
+		}, `open · changes requested · has the "vteam:changes-requested" label · no conflicts`, "none, waiting for a follow-up run"},
+		"conflicting": {func(p *model.PullRequestInfo) { p.Mergeable = "conflicting" },
+			`open · no reviews yet · no "vteam:changes-requested" label · conflicts with main`, "none, waiting for a follow-up run"},
+		"stuck": {func(p *model.PullRequestInfo) { p.Mergeable, p.Labels = "conflicting", []string{"vteam:stuck"} },
+			`conflicts with main · has the "vteam:stuck" label`, `none, left alone until it gets the "vteam:changes-requested" label`},
+	} {
+		t.Run("leaves a "+name+" PR to the follow-up runs and its task in review", func(t *testing.T) {
+			h := newHarness(pr(tt.mod), reviewTask("A", map[string]string{"pr-url": prURL}))
+			res := h.sweep(t)
+			if len(h.calls)+len(h.tasks.Notes()) != 0 || len(res.Waiting) != 1 {
+				t.Errorf("calls %v notes %v waiting %v", h.calls, h.tasks.Notes(), res.Waiting)
+			}
+			for _, want := range []string{tt.state, "action    " + tt.action} {
+				if !strings.Contains(h.out.String(), want) {
+					t.Errorf("missing %q in:\n%s", want, h.out.String())
+				}
+			}
+		})
+	}
 
 	t.Run("keeps going after a task fails", func(t *testing.T) {
 		h := newHarness(func(url string) (model.PullRequestInfo, error) {
@@ -294,16 +266,16 @@ func TestSweep(t *testing.T) {
 func TestSweepStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	labelled := pr(func(p *model.PullRequestInfo) { p.Labels = []string{"vteam:changes-requested"} })
+	merged := pr(func(p *model.PullRequestInfo) { p.State = "merged" })
 	h := newHarness(func(url string) (model.PullRequestInfo, error) {
 		cancel()
-		return labelled(url)
+		return merged(url)
 	}, reviewTask("A", map[string]string{"pr-url": prURL}), reviewTask("B", map[string]string{"pr-url": prURL}))
 	res, err := Sweep(ctx, Deps{Config: cfg, Log: log.New(&h.out, &h.out), Tasks: h.tasks, Platform: platform.Fixed(h.platform)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diff := cmp.Diff([]string{"A"}, refs(res.Reopened)); diff != "" {
+	if diff := cmp.Diff([]string{"A"}, refs(res.Merged)); diff != "" {
 		t.Errorf("finishes the PR it was handling when stopped: %s", diff)
 	}
 	if len(h.platform.lookups) != 1 {
@@ -318,7 +290,48 @@ func TestLogSummary(t *testing.T) {
 	var out bytes.Buffer
 	l := log.New(&out, &out)
 	LogSummary(l, Result{Merged: make([]model.Task, 2), Waiting: make([]model.Task, 1), Failed: make([]model.Task, 1)})
-	if !strings.Contains(out.String(), "✓ merged 2 · canceled 0 · reopened 0 · waiting 1") || !strings.Contains(out.String(), "✗ 1 task(s) failed") {
+	if !strings.Contains(out.String(), "✓ merged 2 · canceled 0 · waiting 1") || !strings.Contains(out.String(), "✗ 1 task(s) failed") {
 		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestSweepReturnsPRsOfUnfinishedFollowUps(t *testing.T) {
+	state := t.TempDir()
+	if err := os.MkdirAll(runstate.LocksDir(state), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claims := followup.Claims{State: state}
+	for _, c := range []followup.Claim{
+		{Number: 7, URL: prURL, Agent: "coder", RunID: "run-1", PID: 999999, Label: "vteam:changes-requested"},
+		{Number: 8, URL: prURL, Agent: "coder", RunID: "session-1", Label: "vteam:changes-requested"},
+	} {
+		if err := claims.Save(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHarness(pr(nil), reviewTask("A", map[string]string{"pr-url": prURL}))
+	open := session.Session{RunID: "session-1", Agent: "coder", Status: session.Open, Handle: "h", PickedPR: true, WorktreePath: "/wt",
+		FollowUp: &model.PRFollowUpContext{PR: model.PullRequestInfo{ReviewablePR: model.ReviewablePR{Number: 8}}}, Task: &model.Task{Ref: "A"}}
+	if err := session.Save(state, open); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Sweep(context.Background(), Deps{State: state, Config: cfg, Log: log.New(&h.out, &h.out), Tasks: h.tasks, Platform: platform.Fixed(h.platform),
+		Workmux: &fakeWorkmux{}, IsAlive: func(int) bool { return false }, LockTimeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"#7 +vteam:changes-requested", "#8 +vteam:changes-requested"}, h.platform.labels); diff != "" {
+		t.Error(diff)
+	}
+	if len(res.ReturnedPRs) != 2 || len(res.Waiting) != 1 || len(h.tasks.Updates()) != 0 {
+		t.Errorf("result %+v updates %+v", res, h.tasks.Updates())
+	}
+	for _, want := range []string{"abandoned, PR #8 can be picked again", "the run following up on it was killed", `put the "vteam:changes-requested" label back`} {
+		if !strings.Contains(h.out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, h.out.String())
+		}
+	}
+	if c, ok := claims.Load(7); !ok || c.Failures != 1 {
+		t.Errorf("the kill was not counted: %+v", c)
 	}
 }

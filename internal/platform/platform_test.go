@@ -168,7 +168,8 @@ func TestGitHubMutations(t *testing.T) {
 	must(gh.ReplyToThread(ctx, 1, "T_1", "done"))
 	must(gh.ResolveThread(ctx, 1, "T_1"))
 	must(gh.PostComment(ctx, 4, "it's `done`"))
-	must(gh.RemoveLabel(ctx, 4, "vteam:changes-requested"))
+	must(gh.RemoveLabel(ctx, 4, "needs work/now"))
+	must(gh.AddLabel(ctx, 4, "vteam:stuck"))
 
 	calls := fake.Calls()
 	if a := calls[0].Args; !strings.Contains(a[3], "addPullRequestReviewThreadReply") || a[5] != "id=T_1" || a[7] != "body=done" {
@@ -180,8 +181,45 @@ func TestGitHubMutations(t *testing.T) {
 	if diff := cmp.Diff([]string{"pr", "comment", "4", "--body", "it's `done`"}, calls[2].Args); diff != "" {
 		t.Error(diff)
 	}
-	if diff := cmp.Diff([]string{"pr", "edit", "4", "--remove-label", "vteam:changes-requested"}, calls[3].Args); diff != "" {
+	if diff := cmp.Diff([]string{"api", "-X", "DELETE", "repos/{owner}/{repo}/issues/4/labels/needs%20work%2Fnow"}, calls[3].Args); diff != "" {
 		t.Error(diff)
+	}
+	if diff := cmp.Diff([]string{"api", "-X", "POST", "repos/{owner}/{repo}/issues/4/labels", "-f", "labels[]=vteam:stuck"}, calls[4].Args); diff != "" {
+		t.Error(diff)
+	}
+}
+
+func TestGitHubRemoveLabelAcceptsAMissingLabel(t *testing.T) {
+	failing := func(stderr string) *GitHub {
+		return &GitHub{Exec: &execx.Fake{Handler: func(c execx.Cmd) (string, error) { return "", execx.Failure(c, stderr) }}}
+	}
+	if err := failing("gh: Label does not exist (HTTP 404)").RemoveLabel(ctx, 4, "x"); err != nil {
+		t.Errorf("err = %v", err)
+	}
+	if err := failing("gh: Resource not accessible by integration (HTTP 403)").RemoveLabel(ctx, 4, "x"); err == nil {
+		t.Error("a rejected removal must be an error")
+	}
+}
+
+func TestGitHubComments(t *testing.T) {
+	fake := responder(map[string]string{"gh pr view 4 --json reviews,comments": `{
+		"reviews":[{"author":{"login":"amy"},"body":"please rename","submittedAt":"2026-01-02T00:00:00Z"},{"author":{"login":"amy"},"body":" ","submittedAt":"2026-01-01T00:00:00Z"}],
+		"comments":[{"author":{"login":"bob"},"body":"first","createdAt":"2026-01-01T00:00:00Z"},
+			{"author":{"login":"spam"},"body":"hidden","createdAt":"2026-01-03T00:00:00Z","isMinimized":true},
+			{"author":{"login":"app/acme"},"body":"last","createdAt":"2026-01-04T00:00:00Z"}]}`})
+	got, err := (&GitHub{Exec: fake}).Comments(ctx, 4)
+	want := []model.ReviewComment{{Author: "bob", Body: "first"}, {Author: "amy", Body: "please rename"}, {Author: "acme[bot]", Body: "last"}}
+	if diff := cmp.Diff(want, got); diff != "" || err != nil {
+		t.Errorf("err %v\n%s", err, diff)
+	}
+}
+
+func TestGitLabCommentsLeavesOutThreadsAndSystemNotes(t *testing.T) {
+	fake := responder(map[string]string{"glab api --paginate projects/:id/merge_requests/6/notes": `[
+		{"author":{"username":"amy"},"body":"in a thread","resolvable":true},{"body":"added 1 commit","system":true},{"author":{"username":"bob"},"body":"top level"}]`})
+	got, err := (&GitLab{Exec: fake}).Comments(ctx, 6)
+	if diff := cmp.Diff([]model.ReviewComment{{Author: "bob", Body: "top level"}}, got); diff != "" || err != nil {
+		t.Errorf("err %v\n%s", err, diff)
 	}
 }
 
@@ -296,6 +334,7 @@ func TestGitLabMutations(t *testing.T) {
 		gl.ResolveThread(ctx, 6, "D1"),
 		gl.PostComment(ctx, 6, "note"),
 		gl.RemoveLabel(ctx, 6, "vteam:changes-requested"),
+		gl.AddLabel(ctx, 6, "vteam:stuck"),
 	} {
 		if err != nil {
 			t.Fatal(err)
@@ -306,6 +345,7 @@ func TestGitLabMutations(t *testing.T) {
 		{"glab", "api", "-X", "PUT", "projects/:id/merge_requests/6/discussions/D1", "-f", "resolved=true"},
 		{"glab", "mr", "note", "6", "-m", "note"},
 		{"glab", "mr", "update", "6", "--unlabel", "vteam:changes-requested"},
+		{"glab", "mr", "update", "6", "--label", "vteam:stuck"},
 	}
 	if diff := cmp.Diff(want, fake.Args()); diff != "" {
 		t.Error(diff)

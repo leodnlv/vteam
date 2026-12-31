@@ -25,10 +25,15 @@ type Platform interface {
 	OpenReviewThreads(ctx context.Context, number int) ([]model.ReviewThread, error)
 	ReplyToThread(ctx context.Context, number int, threadID, body string) error
 	ResolveThread(ctx context.Context, number int, threadID string) error
+	// Comments returns what is said on the PR outside review threads: top-level comments and review texts, oldest first.
+	Comments(ctx context.Context, number int) ([]model.ReviewComment, error)
 	PostComment(ctx context.Context, number int, body string) error
+	// AddLabel puts label on the PR, creating it in the repository when it is new there.
+	AddLabel(ctx context.Context, number int, label string) error
+	// RemoveLabel takes label off the PR; one the PR does not have is not an error.
 	RemoveLabel(ctx context.Context, number int, label string) error
 	CreatePR(ctx context.Context, req PRRequest) (string, error)
-	// OpenPRs lists every open pull request, for code review agents to pick from.
+	// OpenPRs lists every open pull request, for agents to pick from.
 	OpenPRs(ctx context.Context) ([]model.OpenPR, error)
 	// ReviewBodies returns the PR's reviews (GitHub) or notes (GitLab) with their authors, oldest first.
 	ReviewBodies(ctx context.Context, number int) ([]model.ReviewBody, error)

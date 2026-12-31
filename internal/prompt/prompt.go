@@ -9,10 +9,12 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/leodnlv/vteam/internal/ansi"
 	"github.com/leodnlv/vteam/internal/config"
 	"github.com/leodnlv/vteam/internal/memory"
 	"github.com/leodnlv/vteam/internal/model"
 	"github.com/leodnlv/vteam/internal/output"
+	"github.com/leodnlv/vteam/internal/review"
 	"github.com/leodnlv/vteam/internal/tasks"
 )
 
@@ -80,7 +82,7 @@ func Build(in Input) (Parts, error) {
 	}
 	switch {
 	case in.FollowUp != nil:
-		sections = append(sections, followUpSection(*in.FollowUp))
+		sections = append(sections, followUpSection(*in.FollowUp, in.Task != nil))
 	case in.CodeReview != nil:
 		sections = append(sections, codeReviewSection(*in.CodeReview))
 	}
@@ -284,25 +286,34 @@ func baseMergeSection(m model.BaseBranchMerge) string {
 	return strings.Join(lines, "\n")
 }
 
-func followUpSection(f model.PRFollowUpContext) string {
+func followUpSection(f model.PRFollowUpContext, hasTask bool) string {
+	intro := "This task already has an open pull request."
+	if !hasTask {
+		intro = "Your task is this open pull request: make the changes it needs."
+	}
 	lines := []string{
 		"## Existing Pull Request", "",
-		"This task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.",
+		intro + " You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.",
 		"",
 		"Title: " + f.PR.Title,
 		"URL: " + f.PR.URL,
 		"Branch: " + f.PR.Branch,
 		"",
 	}
+	if !hasTask {
+		description := strings.TrimSpace(f.Description)
+		if description == "" {
+			description = "(no description)"
+		}
+		lines = append(lines, "### Description", "", description, "")
+		if f.Patch != "" {
+			lines = append(lines, followUpDiff(f.Patch), "")
+		}
+	}
 	if f.BaseMerge != nil {
 		lines = append(lines, baseMergeSection(*f.BaseMerge), "")
 	}
-	lines = append(lines, "## Open Review Threads", "")
-	if len(f.Threads) == 0 {
-		lines = append(lines, "The pull request has no unresolved review threads. Work from the task notes.")
-		return strings.Join(lines, "\n")
-	}
-	lines = append(lines, "Unresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.", "")
+	lines = append(lines, "## Open Review Threads", "", threadsIntro(f, hasTask), "")
 	for i, th := range f.Threads {
 		loc := "General"
 		if th.Path != "" {
@@ -313,5 +324,43 @@ func followUpSection(f model.PRFollowUpContext) string {
 			lines = append(lines, fmt.Sprintf("**%s:** %s", c.Author, c.Body), "")
 		}
 	}
+	if len(f.Comments) > 0 {
+		lines = append(lines, "## Pull Request Comments", "",
+			"Comments and review texts on the pull request that are not part of a thread, oldest first. They stay listed after someone dealt with them, so check the code before you act on one.", "")
+		for _, c := range f.Comments {
+			lines = append(lines, fmt.Sprintf("**%s:** %s", c.Author, c.Body), "")
+		}
+	}
 	return strings.TrimRightFunc(strings.Join(lines, "\n"), unicode.IsSpace)
+}
+
+func threadsIntro(f model.PRFollowUpContext, hasTask bool) string {
+	if len(f.Threads) > 0 {
+		intro := "Unresolved review threads on the pull request."
+		if hasTask {
+			return intro + " If the task notes say which of them to apply, apply only those. Otherwise address them all."
+		}
+		return intro + " Address them all."
+	}
+	intro := "The pull request has no unresolved review threads."
+	switch {
+	case hasTask && len(f.Comments) > 0:
+		return intro + " Work from the task notes and the comments below."
+	case hasTask:
+		return intro + " Work from the task notes."
+	case len(f.Comments) > 0:
+		return intro + " Work from the comments below."
+	}
+	return intro
+}
+
+func followUpDiff(patch string) string {
+	if len(patch) <= MaxReviewPatch {
+		return "### Diff\n\nWhat the pull request changes so far:\n\n```diff\n" + strings.TrimRight(ansi.ShowEscapes(patch), "\n") + "\n```"
+	}
+	lines := []string{"### Diff", "", fmt.Sprintf("The diff is too large to include here (%d bytes). The pull request changes these files:", len(patch)), ""}
+	for _, f := range review.ParseDiff(patch).Files() {
+		lines = append(lines, "- `"+f+"`")
+	}
+	return strings.Join(lines, "\n")
 }

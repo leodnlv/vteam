@@ -193,3 +193,12 @@ func TestLoadTaskChoicesMarksTasksAtTheRetryLimit(t *testing.T) {
 		t.Errorf("choices = %q, want %q", got, want)
 	}
 }
+
+func TestRunDialogSaysThatPRsGoBeforeTasks(t *testing.T) {
+	agents := taskAgents()
+	agents[0].Config.Worktree = true
+	m := openTaskRunDialog(t, tallActionsModel(t, &fakeActions{agents: agents}), testChoices(), nil)
+	assertScreen(t, m, "Auto · PRs that need changes, then by priority")
+	m = press(t, m, "t")
+	assertScreen(t, m, "Auto takes a PR that needs changes, or else the next task by priority.")
+}

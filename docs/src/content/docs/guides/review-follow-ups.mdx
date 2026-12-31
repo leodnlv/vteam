@@ -1,25 +1,52 @@
 ---
 title: PR review follow up
-description: Send a coder PR back for changes and let the coder apply your review.
+description: Send a pull request back for changes and let the coder apply your review.
 ---
 
-When review comments on a coder PR need work, add the `mergeEnsurer.label` label (default `vteam:changes-requested`) to the PR. The next [`vteam ensure-merge`](/reference/commands/ensure-merge/) moves the task back to `todo`. You can also reopen the task in aven yourself and leave a note saying which comments to apply:
+When review comments on a pull request need work, add the `mergeEnsurer.label` label (default `vteam:changes-requested`) to it. The next run of the [coder](/agents/coder/) works on that PR before it picks a task. It does not matter who opened the PR: vteam, you, or a Claude session you ran by hand.
 
-```sh
-aven edit <ref> --status todo
-aven note <ref> "Apply the null-check and retry comments. Ignore the rename suggestion."
+Review comments alone never start the coder; only the label does. The one exception is a PR of a vteam task that conflicts with its base branch, which the coder picks without a label.
+
+## Which PRs an agent takes
+
+An `input: "task"` agent with `worktree: true` looks at the open PRs at the start of every run and takes the first of these, oldest first:
+
+1. A PR with the label.
+2. A PR that conflicts with its base branch and belongs to a task in review.
+
+If there is none, it picks a task as usual. Which agent takes a PR is set by the two filters in its `agent.json`:
+
+| PR | Taken by |
+| --- | --- |
+| belongs to a task (every PR vteam opens does) | the agent whose [`taskFilter`](/guides/routing/) matches the task |
+| has no task | an agent with a `reviewFilter` that accepts the PR |
+
+```json title="vteam/agents/coder/agent.json"
+{
+  "input": "task",
+  "worktree": true,
+  "taskFilter": { "found-by": ["improver", "security-analyst", "test-writer", null] },
+  "reviewFilter": { "authors": [], "drafts": true }
+}
 ```
 
-Review comments alone never reopen a task; only the label you add (or a task you reopen yourself) does.
+`reviewFilter` works as for the [reviewer](/agents/reviewer/): `authors` (empty means anyone), `drafts` (default `false`), and `skipLabels`. An agent without a `reviewFilter` leaves PRs without a task alone. If you set up vteam before `reviewFilter` worked on the coder, add it to the coder's `agent.json` to have it take those PRs.
+
+PRs from forks are always skipped, because vteam cannot push to their branch. When the platform cannot be reached, the run says so and goes on with the tasks.
+
+:::caution
+The coder checks out the PR's branch and runs its scripts and tests with your environment. Anyone who can push a branch and add the label can start it.
+:::
 
 ## What the coder does
 
-The next coder run sees the task's `pr-url` metadata and works on the existing PR instead of starting fresh:
+- Takes the label off the PR. If you comment and add the label again while it works, it follows up once more afterwards.
+- Checks out the PR branch into a new worktree (one an earlier run left behind is not touched).
+- Builds the prompt from the PR's unresolved review threads and its other comments and review texts. Resolved threads are left out. A PR with a task also gets the task and all its notes; one without gets the PR's description and diff.
+- If the PR conflicts with its base branch, merges `origin/<base>` into the worktree before Claude runs and lists the conflicted files in the prompt. Claude resolves the conflicts and vteam commits the merge with Claude's commit message. If any conflict marker is left, nothing is committed. If the merge applies cleanly, it is pushed even when Claude changes nothing else.
+- Pushes to the PR branch and opens no new PR. A push never overwrites commits someone else pushed meanwhile. If you have the branch checked out, pull afterwards.
 
-- If the PR is merged or closed, the task moves to `backlog` with a note and Claude does not run. To start over on a new branch, remove the metadata (`aven edit <ref> --remove-metadata pr-url`) and move the task back to `todo`.
-- Otherwise the PR branch is checked out into a new worktree (one an earlier run left behind is not touched), and the prompt gets the task, all its notes, and the PR's unresolved review threads. Resolved threads and top-level PR comments are left out. Claude applies the threads your note names, or all of them if the note doesn't say.
-- If the PR conflicts with its base branch, vteam merges `origin/<base>` into the worktree before Claude runs and lists the conflicted files in the prompt. Claude resolves the conflicts and vteam commits the merge with Claude's commit message. If any conflict marker is left, nothing is committed and the task's `retry-count` goes up. If the merge applies cleanly, it is pushed even when Claude changes nothing else.
-- Changes are pushed to the PR branch, no new PR is opened, and the task goes back in review (`active` with the `review` label).
+The PR's task stays [in review](/concepts/task-lifecycle/#in-review) the whole time and gets a note with the run's summary. A PR without a task gets no task.
 
 ## Thread replies
 
@@ -27,6 +54,34 @@ Claude returns a reply for each thread it addressed. After the push, vteam posts
 
 Set `"resolveThreads": true` in the agent's `agent.json` to also resolve the threads it replied to. The run's aven note records how many replies were posted.
 
+## When a follow-up does not work out
+
+| What happened | What vteam does |
+| --- | --- |
+| Claude changed nothing, or left conflict markers | Adds the `vteam:stuck` label and a comment with the reason |
+| Nothing says what to change (no threads, comments, or conflict on a PR without a task) | The same, without running Claude |
+| The run failed or was [stopped](/guides/stopping-a-run/) | Puts the label back, so the next run tries again |
+| The run was killed, or an [interactive session](/guides/interactive-mode/) was closed without a submit | The next [`vteam ensure-merge`](/reference/commands/ensure-merge/) puts the label back |
+| `tasks.maxRetries` runs in a row failed or were killed | Adds the `vteam:stuck` label and a comment |
+
+Runs that failed because Claude did, for example over a usage limit, do not count towards `tasks.maxRetries`.
+
+A PR labelled `vteam:stuck` is left alone, also when it conflicts. Add `vteam:changes-requested` again to have the coder try once more; it removes `vteam:stuck` when it starts. If you fix the PR yourself, remove `vteam:stuck` by hand.
+
+## Reopening the task instead
+
+You can also reopen the task of a PR in aven and leave a note saying which comments to apply:
+
+```sh
+aven edit <ref> --status todo
+aven note <ref> "Apply the null-check and retry comments. Ignore the rename suggestion."
+```
+
+The task then waits in the queue with the others, and the run that picks it works on the PR its `pr-url` metadata names:
+
+- If the PR is merged or closed, the task moves to `backlog` with a note and Claude does not run. To start over on a new branch, remove the metadata (`aven edit <ref> --remove-metadata pr-url`) and move the task back to `todo`.
+- Otherwise the run does the same as above. When nothing was pushed, the task goes back to `todo` with `retry-count` + 1, and the PR is not marked stuck.
+
 ## Agents that used `input: "pr"`
 
-vteam no longer has the `input: "pr"` mode or its `prTriggerLabel` field, and an `agent.json` that uses either fails to load. Use the merge ensurer's label instead, as described above: it sends the PR's task back to your `input: "task"` agent. This works for PRs that have an aven task, which every PR vteam opens does.
+vteam no longer has the `input: "pr"` mode or its `prTriggerLabel` field, and an `agent.json` that uses either fails to load. Use an `input: "task"` agent with a `reviewFilter` and the `mergeEnsurer.label` label instead, as described above.

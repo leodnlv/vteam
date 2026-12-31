@@ -118,8 +118,17 @@ func TestAgentConfigSchema(t *testing.T) {
 		invalidAgent(t, obj{"input": "review", "worktree": true}, `input: "review" requires worktree: true and readOnly: true`)
 		invalidAgent(t, obj{"input": "review"}, `input: "review" requires worktree: true and readOnly: true`)
 	})
-	t.Run("rejects reviewFilter without input: review", func(t *testing.T) {
-		invalidAgent(t, obj{"input": "task", "reviewFilter": obj{}}, `reviewFilter requires input: "review"`)
+	t.Run("accepts reviewFilter on a task agent that pushes", func(t *testing.T) {
+		agent := validAgent(t, obj{"input": "task", "worktree": true, "reviewFilter": obj{"drafts": true}})
+		if !agent.FollowsUpOnPRs() || !agent.ReviewFilter.Drafts {
+			t.Errorf("agent = %+v", agent)
+		}
+	})
+	t.Run("rejects reviewFilter on an agent that neither reviews nor pushes", func(t *testing.T) {
+		message := `reviewFilter requires input: "review", or input: "task" with worktree: true and without readOnly`
+		invalidAgent(t, obj{"reviewFilter": obj{}}, message)
+		invalidAgent(t, obj{"input": "task", "reviewFilter": obj{}}, message)
+		invalidAgent(t, obj{"input": "task", "worktree": true, "readOnly": true, "reviewFilter": obj{}}, message)
 	})
 	t.Run("accepts approve only on a review agent", func(t *testing.T) {
 		agent := validAgent(t, obj{"input": "review", "worktree": true, "readOnly": true, "approve": true})

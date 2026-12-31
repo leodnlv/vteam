@@ -37,6 +37,10 @@ Each `input: "task"` agent declares which tasks it works on with a `taskFilter` 
 - vteam writes `found-by` (the creating agent) on every task. Any other key, like `actor`, is yours to set: `aven edit <ref> --metadata actor=mr-reviewer`.
 - A task that no agent's filter matches is never picked. [`vteam status`](/reference/commands/status/) warns about `todo` tasks no agent will pick and shows which task each agent would pick next.
 
+## Routing pull requests
+
+An agent with `worktree: true` also follows up on open PRs that need changes, and does so before it picks a task. A PR that belongs to a task goes to the agent whose `taskFilter` matches that task. A PR without a task goes to an agent whose `reviewFilter` accepts it. See [PR review follow up](/guides/review-follow-ups/#which-prs-an-agent-takes).
+
 ## Pick order
 
 Agents only pick tasks returned by `aven list --status todo --ready`, so aven's dependency blocking and deferral (`available_at`) are respected. Among those, the highest severity wins (`critical` > `high` > `medium` > `low`), oldest first within a severity. Tasks that have failed `tasks.maxRetries` times are skipped; give one another go with [`vteam run <agent> --task <ref>`](/reference/commands/run/#--task).

@@ -117,6 +117,8 @@ type OpenPR struct {
 	// Fork means the head branch lives in another repository, so it cannot be checked out from origin.
 	Fork      bool   `json:"fork,omitempty"`
 	CreatedAt string `json:"createdAt"`
+	// Mergeable may lag behind what PullRequest reports, which reads the one PR.
+	Mergeable PRMergeability `json:"mergeable,omitempty"`
 }
 
 // DiffRefs pins the versions a review comment is anchored to. GitLab needs all three; GitHub only Head.
@@ -208,9 +210,14 @@ type BaseBranchMerge struct {
 }
 
 type PRFollowUpContext struct {
-	PR        PullRequestInfo  `json:"pr"`
-	Threads   []ReviewThread   `json:"threads"`
+	PR      PullRequestInfo `json:"pr"`
+	Threads []ReviewThread  `json:"threads"`
+	// Comments are the PR's top-level comments and review texts, oldest first.
+	Comments  []ReviewComment  `json:"comments,omitempty"`
 	BaseMerge *BaseBranchMerge `json:"baseMerge,omitempty"`
+	// Description and Patch say what the PR is about when no task does.
+	Description string `json:"description,omitempty"`
+	Patch       string `json:"patch,omitempty"`
 }
 
 type CommitMessage struct {
@@ -405,9 +412,11 @@ type RunState struct {
 	WorktreePath string    `json:"worktreePath,omitempty"`
 	// WorktreeKept means a stop asked to keep the worktree. Such a run may still end as completed or failed, when the stop
 	// came after Claude had answered.
-	WorktreeKept  bool           `json:"worktreeKept,omitempty"`
-	BranchName    string         `json:"branchName,omitempty"`
-	TaskRef       string         `json:"taskRef,omitempty"`
+	WorktreeKept bool   `json:"worktreeKept,omitempty"`
+	BranchName   string `json:"branchName,omitempty"`
+	TaskRef      string `json:"taskRef,omitempty"`
+	// FollowUp is the pull request the run follows up on.
+	FollowUp      *ReviewablePR  `json:"followUp,omitempty"`
 	Error         string         `json:"error,omitempty"`
 	ClaudeOutput  *AgentOutput   `json:"claudeOutput,omitempty"`
 	TasksCreated  []string       `json:"tasksCreated,omitempty"`

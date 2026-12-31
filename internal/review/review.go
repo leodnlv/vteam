@@ -20,19 +20,22 @@ func Candidates(prs []model.OpenPR, f *config.ReviewFilter) []model.OpenPR {
 	}
 	var out []model.OpenPR
 	for _, pr := range prs {
-		if pr.Fork || (pr.Draft && !f.Drafts) {
-			continue
+		if !pr.Fork && Accepts(*f, pr) {
+			out = append(out, pr)
 		}
-		if len(f.Authors) > 0 && !containsFold(f.Authors, pr.Author) {
-			continue
-		}
-		if slices.ContainsFunc(pr.Labels, func(l string) bool { return containsFold(f.SkipLabels, l) }) {
-			continue
-		}
-		out = append(out, pr)
 	}
 	slices.SortStableFunc(out, func(a, b model.OpenPR) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
 	return out
+}
+
+func Accepts(f config.ReviewFilter, pr model.OpenPR) bool {
+	switch {
+	case pr.Draft && !f.Drafts:
+		return false
+	case len(f.Authors) > 0 && !containsFold(f.Authors, pr.Author):
+		return false
+	}
+	return !slices.ContainsFunc(pr.Labels, func(l string) bool { return containsFold(f.SkipLabels, l) })
 }
 
 func containsFold(list []string, s string) bool {
@@ -54,6 +57,17 @@ func Marker(agent, sha string, approved bool) string {
 type Record struct {
 	SHA      string
 	Approved bool
+}
+
+var headlinePattern = regexp.MustCompile(`^🤖 \*\*vteam \S+\*\* reviewed .*`)
+
+// Remarks is what is left of a review or comment without the headline and marker of a vteam review: "" when all of that
+// review's findings are inline comments.
+func Remarks(body string) string {
+	if markerPattern.MatchString(body) {
+		body = markerPattern.ReplaceAllString(headlinePattern.ReplaceAllString(body, ""), "")
+	}
+	return strings.TrimSpace(body)
 }
 
 // Reviewed returns the agent's earlier reviews, in the order of bodies.

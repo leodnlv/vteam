@@ -3,7 +3,8 @@ title: Coder
 description: Picks a task, fixes it in a worktree, and opens a pull request.
 ---
 
-- Picks one ready task per run from the aven `todo` queue, limited to improver and security-analyst findings, reopened test-writer PRs, and tasks you created yourself (`"taskFilter": { "found-by": ["improver", "security-analyst", "test-writer", null] }`)
+- First [follows up on a pull request](/guides/review-follow-ups/) that you labelled for changes, whoever opened it (`"reviewFilter": { "authors": [], "drafts": true }`), or on one of vteam's PRs that conflicts with its base branch
+- Otherwise picks one ready task from the aven `todo` queue, limited to improver, security-analyst, and test-writer tasks and tasks you created yourself (`"taskFilter": { "found-by": ["improver", "security-analyst", "test-writer", null] }`)
 - Works in an isolated git worktree (never touches the main working tree)
 - Makes minimal, focused changes following existing code style
 - Does not commit or push; the orchestrator handles all git operations and PR creation
@@ -16,21 +17,20 @@ vteam run coder
 ```
 
 1. Acquires an advisory lock (`locks/coder.lock` in the project's [state directory](/concepts/state/))
-2. Under a short-lived claim lock shared by all agents (`locks/task-claim.lock`), picks the highest-severity ready task routed to it from aven (`aven list --status todo --ready` filtered by its `taskFilter`, see [Triage and routing](/guides/routing/); oldest first within a severity; skips tasks that have failed `maxRetries` times), or the task given with [`--task`](/reference/commands/run/#--task), and sets it to `active` with `claimed-*` metadata
-3. Fetches the base branch and creates a git worktree at `worktrees/vteam/<task-title-slug>-<runId>` in the project's state directory, branched from `origin/<baseBranch>`, so the branch starts from the latest remote code and never picks up unpushed local commits
-4. Builds the prompt with the task description, the task's aven notes (including summaries from earlier attempts), existing task titles, and agent instructions
-5. Spawns `claude -p` in the worktree; Claude implements the fix and returns a commit message as structured JSON
-6. If Claude reported changes:
+2. Looks for an open PR to [follow up on](/guides/review-follow-ups/). If there is one, the rest of the run works on it as described there. The steps below are for a task
+3. Under a short-lived claim lock shared by all agents (`locks/task-claim.lock`), picks the highest-severity ready task routed to it from aven (`aven list --status todo --ready` filtered by its `taskFilter`, see [Triage and routing](/guides/routing/); oldest first within a severity; skips tasks that have failed `maxRetries` times), or the task given with [`--task`](/reference/commands/run/#--task), and sets it to `active` with `claimed-*` metadata
+4. Fetches the base branch and creates a git worktree at `worktrees/vteam/<task-title-slug>-<runId>` in the project's state directory, branched from `origin/<baseBranch>`, so the branch starts from the latest remote code and never picks up unpushed local commits
+5. Builds the prompt with the task description, the task's aven notes (including summaries from earlier attempts), existing task titles, and agent instructions
+6. Spawns `claude -p` in the worktree; Claude implements the fix and returns a commit message as structured JSON
+7. If Claude reported changes:
    - The orchestrator commits (`git add -A` + `git commit` using Claude's commit message)
    - Pushes the branch to origin with `--force-with-lease`, retrying network errors
    - Creates a pull request via `gh` or `glab` (falls back gracefully if the CLI is missing or labels don't exist)
    - Puts the task [in review](/concepts/task-lifecycle/#in-review): `active` with the `review` label and completion metadata, until the [merge ensurer](/reference/commands/ensure-merge/) sees the PR merged and sets it to `done`
-7. If Claude reported no changes: returns the task to `todo` and increments its `retry-count` metadata
-8. On any other ending (crash, error, stop): returns the task to `todo` without incrementing retries
-9. Unless it crashed or errored, adds an aven note to the task with Claude's summary (and blocker reason or PR URL, if any)
-10. Cleans up the worktree
-11. Releases the lock
+8. If Claude reported no changes: returns the task to `todo` and increments its `retry-count` metadata
+9. On any other ending (crash, error, stop): returns the task to `todo` without incrementing retries
+10. Unless it crashed or errored, adds an aven note to the task with Claude's summary (and blocker reason or PR URL, if any)
+11. Cleans up the worktree
+12. Releases the lock
 
-## Follow-ups
-
-When a task already has a PR (`pr-url` metadata), the coder works on that PR instead of opening a new one. See [PR review follow up](/guides/review-follow-ups/).
+A task that already has a PR (`pr-url` metadata), because you moved it back to `todo` by hand, is also a follow-up: the coder works on that PR instead of opening a new one.

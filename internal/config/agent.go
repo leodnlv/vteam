@@ -34,7 +34,8 @@ func (s *Subagent) LogBudget() int {
 	return DefaultMemoryMaxLines
 }
 
-// ReviewFilter picks the pull requests an input: review agent reviews. Empty Authors means every author.
+// ReviewFilter picks the pull requests an input: review agent reviews, or the ones without a task an input: task agent
+// follows up on. Empty Authors means every author.
 type ReviewFilter struct {
 	Authors    []string `json:"authors"`
 	Drafts     bool     `json:"drafts"`
@@ -63,6 +64,12 @@ type Agent struct {
 	OnFinish        *Subagent `json:"onFinish"`
 	// Identity names an entry of vteam.config.json's identities; empty means the user's own gh/glab login and git credentials.
 	Identity string `json:"identity"`
+}
+
+// FollowsUpOnPRs reports whether the agent works on open pull requests that ask for changes before it picks a task. Those
+// with a task are routed by TaskFilter like the task itself, the others need a ReviewFilter that accepts them.
+func (a *Agent) FollowsUpOnPRs() bool {
+	return a.Input == InputTask && a.Worktree && !a.ReadOnly
 }
 
 const (
@@ -111,13 +118,13 @@ var agentRules = []rule{
 // removedAgentRules reject fields vteam no longer has with what to use instead.
 var removedAgentRules = []rule{
 	{key: "prTriggerLabel", check: func(c *checker, p []string, _ any) {
-		c.add(p, "no longer supported. Use the merge ensurer's label instead (mergeEnsurer.label in vteam.config.json): adding it to a pull request returns its task to your input: \"task\" agent, which works on the same pull request")
+		c.add(p, "no longer supported. Use mergeEnsurer.label in vteam.config.json instead: adding that label to a pull request sends your input: \"task\" agent to work on it. A pull request without a task also needs a reviewFilter on that agent")
 	}},
 }
 
 func checkInput(c *checker, path []string, v any) {
 	if v == "pr" {
-		c.add(path, "\"pr\" is no longer supported. To send a pull request back for changes, add the merge ensurer's label (mergeEnsurer.label in vteam.config.json) to it: its task returns to your input: \"task\" agent, which works on the same pull request")
+		c.add(path, "\"pr\" is no longer supported. To send a pull request back for changes, add the label set as mergeEnsurer.label in vteam.config.json to it: your input: \"task\" agent then works on it. A pull request without a task also needs a reviewFilter on that agent")
 		return
 	}
 	c.enum(path, v, InputTask, InputReview)
@@ -183,8 +190,8 @@ func (a *Agent) refinements() []string {
 	if a.Input == InputReview && (!a.Worktree || !a.ReadOnly) {
 		errs = append(errs, `input: "review" requires worktree: true and readOnly: true`)
 	}
-	if a.ReviewFilter != nil && a.Input != InputReview {
-		errs = append(errs, `reviewFilter requires input: "review"`)
+	if a.ReviewFilter != nil && a.Input != InputReview && !a.FollowsUpOnPRs() {
+		errs = append(errs, `reviewFilter requires input: "review", or input: "task" with worktree: true and without readOnly`)
 	}
 	if a.Approve && a.Input != InputReview {
 		errs = append(errs, `approve requires input: "review"`)

@@ -236,6 +236,8 @@ func (r report) renderRunning() []string {
 			task := ""
 			if job.Task != nil {
 				task = "  " + formatTask(*job.Task)
+			} else if job.State != nil && job.State.FollowUp != nil {
+				task = "  " + formatPR(*job.State.FollowUp)
 			}
 			lines = append(lines, log.FormatListItem(ansi.Live("●"), ps.tag+ansi.Bold(log.PadEnd(job.Name, width))+"  "+meta+task))
 			if job.State != nil && job.State.WorktreePath != "" {
@@ -261,6 +263,8 @@ func (r report) renderSessions() []string {
 			task := ""
 			if s.Task != nil {
 				task = "  " + formatTask(*s.Task)
+			} else if s.FollowUp != nil {
+				task = "  " + formatPR(s.FollowUp.PR.ReviewablePR)
 			}
 			switch s.Status {
 			case session.Open, session.Submitting:
@@ -311,15 +315,19 @@ func describeNextPick(a *config.Agent, ready []model.Task, maxRetries int) strin
 		}
 		return "any open PR, once per head commit"
 	}
+	prsFirst := ""
+	if a.FollowsUpOnPRs() {
+		prsFirst = ansi.Muted(" · PRs that need changes go first")
+	}
 	task, ok := tasks.PickNext(ready, a.TaskFilter, maxRetries)
 	if !ok {
-		return ansi.Dim("nothing ready")
+		return ansi.Dim("nothing ready") + prsFirst
 	}
 	followUp := ""
 	if a.Worktree && task.Metadata[model.MetaPRURL] != "" {
 		followUp = ansi.Muted(" (PR follow-up)")
 	}
-	return formatTask(task) + followUp
+	return formatTask(task) + followUp + prsFirst
 }
 
 func (r report) renderAwaitingMerge() []string {
@@ -449,6 +457,10 @@ var severityColor = map[model.Severity]func(string) string{
 	model.SeverityHigh:     ansi.Fail,
 	model.SeverityMedium:   ansi.Warn,
 	model.SeverityLow:      ansi.Muted,
+}
+
+func formatPR(pr model.ReviewablePR) string {
+	return ansi.Bold(fmt.Sprintf("PR #%d", pr.Number)) + " " + pr.Title
 }
 
 func formatTask(t model.Task) string {

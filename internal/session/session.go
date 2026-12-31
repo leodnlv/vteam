@@ -49,6 +49,8 @@ type Session struct {
 	StartSHA string                   `json:"startSha"`
 	Task     *model.Task              `json:"task,omitempty"`
 	FollowUp *model.PRFollowUpContext `json:"followUp,omitempty"`
+	// PickedPR means the run picked FollowUp's pull request itself, so the session holds a claim on it and not on Task.
+	PickedPR bool `json:"pickedPR,omitempty"`
 	// CodeReview is the pull request an input: review session reviews; submitting posts the review.
 	CodeReview *model.CodeReviewContext `json:"codeReview,omitempty"`
 	Focus      string                   `json:"focus,omitempty"`

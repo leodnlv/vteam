@@ -48,6 +48,8 @@ func LoadTaskChoices(ctx context.Context, m tasks.Manager, agent *config.Agent, 
 // Auto, the task the run picks by priority, and the rows after it are the choices matching the filter.
 type taskPicker struct {
 	enabled bool
+	// prsFirst means Auto takes a pull request that needs changes before any task.
+	prsFirst bool
 	// pending means the choices still have to be requested; loading that they have not arrived.
 	pending, loading bool
 	err              string
@@ -68,7 +70,7 @@ func newTaskPicker(a Agent) taskPicker {
 	if a.Config == nil || a.Config.Input != config.InputTask {
 		return taskPicker{}
 	}
-	return taskPicker{enabled: true, pending: true, loading: true}
+	return taskPicker{enabled: true, prsFirst: a.Config.FollowsUpOnPRs(), pending: true, loading: true}
 }
 
 // open prepares the task dialog: an empty filter, with the current choice highlighted.
@@ -189,7 +191,7 @@ func (m Model) pickerDialogWidth() int {
 // taskSummaryLines are the task row of the run dialog and the line under it describing the task the run takes.
 func (m Model) taskSummaryLines(width int) []string {
 	p := m.dialog.picker
-	head := styleBold.Render("Auto") + styleMuted.Render(" · next by priority")
+	head := styleBold.Render("Auto") + styleMuted.Render(" · "+p.autoOrder())
 	if p.chosen != "" {
 		head = styleBold.Render(p.chosen) + styleMuted.Render(" picked")
 	}
@@ -213,6 +215,13 @@ func (m Model) taskSummaryLines(width int) []string {
 		detail = choiceLine(auto, detailWidth, true)
 	}
 	return []string{first, runIndent + detail}
+}
+
+func (p taskPicker) autoOrder() string {
+	if p.prsFirst {
+		return "PRs that need changes, then by priority"
+	}
+	return "next by priority"
 }
 
 // choiceLine is a task in the run dialog: severity, title, then its tags (and its ref, when withRef) on the right.
@@ -294,7 +303,11 @@ func (m Model) pickerDetail(width int) []string {
 	p := m.dialog.picker
 	var head, body string
 	if ref := p.highlighted(); ref == "" {
-		head = styleBold.Render("Auto") + styleMuted.Render(" takes the next task by priority when the run starts.")
+		takes := " takes the next task by priority when the run starts."
+		if p.prsFirst {
+			takes = " takes a PR that needs changes, or else the next task by priority."
+		}
+		head = styleBold.Render("Auto") + styleMuted.Render(takes)
 		if auto, ok := p.auto(); ok {
 			body = "Right now that is " + auto.Ref + ": " + auto.Title
 		}
@@ -329,7 +342,7 @@ func (m Model) pickerDetail(width int) []string {
 }
 
 func autoLabel(p taskPicker) string {
-	label := "Auto · next by priority"
+	label := "Auto · " + p.autoOrder()
 	if auto, ok := p.auto(); ok {
 		return label + " (" + auto.Ref + ")"
 	}

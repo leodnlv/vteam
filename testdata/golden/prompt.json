@@ -410,6 +410,213 @@
     }
   },
   {
+    "name": "follow-up with threads and comments",
+    "agent": {
+      "name": "coder",
+      "input": "task",
+      "worktree": true
+    },
+    "existingTasks": [],
+    "task": {
+      "ref": "APP-1",
+      "title": "Fix the thing",
+      "status": "todo",
+      "severity": "medium",
+      "retryCount": 0,
+      "metadata": {
+        "pr-url": "https://github.com/o/r/pull/42"
+      },
+      "description": "## Description\n\nIt is broken.",
+      "notes": [],
+      "createdAt": "2026-01-01T00:00:00Z"
+    },
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        },
+        {
+          "id": "PRRT_2",
+          "path": "src/b.ts",
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Why?"
+            }
+          ]
+        },
+        {
+          "id": "PRRT_3",
+          "comments": [
+            {
+              "author": "carol",
+              "body": "General remark."
+            }
+          ]
+        }
+      ],
+      "comments": [
+        {
+          "author": "dave",
+          "body": "Please also update the docs."
+        },
+        {
+          "author": "alice",
+          "body": "Ship it after that."
+        }
+      ]
+    },
+    "agentMd": "  You are the improver.\n\nFind one issue.\n\n",
+    "expected": {
+      "systemPrompt": "You are the improver.\n\nFind one issue.",
+      "userPrompt": "## Your Task\n\nTitle: Fix the thing\nSeverity: medium\n\n## Description\n\nIt is broken.\n\n## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n### T2 · `src/b.ts`\n\n**alice:** Why?\n\n### T3 · General\n\n**carol:** General remark.\n\n## Pull Request Comments\n\nComments and review texts on the pull request that are not part of a thread, oldest first. They stay listed after someone dealt with them, so check the code before you act on one.\n\n**dave:** Please also update the docs.\n\n**alice:** Ship it after that.\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
+    }
+  },
+  {
+    "name": "follow-up on a PR without a task",
+    "agent": {
+      "name": "coder",
+      "input": "task",
+      "worktree": true
+    },
+    "existingTasks": [],
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [
+        {
+          "id": "PRRT_1",
+          "path": "src/a.ts",
+          "line": 10,
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Rename this."
+            },
+            {
+              "author": "bob",
+              "body": "Agreed."
+            }
+          ]
+        },
+        {
+          "id": "PRRT_2",
+          "path": "src/b.ts",
+          "comments": [
+            {
+              "author": "alice",
+              "body": "Why?"
+            }
+          ]
+        },
+        {
+          "id": "PRRT_3",
+          "comments": [
+            {
+              "author": "carol",
+              "body": "General remark."
+            }
+          ]
+        }
+      ],
+      "comments": [
+        {
+          "author": "dave",
+          "body": "Please also update the docs."
+        },
+        {
+          "author": "alice",
+          "body": "Ship it after that."
+        }
+      ],
+      "description": "Speeds up the parser.\n",
+      "patch": "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n",
+      "baseMerge": {
+        "baseBranch": "main",
+        "conflictedFiles": [
+          "src/a.ts"
+        ]
+      }
+    },
+    "agentMd": "  You are the improver.\n\nFind one issue.\n\n",
+    "expected": {
+      "systemPrompt": "You are the improver.\n\nFind one issue.",
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\nSpeeds up the parser.\n\n### Diff\n\nWhat the pull request changes so far:\n\n```diff\ndiff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n```\n\n## Merge Conflicts\n\nThe pull request conflicts with `main`. The orchestrator has started merging `origin/main` into this branch, and these files contain conflict markers:\n\n- `src/a.ts`\n\nResolve every conflict, keeping the intent of both sides, and remove all conflict markers. Do not run `git merge`, `git commit`, or `git merge --abort` — the orchestrator commits the merge with your commit message. If any conflict marker is left, nothing is committed.\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. Address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n### T2 · `src/b.ts`\n\n**alice:** Why?\n\n### T3 · General\n\n**carol:** General remark.\n\n## Pull Request Comments\n\nComments and review texts on the pull request that are not part of a thread, oldest first. They stay listed after someone dealt with them, so check the code before you act on one.\n\n**dave:** Please also update the docs.\n\n**alice:** Ship it after that.\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
+    }
+  },
+  {
+    "name": "follow-up on a PR without a task, a description, or threads",
+    "agent": {
+      "name": "coder",
+      "input": "task",
+      "worktree": true
+    },
+    "existingTasks": [],
+    "review": {
+      "pr": {
+        "number": 42,
+        "title": "vteam: fix thing",
+        "branch": "vteam/fix-thing-abc",
+        "url": "https://github.com/o/r/pull/42",
+        "state": "open",
+        "baseBranch": "main",
+        "labels": [],
+        "mergeable": "conflicting",
+        "review": "none"
+      },
+      "threads": [],
+      "comments": [
+        {
+          "author": "dave",
+          "body": "Please also update the docs."
+        },
+        {
+          "author": "alice",
+          "body": "Ship it after that."
+        }
+      ],
+      "description": "",
+      "patch": ""
+    },
+    "agentMd": "  You are the improver.\n\nFind one issue.\n\n",
+    "expected": {
+      "systemPrompt": "You are the improver.\n\nFind one issue.",
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\n(no description)\n\n## Open Review Threads\n\nThe pull request has no unresolved review threads. Work from the comments below.\n\n## Pull Request Comments\n\nComments and review texts on the pull request that are not part of a thread, oldest first. They stay listed after someone dealt with them, so check the code before you act on one.\n\n**dave:** Please also update the docs.\n\n**alice:** Ship it after that.\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\"\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\"."
+    }
+  },
+  {
     "name": "headless generic output with memory and thread replies",
     "agent": {
       "name": "bot",
@@ -451,7 +658,7 @@
     },
     "expected": {
       "systemPrompt": "You are a bot.",
-      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this run to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\n(no description)\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. Address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nAfter completing your work, output a JSON object as the LAST thing you produce. Do NOT run git add or git commit — the orchestrator handles committing and pushing. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this run to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
     }
   },
   {
@@ -496,7 +703,7 @@
     },
     "expected": {
       "systemPrompt": "You are a bot.",
-      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nReturn your finding as a JSON object. Do NOT create or modify tasks yourself (no aven commands) — the orchestrator creates them from your output. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"task\",\n    \"body\": {\n      \"title\": \"short descriptive title\",\n      \"severity\": \"critical|high|medium|low\",\n      \"description\": \"detailed description of the issue and its impact\",\n      \"suggestedFix\": \"how to fix it\",\n      \"files\": [\"file:line\"]\n    }\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\n(no description)\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. Address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nReturn your finding as a JSON object. Do NOT create or modify tasks yourself (no aven commands) — the orchestrator creates them from your output. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"task\",\n    \"body\": {\n      \"title\": \"short descriptive title\",\n      \"severity\": \"critical|high|medium|low\",\n      \"description\": \"detailed description of the issue and its impact\",\n      \"suggestedFix\": \"how to fix it\",\n      \"files\": [\"file:line\"]\n    }\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
     }
   },
   {
@@ -542,7 +749,7 @@
     },
     "expected": {
       "systemPrompt": "You are a bot.",
-      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nReturn your finding as a JSON object. Do NOT create or modify tasks yourself (no aven commands) — the orchestrator creates them from your output. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"task\",\n    \"body\": {\n      \"title\": \"short descriptive title\",\n      \"severity\": \"critical|high|medium|low\",\n      \"description\": \"detailed description of the issue and its impact\",\n      \"suggestedFix\": \"how to fix it\",\n      \"files\": [\"file:line\"]\n    }\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this run to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\n(no description)\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. Address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Output Format\n\nReturn your finding as a JSON object. Do NOT create or modify tasks yourself (no aven commands) — the orchestrator creates them from your output. Output ONLY valid JSON with no markdown fencing.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"task\",\n    \"body\": {\n      \"title\": \"short descriptive title\",\n      \"severity\": \"critical|high|medium|low\",\n      \"description\": \"detailed description of the issue and its impact\",\n      \"suggestedFix\": \"how to fix it\",\n      \"files\": [\"file:line\"]\n    }\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this run to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (finding, review, analysis).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when you modified files.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed in this change, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads you skipped. Do not post replies yourself; the orchestrator posts them after your change is pushed."
     }
   },
   {
@@ -602,7 +809,7 @@
     "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
     "expected": {
       "systemPrompt": "You are a bot.",
-      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\n(no description)\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. Address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
     }
   },
   {
@@ -664,7 +871,7 @@
     "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
     "expected": {
       "systemPrompt": "You are a bot.",
-      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\n(no description)\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. Address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT run git commit or git push; vteam commits any uncommitted changes with your commit message and pushes. Commits the user makes themselves are pushed too.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"generic\",\n    \"body\": \"your primary output as a string (analysis, review, report, etc.)\"\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" is optional. Include it when you have a primary deliverable (review, analysis, report).\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
     }
   },
   {
@@ -726,7 +933,7 @@
     "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
     "expected": {
       "systemPrompt": "You are a bot.",
-      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"tasks\",\n    \"body\": [\n      {\n        \"title\": \"short descriptive title\",\n        \"severity\": \"critical|high|medium|low\",\n        \"description\": \"detailed description of the issue and its impact\",\n        \"suggestedFix\": \"how to fix it\",\n        \"files\": [\"file:line\"]\n      }\n    ]\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one.\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\n(no description)\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. Address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"tasks\",\n    \"body\": [\n      {\n        \"title\": \"short descriptive title\",\n        \"severity\": \"critical|high|medium|low\",\n        \"description\": \"detailed description of the issue and its impact\",\n        \"suggestedFix\": \"how to fix it\",\n        \"files\": [\"file:line\"]\n      }\n    ]\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one.\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
     }
   },
   {
@@ -790,7 +997,7 @@
     "submitCommand": "vteam submit --project /app --session 20261106-120000-bot",
     "expected": {
       "systemPrompt": "You are a bot.",
-      "userPrompt": "## Existing Pull Request\n\nThis task already has an open pull request. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. If the task notes say which of them to apply, apply only those. Otherwise address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"tasks\",\n    \"body\": [\n      {\n        \"title\": \"short descriptive title\",\n        \"severity\": \"critical|high|medium|low\",\n        \"description\": \"detailed description of the issue and its impact\",\n        \"suggestedFix\": \"how to fix it\",\n        \"files\": [\"file:line\"]\n      }\n    ]\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one.\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
+      "userPrompt": "## Existing Pull Request\n\nYour task is this open pull request: make the changes it needs. You are working on its branch, and your changes will be pushed to it. Build on the work that is already there instead of starting over.\n\nTitle: vteam: fix thing\nURL: https://github.com/o/r/pull/42\nBranch: vteam/fix-thing-abc\n\n### Description\n\n(no description)\n\n## Open Review Threads\n\nUnresolved review threads on the pull request. Address them all.\n\n### T1 · `src/a.ts:10`\n\n**alice:** Rename this.\n\n**bob:** Agreed.\n\n## Interactive Session\n\nThis is an interactive session: the user is here with you. Work on the request above together with them, ask when something is unclear, and let them steer.\n\nDo not submit on your own. When the user tells you they are done (or runs /vteam-submit), submit your result by piping a JSON object to this command:\n\n```\nvteam submit --project /app --session 20261106-120000-bot <<'VTEAM_OUTPUT'\n{ ...the JSON object below... }\nVTEAM_OUTPUT\n```\n\nIf the command reports an error, fix the JSON (or the problem it names) and run it again. When it succeeds, vteam closes this session. Do NOT create or modify tasks yourself (no aven commands); vteam creates one task per finding you submit. File changes are not kept.\n\n{\n  \"status\": \"completed|partial|blocked|failed\",\n  \"summary\": \"what you did\",\n  \"content\": {\n    \"type\": \"tasks\",\n    \"body\": [\n      {\n        \"title\": \"short descriptive title\",\n        \"severity\": \"critical|high|medium|low\",\n        \"description\": \"detailed description of the issue and its impact\",\n        \"suggestedFix\": \"how to fix it\",\n        \"files\": [\"file:line\"]\n      }\n    ]\n  },\n  \"filesChanged\": [\"path/to/file1.ts\"],\n  \"commitMessage\": {\n    \"subject\": \"vteam: <short subject>\",\n    \"body\": \"PR-ready description of the change\"\n  },\n  \"blockerReason\": \"only if status is blocked or failed\",\n  \"memoryUpdate\": \"optional: brief notes about this session to remember for future runs (patterns noticed, decisions made, areas covered)\",\n  \"memoryFacts\": [\"optional: one durable fact per entry\"],\n  \"threadReplies\": [{ \"thread\": \"T1\", \"body\": \"what you changed to address this thread\" }]\n}\n\n- \"content\" lists every finding the user agreed to report, one entry each. Use `\"type\": \"task\"` with a single object body only if there is exactly one.\n- \"filesChanged\" and \"commitMessage\" are optional. Include them only when files were modified.\n- \"blockerReason\" is optional. Include it only when status is \"blocked\" or \"failed\".\n- \"memoryUpdate\" and \"memoryFacts\" are optional. \"memoryUpdate\" goes into a rolling log that is trimmed over time: put what you did in this run there. vteam heads it with the date, status, task, and pull request, so leave those out. \"memoryFacts\" are kept until a human removes them: add only things that stay true across runs (a project convention, a finding that was rejected and why, a mechanism the project already has), one per entry, and none already listed under \"Durable Facts\".\n- \"threadReplies\" is optional. Add one entry per review thread you addressed, using the thread's label (T1, T2, ...) from \"Open Review Threads\". Do not reply to threads yourself; vteam posts the replies after the change is pushed."
     }
   },
   {

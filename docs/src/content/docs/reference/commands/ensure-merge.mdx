@@ -1,6 +1,6 @@
 ---
 title: vteam ensure-merge
-description: Move tasks in review to done, canceled, or back to todo by checking their pull requests.
+description: Move tasks in review to done or canceled by checking their pull requests.
 ---
 
 ```bash
@@ -13,11 +13,9 @@ Once the coder opens a PR, its task is [in review](/concepts/task-lifecycle/#in-
 | --- | --- |
 | merged | Sets the task to `done` with metadata `merged=true`. It is not checked again |
 | closed without merging | Sets the task to `canceled` with a note. Canceled tasks stay in the dedup list, so the finding is not reported again |
-| open, with the `mergeEnsurer.label` label | Removes the label, moves the task to `todo`, clears `retry-count`, and adds a note. The coder then [follows up on the PR](/guides/review-follow-ups/) |
-| open, conflicting with its base branch | Moves the task to `todo` with a note. The coder [merges the base branch and resolves the conflicts](/guides/review-follow-ups/) |
-| open, otherwise | Nothing, the task stays in review. Review comments alone never reopen a task; only the label you add does. If the task lost its `review` label, the ensurer adds it back |
+| open | Nothing, the task stays in review. If the task lost its `review` label, the ensurer adds it back |
 
-The label is removed before the task is reopened. If that removal fails, the task stays in review and the next run tries again. Removing it first means a label left behind can never reopen the task over and over. While GitHub or GitLab is still working out whether a PR is mergeable, conflicts are skipped until a later run.
+PRs that you labelled for changes or that conflict with their base branch are not the ensurer's job: the coder [picks them itself](/guides/review-follow-ups/). The ensurer's log only says that they wait for a follow-up run.
 
 It also marks [interactive sessions](/guides/interactive-mode/) whose window was closed without submitting as abandoned and returns their tasks to `todo`. A session whose `vteam submit` is still running is left alone and checked again on the next run. If the step that closes a submitted session died before it was done, the ensurer starts it again.
 
@@ -26,6 +24,7 @@ It also marks [interactive sessions](/guides/interactive-mode/) whose window was
 When a `vteam run` process is killed hard (`kill -9`, a reboot), it cannot clean up after itself. Each `vteam ensure-merge` does it instead:
 
 - **Task**: an `active` task whose claim names a dead process on this machine goes back to `todo` with a note that says what happened to the worktree. This counts as a retry (`retry-count` + 1), so a task whose run is killed every time stops being picked at `tasks.maxRetries` and shows up in `vteam status`.
+- **Pull request**: a PR the run was following up on gets its `mergeEnsurer.label` label back, so the next run picks it again. This counts as a failed follow-up, and at `tasks.maxRetries` in a row the PR gets the `vteam:stuck` label and a comment instead. PRs of abandoned interactive sessions get their label back without counting. The ensurer also does this for a run that could not reach GitHub or GitLab when it ended.
 - **Worktree**: the worktree the run left behind is removed, also when the run was killed after its work was done (during its on-finish hook, memory curation, or cleanup). This happens only when it has no uncommitted changes and all its commits are on the remote. Otherwise, or when vteam cannot tell, it stays and the log says why. Files git ignores do not count as changes. The run's local branch is deleted with the worktree.
 
 A worktree you kept when stopping a run, one that belongs to an interactive session, and one vteam has no record of a run for are never removed here. [`vteam clean`](/reference/commands/clean/) removes the worktrees left over, except those of interactive sessions, whatever is in them, so save what you need first.
