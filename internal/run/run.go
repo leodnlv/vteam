@@ -1114,8 +1114,6 @@ func (r *runner) addNote(ref, text string) {
 	}
 }
 
-// finish releases an unsettled task, runs the hooks, and removes the worktree, whatever happened before.
-// It still cleans up after a stop; the hooks are skipped once a stop was asked for.
 func (r *runner) releaseTask() {
 	if r.task == nil || r.settled {
 		return
@@ -1126,6 +1124,8 @@ func (r *runner) releaseTask() {
 	r.settled = true
 }
 
+// finish releases an unsettled task, runs the hooks, and removes the worktree, whatever happened before.
+// It still cleans up after a stop; the hooks are skipped once a stop was asked for.
 func (r *runner) finish(stopped bool) {
 	r.ctx = context.WithoutCancel(r.stopCtx)
 	if r.handedOff {
