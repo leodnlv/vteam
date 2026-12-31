@@ -269,6 +269,9 @@ type fakePlatform struct {
 	prURL     string
 	createErr error
 	replyErr  error
+	// replyErrs fails replies by thread ID.
+	replyErrs  map[string]error
+	resolveErr error
 
 	prLookups []string
 	created   []platform.PRRequest
@@ -372,10 +375,16 @@ func (f *fakePlatform) ReplyToThread(_ context.Context, number int, id, body str
 	if f.replyErr != nil {
 		return f.replyErr
 	}
+	if err := f.replyErrs[id]; err != nil {
+		return err
+	}
 	f.replies = append(f.replies, replyCall{number, id, body})
 	return nil
 }
 func (f *fakePlatform) ResolveThread(_ context.Context, _ int, id string) error {
+	if f.resolveErr != nil {
+		return f.resolveErr
+	}
 	f.resolved = append(f.resolved, id)
 	return nil
 }

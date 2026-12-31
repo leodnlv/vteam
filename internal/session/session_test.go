@@ -165,7 +165,7 @@ func TestLoadAcceptsSessionsSavedBeforeProgressWasRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := Load(state, "run-1")
-	if err != nil || s.Status != Submitting || s.Outcome == nil || s.HookDone || s.MemoryDone || len(s.CreatedTasks) != 0 {
+	if err != nil || s.Status != Submitting || s.Outcome == nil || s.HookDone || s.MemoryDone || len(s.CreatedTasks)+len(s.RepliedThreads) != 0 {
 		t.Errorf("session = %+v, err = %v", s, err)
 	}
 	if Finalizing(state, "run-1") {

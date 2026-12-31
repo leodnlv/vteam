@@ -360,6 +360,111 @@ func TestInteractiveFollowUpPushesToThePRBranch(t *testing.T) {
 	}
 }
 
+func TestInteractiveResubmitRepliesOncePerThread(t *testing.T) {
+	reply := func(thread, body string) obj { return obj{"thread": thread, "body": body} }
+	doc := func(replies ...obj) string {
+		return jsonText(obj{"status": "completed", "summary": "s", "threadReplies": replies})
+	}
+	handOff := func(t *testing.T, resolve bool) (*harness, session.Session) {
+		h := setup(t, project{agent: obj{"input": "task", "worktree": true, "resolveThreads": resolve}})
+		h.git.realSHA = true
+		seedDoneTaskReopened(h)
+		mockPR(h, "open", "mergeable")
+		h.platform.threads = []model.ReviewThread{{ID: "PRRT_one"}, {ID: "PRRT_two"}}
+		s := h.mustHandOff()
+		gitOutput(t, s.WorktreePath, "commit", "-q", "--allow-empty", "-m", "fix")
+		return h, s
+	}
+	submitAndFail := func(h *harness, s session.Session, doc string) {
+		h.t.Helper()
+		h.tasks.FailUpdate = func(string, tasks.Update) error { return errors.New("database is locked") }
+		if _, err := h.submit(s, doc); err == nil {
+			h.t.Fatal("submit succeeded")
+		}
+		h.tasks.FailUpdate = nil
+	}
+	resubmit := func(h *harness, s session.Session, doc string) {
+		h.t.Helper()
+		if _, err := h.submit(h.reload(s), doc); err != nil {
+			h.t.Fatalf("resubmit: %v", err)
+		}
+	}
+	requireReplies := func(h *harness, want ...string) {
+		h.t.Helper()
+		var got []string
+		for _, r := range h.platform.replies {
+			body, _, _ := strings.Cut(strings.TrimPrefix(r.Body, "🤖 **vteam test-agent:** "), "\n")
+			got = append(got, r.ThreadID+" "+body)
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			h.t.Error(diff)
+		}
+	}
+	requireNote := func(h *harness, count string) {
+		h.t.Helper()
+		notes := h.tasks.Notes()
+		requireContains(h.t, notes[len(notes)-1].Text, count)
+	}
+
+	t.Run("a reworded reply is not posted again, a new one is", func(t *testing.T) {
+		h, s := handOff(t, true)
+		submitAndFail(h, s, doc(reply("T1", "Added the check.")))
+		resubmit(h, s, doc(reply("T1", "Now checks for null."), reply("T2", "Renamed.")))
+		requireReplies(h, "PRRT_one Added the check.", "PRRT_two Renamed.")
+		if diff := cmp.Diff([]string{"PRRT_one", "PRRT_two"}, h.platform.resolved); diff != "" {
+			t.Error(diff)
+		}
+		requireNote(h, "Replied to 2 of 2 review threads.")
+	})
+
+	t.Run("a failed reply is tried again", func(t *testing.T) {
+		h, s := handOff(t, false)
+		h.platform.replyErrs = map[string]error{"PRRT_two": errors.New("HTTP 502")}
+		submitAndFail(h, s, doc(reply("T1", "Added the check."), reply("T2", "Renamed.")))
+		h.platform.replyErrs = nil
+		resubmit(h, s, doc(reply("T1", "Added the check."), reply("T2", "Renamed it.")))
+		requireReplies(h, "PRRT_one Added the check.", "PRRT_two Renamed it.")
+		requireNote(h, "Replied to 2 of 2 review threads.")
+	})
+
+	t.Run("a failed resolve is tried again without a reply", func(t *testing.T) {
+		h, s := handOff(t, true)
+		h.platform.resolveErr = errors.New("HTTP 502")
+		submitAndFail(h, s, doc(reply("T1", "Added the check.")))
+		h.platform.resolveErr = nil
+		resubmit(h, s, doc(reply("T1", "Now checks for null.")))
+		requireReplies(h, "PRRT_one Added the check.")
+		if diff := cmp.Diff([]string{"PRRT_one"}, h.platform.resolved); diff != "" {
+			t.Error(diff)
+		}
+	})
+
+	t.Run("earlier replies the new output leaves out still count and get resolved", func(t *testing.T) {
+		h, s := handOff(t, true)
+		h.platform.resolveErr = errors.New("HTTP 502")
+		submitAndFail(h, s, doc(reply("T1", "Added the check.")))
+		h.platform.resolveErr = nil
+		resubmit(h, s, resubmitDoc)
+		requireReplies(h, "PRRT_one Added the check.")
+		if diff := cmp.Diff([]string{"PRRT_one"}, h.platform.resolved); diff != "" {
+			t.Error(diff)
+		}
+		requireNote(h, "Replied to 1 of 1 review threads.")
+	})
+
+	t.Run("after a crash during the task update", func(t *testing.T) {
+		h, s := handOff(t, false)
+		h.tasks.FailUpdate = func(string, tasks.Update) error { panic("killed") }
+		func() {
+			defer func() { _ = recover() }()
+			_, _ = h.submit(s, doc(reply("T1", "Added the check.")))
+		}()
+		h.tasks.FailUpdate = nil
+		resubmit(h, s, doc(reply("T1", "Added the check.")))
+		requireReplies(h, "PRRT_one Added the check.")
+	})
+}
+
 func TestInteractiveOpenFailureReleasesEverything(t *testing.T) {
 	h := setup(t, project{agent: worktreeTaskAgent})
 	seedTask(h, model.Task{})
