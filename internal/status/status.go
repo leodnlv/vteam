@@ -452,38 +452,29 @@ func (ps projectStatus) problems(ctx context.Context) []issue {
 		}
 		failure(text + "\n" + ansi.Muted("error") + " " + log.OneLine(last.Error, maxErrorLength))
 	}
-	var taskAgents []*config.Agent
+	var filters []config.TaskFilter
 	for _, a := range ps.loaded.agents {
 		if a.Input == config.InputTask {
-			taskAgents = append(taskAgents, a)
+			filters = append(filters, a.TaskFilter)
 		}
 	}
 	for _, t := range ps.idx.ByStatus[model.StatusTodo] {
 		ref := ansi.Bold(t.Ref)
-		routed := false
-		for _, a := range taskAgents {
-			if tasks.MatchesFilter(t, a.TaskFilter) {
-				routed = true
-				break
-			}
-		}
-		switch {
-		case !routed:
+		switch tasks.PickabilityOf(t, filters, d.Config.Tasks.MaxRetries) {
+		case tasks.Unrouted:
 			failure(ref + " matches no agent's taskFilter and will never be picked")
-		case t.RetryCount >= d.Config.Tasks.MaxRetries:
+		case tasks.RetriesExhausted:
 			failure(fmt.Sprintf("%s hit max retries (%d/%d) and will not be picked", ref, t.RetryCount, d.Config.Tasks.MaxRetries))
 		}
 	}
 
 	for _, t := range ps.idx.ByStatus[model.StatusActive] {
 		ref := ansi.Bold(t.Ref)
-		pid := tasks.ClaimedPID(t)
-		switch {
-		case tasks.HeldBySession(t), tasks.InReview(t):
-		case pid == 0:
+		switch tasks.HolderOf(t, d.Host, d.IsAlive) {
+		case tasks.HolderNone:
 			warning(ref + " is active without a vteam claim " + ansi.Muted("(reset it by hand if it is stuck)"))
-		case t.Metadata[model.MetaClaimedHost] == d.Host && !d.IsAlive(pid):
-			failure(fmt.Sprintf("%s is active but its process (pid %d) is dead %s", ref, pid, ansi.Muted("(run 'vteam clean')")))
+		case tasks.HolderDeadProcess:
+			failure(fmt.Sprintf("%s is active but its process (pid %d) is dead %s", ref, tasks.ClaimedPID(t), ansi.Muted("(run 'vteam clean')")))
 		}
 	}
 
